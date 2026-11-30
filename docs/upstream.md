@@ -49,10 +49,11 @@ from the other rows) and in the ledger.
   (`shepherdr task close`). Something new: it reads the new release notes and the commit subjects, weighs each
   improvement against 2.0's own code, writes the ledger's new rows — each gets a **Concept for us** line: the idea
   adapted to our fork with its value, risk and size, or `none` with the reason, checked against our code — and extends
-  its ranked list, updates these "Last reviewed" lines, and merges that docs-only change itself. It then posts one
-  artifact in two ranked parts: the new adopt and port rows, and the concepts worth adapting from the other rows (one
-  line each: the idea, value, risk, size and the upstream commits), for the operator to pick from. It never adopts,
-  ports or adapts anything on its own and never posts upstream.
+  its ranked list of adopt and port rows, updates these "Last reviewed" lines, and merges that docs-only change itself.
+  It then posts one artifact in two ranked parts: the new adopt and port rows, and the concepts worth adapting from the
+  other rows (one line each: the idea, value, risk, size and the upstream commits), for the operator to pick from. The
+  concept ranking lives only in that artifact; the ledger's ranked list stays adopt and port. It never adopts, ports or
+  adapts anything on its own and never posts upstream.
 - **Cost:** one task a week, minutes of it, and it keeps the ledger from drifting for months. The ledger's own rows are
   the record: nothing else is kept.
 
