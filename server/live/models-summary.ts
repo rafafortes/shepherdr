@@ -68,6 +68,16 @@ function offeredKeys(): string[] {
   return ['claude', 'codex', 'pi', 'opencode', 'agy'].flatMap((kind) => (modelsOf(kind)?.models ?? []).map((m) => keyOf(kind, m.id)))
 }
 
+/** a model a cap names, as the key its CLI offers: models.maxAtOnce writes its patterns lowercase, and the providers' list
+ *  names its models its own way (Qwen3.8-27B); the same model must not appear twice under a provider. A model the CLI does
+ *  not list keeps the pattern as it is */
+function cappedKey(pattern: string): string {
+  const harness = harnessOf(providerOf(pattern))
+  const model = modelOf(pattern)
+  const found = model && findModel(harness, model)
+  return found ? modelKey(harness, found.id) : pattern
+}
+
 /** the model servers with no quota, only shared, so a warning about quota skips them: the operator's own machines, and
  *  the local servers OpenCode has a provider for (LM Studio and Ollama on this machine, 127.0.0.1) */
 export const LOCAL = new Set(['spark', 'radeon', 'avell', 'dell', 'lmstudio', 'ollama'])
@@ -377,7 +387,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
   const conf = configuredOf(f.settings, f.spaces)
   const d7 = f.usage.byKey(f.now - WEEK)
   // every provider that has a slot, runs, waits, used something in the week, or ran out in it; and each provider a CLI offers
-  const capped = (f.capped ?? []).filter((p) => p.includes('/') && !/[*?]/.test(p))
+  const capped = (f.capped ?? []).filter((p) => p.includes('/') && !/[*?]/.test(p)).map(cappedKey)
   const keys = new Set<string>([
     ...conf.map((c) => c.key),
     ...f.agents.filter((a) => a.status !== 'gone').map((a) => keyOf(a.kind, a.model)),

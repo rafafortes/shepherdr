@@ -616,6 +616,16 @@ describe('the providers a CLI offers, nothing uses yet: listed under Other provi
     })
   })
 
+  test('a model a cap names lists once, under the key its CLI offers: the cap is aligned with the offer, not a second row', () => {
+    withPi([NV_ID, AMD_ID], () => {
+      // the cap text is lowercase, as the setting keeps it; the CLI names the model with its own case
+      const sum = modelsSummary(input(capped({ 'models.maxAtOnce': 'pi.amd-tokenlab/qwen3.8-27b=2' }), ledger('offer-capped-case'), { capped: ['pi.amd-tokenlab/qwen3.8-27b'] }))
+      const amd = provider(sum, 'pi.amd-tokenlab')
+      expect(amd.models.map((m) => [m.key, m.label])).toEqual([[AMD, 'Qwen3.8-27B']])
+      expect(amd.models[0]).toMatchObject({ atOnce: { own: { pattern: 'pi.amd-tokenlab/qwen3.8-27b', max: 2, from: 'machine' } } })
+    })
+  })
+
   test('a provider in use by its slot lists the model in use; with a cap of its own it lists every model its CLI offers', () => {
     // Claude Code runs the task agent on its Opus only: anthropic is in use, and its list is that one model
     const claude = { 'task.agent': 'Claude Code', 'task.model': 'Opus 5.5', 'task.fallback': 'off', 'coordinator.agent': 'pi', 'coordinator.model': GO, 'reviewer.agent': 'pi', 'reviewer.model': GO }
