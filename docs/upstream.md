@@ -23,19 +23,18 @@ own `v2.0.<n>` tags (Releases, below).
 
 **Last reviewed** (update these three lines at the end of every pass):
 
-- upstream `main`: `d2d40fb6` "Release Shepherdr 3.2.3 (#1358)", 2026-11-23 12:58 +0100 — the tip this pass read;
-  upstream has since moved on (`49409a3b` at this writing), and those commits are left for the next pass
-- upstream tag `v3.2.3` (`d2d40fb6`, 2026-11-23), the newest published release
+- upstream `main`: `1ec0c937` "Views on phone: open as page (#1682)", 2026-11-30 12:34 +0100 — the tip this pass read
+- upstream tag `v3.2.27` (`9f154ba7`, 2026-11-30), the newest published release
 - upstream branch `v2.0` tip: `ebb17d58` "SHE-295: Build coordinator Autopilot (#490)", 2026-10-29 (unchanged)
 
-Reviewed on 2026-11-23, the sixth pass: the 160 commits from `abd5a0f1` (where the last pass stopped, at 3.1.35) to
-`main`'s tip `d2d40fb6`, behind the tags of 3.1.36 to 3.2.3 (2026-11-16 19:44 to 2026-11-23 11:58 UTC) — 113
-improvements, 14 release commits and 33 `AGENTS.md` notes; every upstream commit after
-`v2.0.0` is weighed in [the ledger](upstream-ledger.md), the new ones in its 3.1.36 to 3.2.3 section, of which six
-ideas come back as worth a task (all ports, one verify-first) and the rest as skips for the reasons their rows give.
-The 3.2 rewrite is a skip on all four criteria. The pass before it read 3.1.29 to 3.1.35 (2026-11-16), the one before
-that 3.1.15 to 3.1.28 (2026-11-09), then 3.1.11 to 3.1.14 (2026-11-06), then 3.1.4 to 3.1.10, and the first the 60
-commits after `dc1b6782`.
+Reviewed on 2026-11-30, the seventh pass: the 168 commits from `d2d40fb6` (where the last pass stopped, at 3.2.3) to
+`main`'s tip `1ec0c937`, behind the tags of 3.2.4 to 3.2.27 (2026-11-23 13:00 to 2026-11-30 11:25 UTC) — 139
+improvements, 24 release commits, 1 `AGENTS.md` note and 4 upstream CI fixes; every upstream commit after
+`v2.0.0` is weighed in [the ledger](upstream-ledger.md), the new ones in its 3.2.4 to 3.2.27 section, of which one
+idea comes back as worth a task (a port, the Claude reviewer's `--strict-mcp-config`) and the rest as skips for the
+reasons their rows give. The sixth pass read 3.1.36 to 3.2.3 (2026-11-23), the one before it 3.1.29 to 3.1.35
+(2026-11-16), then 3.1.15 to 3.1.28 (2026-11-09), then 3.1.11 to 3.1.14 (2026-11-06), then 3.1.4 to 3.1.10, and the
+first the 60 commits after `dc1b6782`.
 
 ## How we notice a new upstream release
 
