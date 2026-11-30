@@ -2,9 +2,13 @@
 
 Every improvement upstream (eliasstravik/shepherdr) did after `v2.0.0`, the release our line `herdr-tui` starts from,
 weighed against the criteria in [docs/upstream.md](upstream.md). One row per improvement; related commits are one row.
-Verdicts are `adopt` (fits 2.0's code as it is), `port` (the idea, rewritten against 2.0's code) or `skip`, always with
-the reason. Size: **S** a small change (one area, a day's work at most, tests included), **M** a few files and a
-session's work, **L** a subsystem or a rewrite.
+Verdicts on the code are `adopt` (fits 2.0's code as it is), `port` (the idea, rewritten against 2.0's code) or `skip`,
+always with the reason. Each row also carries **Concept for us**, the outcome for its idea: `adapt` — the adapted idea
+with its value, risk and size — or `none` with the reason (we already have it, name where; or the problem does not exist
+here, say why), checked against our code. A row is never a plain skip only because its code does not fit. Size: **S** a
+small change (one area, a day's work at most, tests included), **M** a few files and a session's work, **L** a subsystem
+or a rewrite. The tables below are kept as their passes wrote them; the next pass adds the column between `Why` and
+`Risk to our flow`: `Improvement | What it does | Verdict | Why | Concept for us | Risk to our flow | Size`.
 
 Last reviewed 2026-11-23: upstream `main` at `d2d40fb6` ("Release Shepherdr 3.2.3"), tag `v3.2.3` (`d2d40fb6`,
 the newest published release), branch `v2.0` at `ebb17d58` (unchanged). Upstream `main` has since moved to `49409a3b`;

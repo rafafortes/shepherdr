@@ -41,22 +41,27 @@ first the 60 commits after `dc1b6782`.
 One weekly check, no more than that: upstream ships nearly every day, most of it on the herdr-core line we do not track,
 so the useful question is only whether anything new matters to us. It runs as the automation **Weekly upstream check**,
 every Monday at 9:00 (America/Sao_Paulo), in the `shepherdr` space: one task in this repository, its brief these checks.
-It reports in the chat (a card with only the new adopt and port rows, ranked) and in the ledger.
+It reports in the chat (a card with two ranked parts: the new adopt and port rows, then the concepts worth adapting
+from the other rows) and in the ledger.
 
 - **What it does:** `git fetch upstream --tags`, then compares `git tag --sort=-v:refname` and the tip of
   `upstream/main` with the "Last reviewed" lines above. Nothing new: it says so in one line and closes with no branch
   (`shepherdr task close`). Something new: it reads the new release notes and the commit subjects, weighs each
-  improvement against 2.0's own code, writes the ledger's new rows and extends its ranked list, updates these
-  "Last reviewed" lines, and merges that docs-only change itself. It then posts one artifact with only the new adopt
-  and port rows, ranked, for the operator to pick from. It never adopts or ports anything on its own and never posts
-  upstream.
+  improvement against 2.0's own code, writes the ledger's new rows — each gets a **Concept for us** line: the idea
+  adapted to our fork with its value, risk and size, or `none` with the reason, checked against our code — and extends
+  its ranked list of adopt and port rows, updates these "Last reviewed" lines, and merges that docs-only change itself.
+  It then posts one artifact in two ranked parts: the new adopt and port rows, and the concepts worth adapting from the
+  other rows (one line each: the idea, value, risk, size and the upstream commits), for the operator to pick from. The
+  concept ranking lives only in that artifact; the ledger's ranked list stays adopt and port. It never adopts, ports or
+  adapts anything on its own and never posts upstream.
 - **Cost:** one task a week, minutes of it, and it keeps the ledger from drifting for months. The ledger's own rows are
   the record: nothing else is kept.
 
 ## What a change must meet
 
-A change from upstream comes in only when it keeps all four of these. Any one of them failing is a skip (3.x fails
-all four at once), or the idea is ported to 2.0's code instead of its herdr-core or Tailscale parts.
+The four below decide whether upstream's **code** can come in, not whether its idea can. Code comes in only when it
+keeps all four; any one failing (3.x fails all four at once) keeps the code out, but the idea is still weighed as a
+concept adapted to 2.0, or ported to 2.0's code instead of its herdr-core or Tailscale parts.
 
 1. **The herdr terminal plugin.** Shepherdr stays a plugin that herdr installs, builds, starts and stops, and whose
    agents are herdr agents: `herdr agent list/read/prompt`, panes, `herdr plugin install`, the plugin actions. No
@@ -95,7 +100,7 @@ all four at once), or the idea is ported to 2.0's code instead of its herdr-core
 
 ## Verdicts
 
-Every improvement in the ledger gets one of three, always with the reason:
+Every improvement in the ledger gets one of three verdicts for its **code**, always with the reason:
 
 - **adopt** — it fits our code as it is (a descendant of v2.0.0, which is our base) and can be cherry-picked or
   applied nearly as it is.
@@ -103,6 +108,11 @@ Every improvement in the ledger gets one of three, always with the reason:
   client): it is rewritten against 2.0's code.
 - **skip** — it does not fit, or it costs more than it is worth; the reason says which of the four criteria fails or
   why the value is too low for us.
+
+Every row also gets **Concept for us**, the outcome for its **idea**: **adapt** — the adapted idea in one line with its
+value, risk and size — or `none` with the reason (we already have it, name where; or the problem does not exist here,
+say why), checked against our code. A row is never a plain skip only because its code does not fit: a skipped change
+can still carry a concept worth adapting.
 
 A row may add `later` (worth doing, not now), `for now` (a skip we may revisit) or `verify first` (find out on 2.0's own
 code whether the failure even exists before writing anything).
