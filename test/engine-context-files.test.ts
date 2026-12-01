@@ -84,7 +84,7 @@ describe('a task’s agent starts with the instruction files setting of its spac
     expect(logged.filter((l) => l.includes('host rules file'))).toHaveLength(1)
   })
 
-  test('every CLI’s instructions carry the host rules; a restart on another CLI keeps the setting', async () => {
+  test('Claude Code’s and pi’s instructions carry the host rules, the other CLIs’ do not; a restart on another CLI keeps the setting', async () => {
     const w = world()
     w.engine.installed = () => true
     w.settings.set('tasks.contextFiles', 'worktree', { space: 'ctx-restart' })
@@ -95,7 +95,9 @@ describe('a task’s agent starts with the instruction files setting of its spac
       const s = lastLaunch(w)
       expect(s.kind).toBe(kind)
       expect(s.contextFiles).toBe('worktree')
-      expect(s.system).toContain('HOST-RULES-MARKER')
+      // the digest stands in only where folders above were taken out: Claude Code and pi
+      if (kind === 'claude' || kind === 'pi') expect(s.system).toContain('HOST-RULES-MARKER')
+      else expect(s.system).not.toContain('HOST-RULES-MARKER')
     }
   })
 

@@ -3036,9 +3036,11 @@ export class Engine extends Emitter<Events> {
       )
     trustWorktree(t.worktree!, own.kind, env)
     // which instruction files its agent reads (tasks.contextFiles): kept to its worktree's own, the digest of the host's rules
-    // goes into its instructions in place of the folders above it (context-files.ts)
+    // goes into its instructions in place of the folders above it (context-files.ts). Only where something was taken out:
+    // Claude Code and pi. Codex and Antigravity never read above the repository (Antigravity has its own global rules),
+    // and OpenCode still reads every folder up to the home folder, so the digest would only repeat what it already has.
     const contextFiles = this.settings.contextFiles(this.nameOf(t))
-    const rules = contextFiles === 'worktree' ? hostRulesPrompt(hostRulesText(this.settings.hostRules(this.nameOf(t)))) : ''
+    const rules = contextFiles === 'worktree' && (own.kind === 'claude' || own.kind === 'pi') ? hostRulesPrompt(hostRulesText(this.settings.hostRules(this.nameOf(t)))) : ''
     const spec: Spec = {
       access: 'full',
       key,

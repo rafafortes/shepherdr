@@ -70,8 +70,10 @@
       only drops the `CLAUDE.md` files, not `AGENTS.md`). A task agent on OpenCode still gets what the folders above its
       worktree hold, up to your home folder.
   - **Host rules file** (`tasks.hostRules`, the absolute path of a text file; empty or `none`: no file): with
-    `worktree`, the file's text is read at each start and added to the end of the task agent's instructions, on every
-    CLI, so a short digest of your own rules can stand in for the folders above its worktree. It is a setting, not a
+    `worktree`, the file's text is read at each start and added to the end of the task agent's instructions on Claude
+    Code and pi, so a short digest of your own rules can stand in for the folders above its worktree. The other CLIs
+    don't get it: Codex and Antigravity never read those folders (Antigravity keeps its own global rules), and OpenCode
+    still reads them, so the digest would only repeat them. It is a setting, not a
     file of the repository: the path stays in `~/.shepherdr`. A file that is missing, unreadable or empty is logged
     once, and the agent starts without it. With `all` the file is not read. `shepherdr set tasks.contextFiles worktree`
     and `shepherdr set tasks.hostRules /home/you/host-rules.md` set them Everywhere; add `--space NAME` to give one

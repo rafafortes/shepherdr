@@ -468,7 +468,7 @@ export const CATALOG: Section[] = [
         key: 'tasks.hostRules',
         value: '',
         text: true,
-        hint: 'With Worktree: the absolute path of a text file, read at each start, whose text is added to the task agent\'s instructions: a short digest of your own rules to stand in for the folders above its worktree. Empty or "none": nothing is added. A file that is missing or can\'t be read is logged and skipped.',
+        hint: 'With Worktree: the absolute path of a text file, read at each start, whose text is added to the instructions of a task agent on Claude Code or pi: a short digest of your own rules to stand in for the folders above its worktree. Empty or "none": nothing is added. A file that is missing or can\'t be read is logged and skipped.',
       },
       // a backup takes over where a task's or a coordinator's agent can't go on (engine.ts cantGoOn, source.ts
       // cannotGoOn): the same CLI again on the backup's model and effort, keeping its session, or another CLI taking over
