@@ -2,12 +2,16 @@
 // working directory and in every folder above it, and a task's worktree usually sits under the home folder, so each
 // task agent used to inherit whatever the human keeps there (a long manual about the machine, none of it about the task)
 // next to the repository's own file. With `worktree` a task agent keeps the worktree's own files, its CLI's user-level
-// instructions and Shepherdr's own, and nothing from the folders above. What each CLI offers for that (checked against
+// instructions and Shepherdr's own, and nothing from the folders above. With `project` it also loses its CLI's user-level
+// instructions: the worktree's own files and Shepherdr's. What each CLI offers for that (checked against
 // Claude Code 2.1.333, pi 1.7.0, OpenCode 2.3.2; Codex from its source, Antigravity from its documentation and the
 // human's own test):
-//   - Claude Code: `claudeMdExcludes` in the settings file Shepherdr passes with --settings (claudeExcludes below).
+//   - Claude Code: `claudeMdExcludes` in the settings file Shepherdr passes with --settings (claudeExcludes below). It
+//     applies to the user memory too (its CLAUDE.md and rules folder in the config folder, and what that file imports
+//     with @): its schema says "User, Project, and Local memory types", and a stand-in model server saw none of a user
+//     memory, its import and its rules in a request when they were listed, and all of them when they were not.
 //   - pi: --no-context-files, which also drops pi's agent-directory file, so what pi would have kept is put back in its
-//     appended system prompt (piContext below).
+//     appended system prompt (piContext below), the agent directory's file only with `worktree`.
 //   - Codex: reads from its project root (the folder with a .git, a worktree's own) down, never above it.
 //   - Antigravity: reads from where it starts up to the repository root, and stops there.
 //   - OpenCode: reads every folder from its working directory up to the home folder, and has no setting, flag or
@@ -41,20 +45,27 @@ function real(path: string): string {
   }
 }
 
+/** what Claude Code's user memory is, in its config folder: its CLAUDE.md (and what that imports with @, which is dropped with
+ *  it) and its rules folder */
+const CLAUDE_USER_FILES = ['CLAUDE.md', 'rules/**']
+
 /**
  * The `claudeMdExcludes` of a task agent kept to its worktree: every instruction file Claude Code could read in a folder
- * above `cwd` (and above the folder `cwd` links to, where they differ), by absolute path or glob. Claude Code's own
- * user memory, in its config folder, is never listed: that folder can also be some folder's `.claude`, and its
- * entries are skipped there.
+ * above `cwd` (and above the folder `cwd` links to, where they differ), by absolute path or glob. With `worktree` Claude
+ * Code's own user memory, in its config folder, is never listed: that folder can also be some folder's `.claude`, and its
+ * entries are skipped there. With `project` it is listed, by the folder as it is written and where it really is (Claude Code
+ * matches the user memory by the first only), so the agent keeps the worktree's own files and nothing else.
  */
-export function claudeExcludes(cwd: string, configDir: string): string[] {
-  const own = new Set([configDir, real(configDir)])
+export function claudeExcludes(cwd: string, configDir: string, level: 'worktree' | 'project' = 'worktree'): string[] {
+  const homes = new Set([configDir, real(configDir)])
+  const own = level === 'project' ? new Set<string>() : homes
   const out = new Set<string>()
   for (const dir of new Set([...foldersAbove(cwd), ...foldersAbove(real(cwd))]))
     for (const file of CLAUDE_FILES) {
       if (file.startsWith('.claude/') && own.has(join(dir, '.claude'))) continue
       out.add(`${dir === '/' ? '' : globSafe(dir)}/${file}`)
     }
+  if (level === 'project') for (const dir of homes) if (dir.startsWith('/') && dir !== '/') for (const file of CLAUDE_USER_FILES) out.add(`${globSafe(dir)}/${file}`)
   return [...out]
 }
 
@@ -87,14 +98,17 @@ function piFileIn(dir: string): { path: string; text: string } | undefined {
 
 /**
  * What a task agent started with `--no-context-files` still has of pi's instruction files, written for the system prompt
- * pi appends: the agent directory's file, then the worktree's own, as pi lists them. Empty when there is none.
+ * pi appends: the agent directory's file, then the worktree's own, as pi lists them. Without an agent directory
+ * (`project`) only the worktree's own. Empty when there is none.
  */
-export function piContext(cwd: string, agentDir: string): string {
-  const files = [piFileIn(agentDir), piFileIn(cwd)].filter((f): f is { path: string; text: string } => !!f)
+export function piContext(cwd: string, agentDir?: string): string {
+  const files = [agentDir ? piFileIn(agentDir) : undefined, piFileIn(cwd)].filter((f): f is { path: string; text: string } => !!f)
   if (!files.length) return ''
   return [
     '# Project context',
-    "Instructions kept for you from the files pi reads: your worktree's own and pi's own user-level one. The instruction files of the folders above your worktree are left out on purpose (Settings, Tasks, Instruction files).",
+    agentDir
+      ? "Instructions kept for you from the files pi reads: your worktree's own and pi's own user-level one. The instruction files of the folders above your worktree are left out on purpose (Settings, Tasks, Instruction files)."
+      : "Instructions kept for you from the file pi reads in your worktree. The instruction files of the folders above your worktree and pi's own user-level one are left out on purpose (Settings, Tasks, Instruction files).",
     ...files.map((f) => `## ${f.path}\n\n${f.text.trim()}`),
   ].join('\n\n')
 }

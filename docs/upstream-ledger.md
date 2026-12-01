@@ -1258,3 +1258,28 @@ tasks had lost a round so.
 | **A later round checks the fixes** (`1669b48b` #1116, `cfdb03d2` #1557) | The worker gives a later round's reviewer only what changed since the last reviewed commit plus that round's findings, to check each is fixed; the reviewer says fixed, not fixed or "the fix broke something", and anything else is a follow-up; findings below Must fix stay unfixed | **ported** | A round's findings are kept (`reviewer-<id>-<round>-findings.md` beside its prompt: a pane round writes it, a headless one with `review --done --findings <file>`) and the next round's prompt names that file by reference (never pasted: SHE-180) with `git diff <last-reviewed>..HEAD`, says the whole change is context only and a new problem in code an earlier round passed is a follow-up tagged below Must fix (the task's own level, read from its brief). Without a file (an older task, a headless round passed none) it says the earlier findings are not at hand. A Claude pane reviewer gets `--add-dir` for the task's temp folder, since plan mode asks before it reads outside the worktree | The reviewer must be able to read a file outside the worktree (Claude's permission card was the one risk; the other four CLIs read it as they are) | S |
 | **Report only what could plausibly go wrong** (`cfdb03d2`) | The reviewer template reports what could plausibly go wrong in this repo as its own people, tools and machines use it, most important first; tampering, a hostile setup or contrived timing is minor at most | **ported** | The same words in `skill/shepherdr-reviewer/PROMPT.md`, with our tags (critical, major, minor, trivial) and the template's placeholders as they were | None | S |
 | **A reviewer that errors or is cut off is no round** (`cfdb03d2`) | The worker brief says a reviewer that ends in an error, is cut off or never gives its findings is no round: do not record it | **ported, and counted** | Upstream relies on the agent not recording it. Ours recorded nothing already, but still counted the round: `Engine.reviewFailed` gives it back (`Task.lostReviews`, subtracted in `normalReviews`) for a pane round that wrote no findings and for `review --done --failed`, at most 2 rounds per task, so a reviewer that always fails cannot keep a task reviewing for ever; a lease that only timed out stays counted. Tested with each of the five reviewer CLIs' own provider errors | A reviewer that fails twice no longer costs a round; the bound keeps the third | S |
+
+## Not from upstream: the instruction files a task's agent reads, by model (project level, per-model overrides)
+
+Checked 2026-12-01 on `upstream/main` and `upstream/v2.0` (fetched that day), code, history and public issues and pull
+requests (read only): `git grep` for `claudeMdExcludes`, `no-context-files`, `contextFiles` and per-model settings found
+nothing, the commit search for context, instruction and AGENTS.md found only upstream's own `AGENTS.md` notes and its
+removal of Shepherdr's Instructions setting (#1299), and the issue and pull request searches found nothing about which
+instruction files an agent reads (#432, "Private per-space rules", is the private instructions of
+[docs/settings.md](settings.md), not this). **not from upstream** (ours): `tasks.contextFiles` (release 2.0.90) already
+keeps a task agent's start small; this adds a third level, `project`, which also drops the CLI's user-level instructions
+(Claude Code's user memory and rules, pi's agent-directory file), and two texts, `tasks.contextFilesByModel` and
+`tasks.hostRulesByModel`, that give a model its own level and host rules file, picked from the model each start or
+restart really lands on (a backup on another model reads that model's), with the patterns and matching of
+`models.maxAtOnce`.
+
+Per CLI (AGENTS.md's "Every harness"): Claude Code 2.1.333 applies `claudeMdExcludes` to its user memory too, from its
+settings schema ("User, Project, and Local memory types") and from a run against a stand-in model server on a temporary
+config folder (the user memory, the file it imports with `@` and a user rule all absent from the request when
+`<config>/CLAUDE.md` and `<config>/rules/**` were listed, present when not; a config folder behind a link needs the
+name it is given, which is what Claude Code matches, and the real path is listed as well); pi takes `--no-context-files`
+as before and Shepherdr leaves its agent-directory file out of the prompt it appends; Codex (reads from its project root
+down), Antigravity (from where it starts to the repository root) and OpenCode (every folder up to the home folder, no
+switch) are unchanged at every level, with tests that say so. No restart hint was added: the plain settings never had
+one either (a hint compares the CLI, model, effort and flags only), and the docs say they are read at the next start or
+restart.

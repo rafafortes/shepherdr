@@ -45,40 +45,75 @@
     against the CLI that task runs. "none" means no extra flags, an empty value inherits the level above. Flags belong
     to one CLI: after a switch to another, the old CLI's flags are dropped and the server log says so. The brief's
     Agent line names the flags that will be passed.
-  - **Instruction files** (`tasks.contextFiles`, `all` or `worktree`, default `all`): which `AGENTS.md` and `CLAUDE.md`
-    files a task's agent reads. Agent CLIs look for them in their working directory and in every folder above it, and a
-    task's worktree usually sits under your home folder, so with `all` every task agent also reads whatever you keep
-    there (a long manual about your machine, say) next to the repository's own file, and starts that much larger.
+  - **Instruction files** (`tasks.contextFiles`, `all`, `worktree` or `project`, default `all`): which `AGENTS.md` and
+    `CLAUDE.md` files a task's agent reads. Agent CLIs look for them in their working directory and in every folder above
+    it, and a task's worktree usually sits under your home folder, so with `all` every task agent also reads whatever you
+    keep there (a long manual about your machine, say) next to the repository's own file, and starts that much larger.
     `worktree` keeps a task agent to its worktree's own files, its CLI's user-level instructions (Claude Code's user
     memory, pi's agent-directory `AGENTS.md`) and Shepherdr's task instructions, and nothing from the folders above.
-    It is set Everywhere, per machine or per space like the rows above, applies to task agents only (coordinators and
-    the headless reviewer and advisor runs are unchanged) and is used at the next start or restart: a running agent is not touched. How each CLI
-    is kept to it:
+    `project` is `worktree` without the CLI's user-level instructions: the worktree's own files and Shepherdr's task
+    instructions only. It is set Everywhere, per machine or per space like the rows above, applies to task agents only
+    (coordinators and the headless reviewer and advisor runs are unchanged) and is used at the next start or restart: a
+    running agent is not touched, and a change of it is not offered as a restart, as a change of the agent's model is. How
+    each CLI is kept to it:
     - **Claude Code**: the settings file Shepherdr passes with `--settings` carries `claudeMdExcludes`, listing every
       `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/AGENTS.md` and `.claude/rules/**` of
-      every folder above the worktree (and above where it really is, when its path goes through a link). Its user
-      memory in its config folder (`CLAUDE_CONFIG_DIR`) is never listed. Your own `claudeMdExcludes` still apply.
+      every folder above the worktree (and above where it really is, when its path goes through a link). With `worktree`
+      its user memory in its config folder (`CLAUDE_CONFIG_DIR`, else `~/.claude`) is never listed. With `project` the
+      config folder's `CLAUDE.md` and `rules/**` are listed too, by the folder as it is written and where it really is,
+      so the user memory, what it imports with `@` and the user-level rules do not load. Claude Code applies
+      `claudeMdExcludes` to its user, project and local memory (its settings schema says so), and this was checked on
+      2.1.333 with a stand-in model server: a request carried a user memory, the file it imports and a user rule when
+      none was listed, and none of the three, with the project's own `CLAUDE.md`, when they were. Its auto memory and an
+      organization's managed policy are not instruction files in that sense and stay. Your own `claudeMdExcludes` still
+      apply.
     - **pi**: `--no-context-files`, which also drops pi's agent-directory file, so Shepherdr puts back what pi would
-      have kept (its agent-directory `AGENTS.md`, then the worktree's own `AGENTS.override.md`, `AGENTS.md` or
-      `CLAUDE.md`, the first one it finds) in the prompt file it appends. A `--no-context-files` of your own in the pi
-      flags row means none at all: nothing is put back.
-    - **Codex** and **Antigravity**: unchanged. Codex reads from its project root (the folder with a `.git`, which a
-      worktree has) down and never above it, and Antigravity from where it starts to the repository root and stops
-      there, so they never read the folders above a worktree.
+      have kept in the prompt file it appends: with `worktree` its agent-directory `AGENTS.md`, then the worktree's own
+      `AGENTS.override.md`, `AGENTS.md` or `CLAUDE.md` (the first one it finds); with `project` only the worktree's own. A
+      `--no-context-files` of your own in the pi flags row means none at all: nothing is put back.
+    - **Codex** and **Antigravity**: unchanged at every level. Codex reads from its project root (the folder with a
+      `.git`, which a worktree has) down and never above it, and Antigravity from where it starts to the repository root
+      and stops there, so they never read the folders above a worktree.
     - **OpenCode**: unchanged, and the setting does not reach it. It reads every folder from its working directory up to
       your home folder, and has no flag, setting or environment variable that stops that (`OPENCODE_DISABLE_CLAUDE_CODE`
       only drops the `CLAUDE.md` files, not `AGENTS.md`). A task agent on OpenCode still gets what the folders above its
       worktree hold, up to your home folder.
   - **Host rules file** (`tasks.hostRules`, the absolute path of a text file; empty or `none`: no file): with
-    `worktree`, the file's text is read at each start and added to the end of the task agent's instructions on Claude
-    Code and pi, so a short digest of your own rules can stand in for the folders above its worktree. The other CLIs
-    don't get it: Codex and Antigravity never read those folders (Antigravity keeps its own global rules), and OpenCode
-    still reads them, so the digest would only repeat them. It is a setting, not a
+    `worktree` or `project`, the file's text is read at each start and added to the end of the task agent's instructions
+    on Claude Code and pi, so a short digest of your own rules can stand in for the folders above its worktree. The other
+    CLIs don't get it: Codex and Antigravity never read those folders (Antigravity keeps its own global rules), and
+    OpenCode still reads them, so the digest would only repeat them. It is a setting, not a
     file of the repository: the path stays in `~/.shepherdr`. A file that is missing, unreadable or empty is logged
     once, and the agent starts without it. With `all` the file is not read. `shepherdr set tasks.contextFiles worktree`
     and `shepherdr set tasks.hostRules /home/you/host-rules.md` set them Everywhere; add `--space NAME` to give one
     space its own, such as `shepherdr set tasks.contextFiles all --space NAME` for one that wants the old start. The
     [Private instructions](#private-instructions) of the task agents deliver text the same way, from Settings itself.
+  - **By model** (`tasks.contextFilesByModel` and `tasks.hostRulesByModel`, texts, empty by default): the same two
+    choices for some models, so a model that does better with fewer instructions (a small local one, say) can be kept to
+    its project while the rest keep the plain setting. Each is a comma-separated list of `pattern=value` entries, the patterns written as in
+    [Most agents at once](#models) (`models.maxAtOnce`): a provider (`pi.spark`, every model of pi's `spark` provider;
+    `claude`, every Claude Code model) or one model (`pi.spark/inkling-2-mini-tf-v3`, `claude/claude-opus-5-5`), in
+    lowercase. Name pi's and OpenCode's providers after a dot (`pi.spark`, `opencode.opencode-go`): `pi` or `opencode`
+    alone covers no model of a provider, and, unlike in `models.maxAtOnce`, is not rewritten. The value of
+    `tasks.contextFilesByModel` is `all`, `worktree` or `project`; the value of `tasks.hostRulesByModel` is the absolute
+    path of a text file (no comma in it; a later `=` is part of it) or `none`, no file for those models even where the
+    plain setting names one. `shepherdr set tasks.contextFilesByModel "pi.spark/inkling-2-mini-tf-v3=project"` and
+    `shepherdr set tasks.hostRulesByModel "pi.spark/inkling-2-mini-tf-v3=/home/you/task-safety-rules.md"` give that one
+    model the project level and its own rules file; `pi.spark=project, claude=worktree` covers a provider and a CLI.
+    - **Which entry wins.** The model the task's agent starts on picks it, at every start and restart: its own model's
+      entry, else its provider's, else the plain setting (`tasks.contextFiles`, `tasks.hostRules`). So a restart on another
+      model, or a backup that takes over on another model, reads that model's entries and not its predecessor's. The two
+      texts are independent: a model can have a level and no file entry, and it then reads the plain file (which is read
+      only at `worktree` and `project`).
+    - **Levels.** Each text is set Everywhere, per machine or per space; the most specific level that sets one is the one
+      read, as a whole (as `models.maxAtOnce` does): a space's own text replaces the machine's and Everywhere's, and
+      `shepherdr set tasks.contextFilesByModel off --space NAME` gives that space no entries of its own. A text is
+      checked when it is set: a bad level, a relative path, an entry without `=`, a pattern given twice or past 200
+      entries is refused with the reason.
+    - **Used at the next start or restart**, like the plain settings: a running agent is not touched, and the change is
+      not offered as a restart of its own. Coordinators and the headless reviewer and advisor runs are unchanged, and the
+      CLIs the plain settings do not reach (Codex, Antigravity, OpenCode) take the entry's level the same way and get no
+      digest.
 - **Coordinators** (`coordinator.agent`, `coordinator.model`, `coordinator.effort`): the CLI, model and effort a new
   coordinator starts with, set and inherited the same way as the tasks' three. Its backup's own pair sits under
   Coordinators in [Backup agents](#backup-agents).

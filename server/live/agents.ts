@@ -142,8 +142,9 @@ export interface AgentRecord {
   flags?: string[]
   /** instructions appended to the CLI's system prompt (or sent first, hidden, where it has no such option) */
   system?: string
-  /** which instruction files a task's agent reads, as Settings said when it started (tasks.contextFiles): `worktree`
-   *  keeps it to its worktree's own, Claude Code and pi only (`narrowed`); a coordinator has none */
+  /** which instruction files a task's agent reads, as Settings said when it started (tasks.contextFiles, or its model's entry in
+   *  tasks.contextFilesByModel): `worktree` keeps it to its worktree's own and its CLI's user-level ones, `project` to its
+   *  worktree's own, Claude Code and pi only (`narrowed`); a coordinator has none */
   contextFiles?: ContextFiles
   /** log files, oldest first: one per session */
   logs: string[]
@@ -1648,10 +1649,11 @@ export class Agents extends Emitter<Events> {
       // The same file lets it run its own shepherdr command without a prompt (readers/own-commands.ts), by the exact
       // path Shepherdr puts on its PATH and its own chat identity
       // a task agent kept to its worktree's instruction files is told which ones above it to leave out, and keeps its user memory
+      // (with `project` that goes too)
       const h = hookSettings(HOOKS_DIR, r.name, {
         command: agentEnv(r.key, ROOT).SHEPHERDR_COMMAND,
         chat: r.key,
-        ...(this.narrowed(r) ? { excludes: claudeExcludes(r.cwd, claudeConfigDir(r.env)) } : {}),
+        ...(this.narrowed(r) ? { excludes: claudeExcludes(r.cwd, claudeConfigDir(r.env), r.contextFiles === 'project' ? 'project' : 'worktree') } : {}),
       })
       r.hooks = h.events
       a.push('--settings', h.settings)
@@ -1728,7 +1730,7 @@ export class Agents extends Emitter<Events> {
 
   /**
    * Whether this agent reads only its worktree's own instruction files, besides its CLI's user-level ones and Shepherdr's
-   * (tasks.contextFiles = worktree): a task agent, never a coordinator, on a CLI that can be kept to them. Claude Code
+   * (tasks.contextFiles = worktree or project): a task agent, never a coordinator, on a CLI that can be kept to them. Claude Code
    * (`claudeMdExcludes`) and pi (`--no-context-files`) can. Codex reads from its project root (the folder with a .git: a
    * worktree's) down and Antigravity from where it starts to the repository root, so neither reads above a worktree and
    * they have nothing to switch off. OpenCode reads every folder up to the home folder and has no flag, setting or
@@ -1736,7 +1738,7 @@ export class Agents extends Emitter<Events> {
    * is no switch to build a feature on).
    */
   private narrowed(r: AgentRecord) {
-    return r.contextFiles === 'worktree' && taskWorktreeKey(r.key) && (r.kind === 'claude' || r.kind === 'pi')
+    return (r.contextFiles === 'worktree' || r.contextFiles === 'project') && taskWorktreeKey(r.key) && (r.kind === 'claude' || r.kind === 'pi')
   }
 
   /** pi started with --no-context-files by the human's own flag reads none, and keeps none */
@@ -1750,9 +1752,10 @@ export class Agents extends Emitter<Events> {
     return r.kind === 'pi' && this.narrowed(r) && !this.noContext(r)
   }
 
-  /** what an instructions file holds: Shepherdr's instructions and, for pi kept to its worktree, the instruction files it keeps */
+  /** what an instructions file holds: Shepherdr's instructions and, for pi kept to its worktree, the instruction files it keeps
+   *  (its agent directory's one only with `worktree`) */
   private instructionsOf(r: AgentRecord) {
-    return [r.system, this.keeps(r) ? piContext(r.cwd, piAgentDir(r.env)) : ''].filter(Boolean).join('\n\n')
+    return [r.system, this.keeps(r) ? piContext(r.cwd, r.contextFiles === 'project' ? undefined : piAgentDir(r.env)) : ''].filter(Boolean).join('\n\n')
   }
 
   /** the files Shepherdr starts its CLI with now, by flag: its hooks' settings and its instructions. One started with
