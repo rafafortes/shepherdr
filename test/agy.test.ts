@@ -417,18 +417,76 @@ describe('the mirror of a conversation', () => {
     expect(mirrorConversation('conv-frozen', file)).toBe(0)
   })
 
+  test('a tool call that failed (step 132 with error_details, status 7) is a tool line that carries its error, never an error line', () => {
+    // the real store's failed calls: the model reads the error and recovers, so the turn does not end
+    makeConversation(join(convs, 'conv-tool-error.db'), [
+      { idx: 0, step_type: 14, payload: userPayload('review it', 100) },
+      { idx: 1, step_type: 15, payload: agentPayload({ sec: 101, tokensIn: 5, tokensOut: 1 }) },
+      {
+        idx: 2,
+        step_type: 132,
+        status: 7,
+        payload: toolPayload({ tool: 'view_file', args: '{"AbsolutePath":"/w/a.png"}', sec: 102 }),
+        error: pb({ '1': 'file does not exist', '2': 'file does not exist' }),
+      },
+      {
+        idx: 3,
+        step_type: 132,
+        status: 7,
+        payload: toolPayload({ tool: 'run_command', args: '{"CommandLine":"git status"}', output: 'partial', sec: 103 }),
+        error: pb({ '1': 'permission check failed', '2': 'for unsandboxed git status' }),
+      },
+      // the other steps that carry an error stay error lines: a model response that failed, a provider's error step
+      { idx: 4, step_type: 15, error: pb({ '1': 'quota' }) },
+      { idx: 5, step_type: 17, payload: pb({ ...stepAt(104), '24.3.2': 'UNAVAILABLE (code 503): No capacity', '24.3.7': 503 }) },
+    ])
+    const file = join(folder('tool-error'), 'conv-tool-error.jsonl')
+    expect(mirrorConversation('conv-tool-error', file)).toBe(6)
+    expect(lines(file)).toEqual([
+      { idx: 0, at: 100_000, kind: 'user', text: 'review it' },
+      { idx: 1, at: 101_000, kind: 'agent', tokensIn: 5, tokensOut: 1 },
+      // agy repeats its one message in the error: it is said once
+      { idx: 2, at: 102_000, kind: 'tool', tool: 'view_file', args: '{"AbsolutePath":"/w/a.png"}', error: 'file does not exist' },
+      { idx: 3, at: 103_000, kind: 'tool', tool: 'run_command', args: '{"CommandLine":"git status"}', output: 'partial', error: 'permission check failed | for unsandboxed git status' },
+      { idx: 4, at: 0, kind: 'error', text: 'quota' },
+      { idx: 5, at: 104_000, kind: 'error', text: 'UNAVAILABLE (code 503): No capacity', status: 503 },
+    ])
+    // read by the chat's reader: the failed calls are failed steps, and only the two provider errors end a turn
+    const ev = new LogTail(file, readerFor('agy') ?? new AgyReader()).readAll()
+    expect(ev.filter((e) => e.kind === 'step').map((e) => e.kind === 'step' && e.failed)).toEqual([true, true])
+    expect(ev.filter((e) => e.kind === 'error').map((e) => e.id)).toEqual(['error-4', 'error-5'])
+  })
+
+  test('a mirror of the format before this one, with a failed tool call as an error line, is written again whole with the tool line', () => {
+    makeConversation(join(convs, 'conv-tool-error-old.db'), [
+      { idx: 0, step_type: 14, payload: userPayload('go', 100) },
+      { idx: 1, step_type: 132, status: 7, payload: toolPayload({ tool: 'view_file', args: '{}', sec: 101 }), error: pb({ '1': 'file does not exist' }) },
+    ])
+    const file = join(folder('tool-error-old'), 'conv-tool-error-old.jsonl')
+    writeFileSync(
+      file,
+      `${JSON.stringify({ mirror: 3 })}\n${JSON.stringify({ idx: 0, at: 100_000, kind: 'user', text: 'go' })}\n${JSON.stringify({ idx: 1, at: 101_000, kind: 'error', text: 'file does not exist' })}\n`,
+    )
+    expect(mirrorConversation('conv-tool-error-old', file)).toBe(2)
+    expect(readFileSync(file, 'utf8').split('\n')[0]).toBe(MIRROR_HEAD)
+    expect(MIRROR_HEAD).toBe(JSON.stringify({ mirror: 4 }))
+    expect(lines(file)[1]).toEqual({ idx: 1, at: 101_000, kind: 'tool', tool: 'view_file', args: '{}', error: 'file does not exist' })
+  })
+
   test('a step whose payload or error is malformed keeps what it can: no text, no time, "the step failed"', () => {
     makeConversation(join(convs, 'conv-bad.db'), [
       { idx: 0, step_type: 14, payload: Uint8Array.from([0x0a, 0x05, 0x61]) },
       { idx: 1, step_type: 15, error: Uint8Array.from([0x0a]) },
       { idx: 2, step_type: 132, payload: Uint8Array.from([0x80]) },
+      { idx: 3, step_type: 132, payload: Uint8Array.from([0x80]), error: Uint8Array.from([0x0a]) },
     ])
     const file = join(folder('bad'), 'conv-bad.jsonl')
-    expect(mirrorConversation('conv-bad', file)).toBe(3)
+    expect(mirrorConversation('conv-bad', file)).toBe(4)
     expect(lines(file)).toEqual([
       { idx: 0, at: 0, kind: 'user' },
       { idx: 1, at: 0, kind: 'error', text: 'the step failed' },
       { idx: 2, at: 0, kind: 'tool' },
+      { idx: 3, at: 0, kind: 'tool', error: 'the step failed' },
     ])
   })
 

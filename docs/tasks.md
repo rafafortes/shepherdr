@@ -71,7 +71,10 @@
   the first gets the change since the last reviewed commit as its focus, with the whole diff still read for context: both
   ranges are named in the reviewer prompt and in the round's answer. Out of rounds with the final commit unreviewed, the
   agent says why in its chat and stops; only its coordinator adds one. A pane review that errored, or was cut short with
-  nothing written, frees its reviewer and records no commit: it reviewed nothing.
+  nothing written, frees its reviewer and records no commit: it reviewed nothing. A reviewer's error ends the round only when
+  nothing of the reviewer's own work (a new turn, its words, a step) follows it within 45 s: a CLI retries a failed request
+  by itself (agy's longest wait between tries was 22 s), and each new error starts the 45 s again. A failed tool call is
+  never an error.
 - Want something noted but not started? Ask for it "for later": the coordinator adds it with `--later`, and its agent
   starts all the same, with "don't start yet, wait for a go" in its brief. It says in one line that it has it and the task shows To do (`shepherdr todo`).
   Tap it and you are in its chat, like any other: say go when you are ready, or say what to change. The agent decides
@@ -430,7 +433,8 @@
   to 900 s with progress on stderr, reads the reviewer's last plain message from its own CLI log (not the screen) and
   closes the pane. A round cut by the timeout
   prints what the reviewer had written so far, marked cut short, so the agent can use it or fall back to one subagent
-  review instead of starting over. Headless is only the fallback when a pane cannot open (no herdr space, or the CLI
+  review instead of starting over; a provider error in the reviewer's log does the same 45 s after it, unless the reviewer
+  goes on from it. Headless is only the fallback when a pane cannot open (no herdr space, or the CLI
   will not start interactively): the answer says so and gives the CLI's line to run in the foreground, stdin closed,
   under `timeout 900` with its shell tool's timeout raised as far as the harness allows (600000 ms per call in Claude
   Code and OpenCode, where the call then backgrounds rather than stops; at least 960 s in pi), followed by `--done`.

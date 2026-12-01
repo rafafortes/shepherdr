@@ -261,6 +261,20 @@ describe('opencode reader', () => {
     expect(turns(ev)).toEqual(['turn-end:turn-a20'])
   })
 
+  test('a tool part that failed is a failed step, never an error: the row goes on to the reply, and only that reply ends the turn', () => {
+    const ev = parse([
+      row('u30', 'user', { text: 'look at the picture' }),
+      turn('a30', {
+        content: [{ type: 'tool', tool: 'read', state: { status: 'error', input: { filePath: '/w/a.png' }, error: 'File not found: /w/a.png' } }],
+        finish: 'tool-calls',
+      }),
+      turn('a31', { content: [{ type: 'text', text: 'It is not there.' }], finish: 'stop' }),
+    ])
+    expect(ev.find((e) => e.kind === 'step')).toMatchObject({ id: 'a30-0', tool: 'read', failed: true })
+    expect(ev.some((e) => e.kind === 'error')).toBe(false)
+    expect(turns(ev)).toEqual(['turn-start:start-u30', 'turn-end:turn-a31'])
+  })
+
   test('a tool-only row keeps the turn open until the reply after it; a tool run counts its result', () => {
     const ev = parse([
       row('u11', 'user', { text: 'go' }),

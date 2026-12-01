@@ -410,8 +410,11 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
   written there). Shepherdr finds the newest conversation of the folder in its summaries and copies the final steps into
   `<shepherdr home>/agy/<conversation id>.jsonl`, which the chat reads: the human's and the agent's words, each tool call
   (a shell command with its output), the model and the tokens of each reply, and the errors. A step still running is read
-  once it is over. A provider's error step (its quota, a rate limit) is read as a cut-off with its HTTP status, so the
-  retries, the waits and the backup agent apply as for the other CLIs.
+  once it is over. A tool call that failed (a file that is not there, a bad line range, a refused command) is a failed step
+  with its error words one tap deeper, never an error: the model reads it and goes on. A provider's error step (its quota, a
+  rate limit) is read as a cut-off with its HTTP status, so the retries, the waits and the backup agent apply as for the
+  other CLIs; agy retries a failed request by itself (up to about 22 s between tries), so an error that young is not a
+  cut-off yet: it is looked at again once it has stood 30 s with nothing after it.
 - **Background commands.** agy runs long shell commands in the background and its turn can end while they run. Their
   count in the footer ("· 2 task(s)") or their rows below the input box count as work while they run, as Claude Code's
   shells do; once they are gone the task needs you again. Its approval prompts are not read from the log: they show on

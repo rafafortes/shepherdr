@@ -34,6 +34,9 @@ export interface RoundDeps {
   sleep?: (ms: number) => Promise<void>
   timeout?: number
   poll?: number
+  /** how long an error in the reviewer's log may stand with nothing of the reviewer's own work after it before the round
+   *  gives up on it (ms); a CLI retries a failed request itself, and agy's longest wait between two tries was 22 s */
+  errorGrace?: number
   /** where to look for the reviewer's transcript; defaults to the CLI's own log, found by cwd, session and start time */
   findings?: (kind: string, cwd: string, since: number, session?: string, exclude?: string) => Promise<Findings>
   onStep?: (words: string) => void
@@ -44,8 +47,11 @@ export interface Findings {
   file?: string
   text: string
   done: boolean
-  /** a provider cut-off or sign-out: a review that cannot run is a failure, not an empty verdict */
+  /** a provider cut-off or sign-out: a review that cannot run is a failure, not an empty verdict. Only an error the
+   *  reviewer has not gone on from: nothing of its own work (a turn start, its words, a step) comes after it */
   error?: string
+  /** the log's own id of that error, so a second error tells from the first (the round's grace window starts again) */
+  errorId?: string
 }
 
 export interface RoundResult {
@@ -61,6 +67,11 @@ export interface RoundResult {
   /** why a pane could not be used: the caller prints the headless line and leaves the round for `--done` */
   failed?: string
 }
+
+/** how long a reviewer's error may stand with nothing after it before the round fails on it: a CLI retries a failed provider
+ *  request by itself (agy waited 11.7, 15.4, 19.0 and 21.8 s between four tries and then went on), so a round does not give
+ *  up on the first error it reads. A quota or a sign-out has nothing after it and fails this long after it, not at 900 s */
+export const REVIEW_ERROR_GRACE = 45_000
 
 /** the names herdr accepts: [a-z][a-z0-9_-]{0,31}; a round's reviewer is named after its task and role */
 const paneName = (id: string) => `shep-${id.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}-review`
@@ -101,7 +112,9 @@ function sessionLog(kind: string, cwd: string, since: number, session?: string, 
 
 /** the last plain message of a CLI log: its reader's `agent` events, latest text per id, in write order. `done` is its
  *  end-of-turn marker — all five readers emit one. A timeout reads whatever is there, so a cut round keeps its findings
- *  (SHE-180's rule) instead of starting over. An error event is a failed review, not a silent empty one. */
+ *  (SHE-180's rule) instead of starting over. An error event is a failed review, not a silent empty one — unless the reviewer
+ *  went on from it: a CLI retries a failed provider request itself (agy, pi), and a model response, a step or a new turn
+ *  after the error is the reviewer's own work, so that error is not the end of its review. */
 export async function readFindings(kind: string, cwd: string, since: number, session?: string, exclude?: string): Promise<Findings> {
   const reader = readerFor(kind)
   if (!reader) return { text: '', done: false }
@@ -121,15 +134,23 @@ export async function readFindings(kind: string, cwd: string, since: number, ses
   let text = ''
   let done = false
   let error: string | undefined
+  let errorId: string | undefined
   for (const e of events) {
+    // the reviewer's own work after an error: it went on, so the error is not where its review ended, and the turn that
+    // the error closed is not the turn it is in now
+    if (error !== undefined && (e.kind === 'turn-start' || e.kind === 'agent' || e.kind === 'step' || e.kind === 'step-end')) {
+      error = errorId = undefined
+      done = false
+    }
     if (e.kind === 'agent') text = e.text
     else if (e.kind === 'turn-end') done = true
     else if (e.kind === 'error') {
       done = true
       error = e.text
+      errorId = e.id
     }
   }
-  return { file, text: text.trim(), done, error }
+  return { file, text: text.trim(), done, error, ...(errorId !== undefined ? { errorId } : {}) }
 }
 
 /**
@@ -155,6 +176,7 @@ export async function runReviewInPane(
   const sleep = o.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)))
   const timeout = o.timeout ?? REVIEW_RUN_TIMEOUT
   const poll = o.poll ?? 1000
+  const grace = o.errorGrace ?? REVIEW_ERROR_GRACE
   const start = o.now?.() ?? Date.now()
   const kind = o.reviewer.kind
   const chat = `${o.id}/Reviewer`
@@ -201,6 +223,9 @@ export async function runReviewInPane(
     let text = ''
     let done = false
     const until = start + timeout
+    // the error the reviewer's log ends in now, and when this round first saw it: a CLI retries a failed provider request
+    // by itself, so the round waits for the reviewer to go on before it fails on an error (a new error starts the wait again)
+    let erred: { id: string; since: number } | undefined
     for (;;) {
       const got = await read(kind, o.cwd, start - 2000, session, before.file)
       text = got.text || text
@@ -210,14 +235,24 @@ export async function runReviewInPane(
         step(`Review round ${o.round} is still running in ${o.id}'s reviewer pane (${kind}).`)
         beat = at + 60_000
       }
-      // a signed-out or quota-hit reviewer fails now, instead of holding the round for the full 900 s. Text written
-      // before the error is still useful, but the round was cut short, not a finished review (the check below must come
-      // before `done && text`: an error event sets done too, so the old order returned a preamble as a complete review).
-      if (got.error) return { pane, args, findings: text, cutShort: true, error: got.error }
-      if (done && text) break
+      // a signed-out or quota-hit reviewer fails after the grace window, instead of holding the round for the full 900 s.
+      // Text written before the error is still useful, but the round was cut short, not a finished review (the check below
+      // must come before `done && text`: an error event sets done too, so the old order returned a preamble as a complete
+      // review). An error the reviewer goes on from is no error here: readFindings reports none once its work follows it.
+      if (got.error) {
+        const id = `${got.errorId ?? ''}|${got.error}`
+        if (erred?.id !== id) {
+          erred = { id, since: at }
+          step(
+            `Review round ${o.round}: ${o.id}'s reviewer (${kind}) logged an error (${got.error.replace(/\s+/g, ' ').slice(0, 200)}); waiting ${Math.round(grace / 1000)} s to see whether it goes on.`,
+          )
+        }
+        if (at - erred.since >= grace) return { pane, args, findings: text, cutShort: true, error: got.error }
+      } else erred = undefined
+      if (!got.error && done && text) break
       if (now() >= until) {
         step(`Review round ${o.round}'s pane timed out after ${Math.round(timeout / 1000)} s; keeping what it wrote so far.`)
-        return { pane, args, findings: text, cutShort: true }
+        return { pane, args, findings: text, cutShort: true, ...(got.error ? { error: got.error } : {}) }
       }
       await sleep(poll)
     }

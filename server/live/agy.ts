@@ -246,9 +246,11 @@ export function headlessOutcome(out: string, code: number): { ok: boolean; said:
 
 /** the mirror's format, its first line: a mirror without it, or of another number, was written by an older Shepherdr,
  *  which read some steps otherwise (a provider's cut-off, step 17, as nothing; a model response agy had not committed yet as
- *  an empty line), and is rebuilt once, whole (mirrorConversation). 3: a model response's line waits until agy has committed
- *  it, and its model and tokens come from the generation row that answers its step, not from where it falls among them */
-export const MIRROR_HEAD = JSON.stringify({ mirror: 3 })
+ *  an empty line; a tool call that failed as a provider's error), and is rebuilt once, whole (mirrorConversation). 3: a model
+ *  response's line waits until agy has committed it, and its model and tokens come from the generation row that answers its
+ *  step, not from where it falls among them. 4: a tool call that failed (step 132 with error_details) is a tool line that
+ *  carries its error, no longer an error line that ended the turn */
+export const MIRROR_HEAD = JSON.stringify({ mirror: 4 })
 
 /** whether a mirror is of the current format: its first line is MIRROR_HEAD */
 function current(file: string): boolean {
@@ -306,10 +308,11 @@ function genModel(gen: Uint8Array | undefined, ids: string[]): string | undefine
   return label ? modelOf(label, ids) : undefined
 }
 
-/** the error of a step: its readable strings, joined; a step with none of them still says it failed */
+/** the error of a step: its readable strings, joined (agy repeats one: "file does not exist | file does not exist", said
+ *  once); a step with none of them still says it failed */
 function errorText(err: Uint8Array): string {
   const parts = (fields(err) ?? []).map((f) => text(f.value)).filter((s): s is string => !!s)
-  return parts.join(' | ') || 'the step failed'
+  return [...new Set(parts)].join(' | ') || 'the step failed'
 }
 
 export interface AgyLine {
@@ -321,6 +324,9 @@ export interface AgyLine {
   tool?: string
   args?: string
   output?: string
+  /** a tool call that failed (a file that is not there, a bad line range): the model sees it and goes on, so it is no
+   *  provider error (kind 'error') but a tool line that says why it failed */
+  error?: string
   model?: string
   tokensIn?: number
   tokensOut?: number
@@ -338,7 +344,8 @@ function providerErrorOf(p: Uint8Array): { text: string; status?: number } {
 function lineOf(s: { idx: number; step_type: number; step_payload: Uint8Array | null; error_details: Uint8Array | null }, gen: Uint8Array | undefined, ids: string[]): AgyLine {
   const p = s.step_payload ?? new Uint8Array(0)
   const base = { idx: s.idx, at: stepTime(p) }
-  if (s.error_details?.length) return { ...base, kind: 'error', text: errorText(s.error_details) }
+  // a failed tool call is a tool line that carries its error: agy's model reads it and recovers, and it is no turn's end
+  if (s.error_details?.length && s.step_type !== 132) return { ...base, kind: 'error', text: errorText(s.error_details) }
   switch (s.step_type) {
     case 14:
       return { ...base, kind: 'user', text: text(field(p, '19.2')) }
@@ -355,7 +362,14 @@ function lineOf(s: { idx: number; step_type: number; step_payload: Uint8Array | 
       }
     }
     case 132:
-      return { ...base, kind: 'tool', tool: text(field(p, '5.4.2')), args: text(field(p, '5.4.3')), output: text(field(p, '140.2.1')) }
+      return {
+        ...base,
+        kind: 'tool',
+        tool: text(field(p, '5.4.2')),
+        args: text(field(p, '5.4.3')),
+        output: text(field(p, '140.2.1')),
+        ...(s.error_details?.length ? { error: errorText(s.error_details) } : {}),
+      }
     case 101:
       return { ...base, kind: 'notice', text: text(field(p, '114.4.4')) }
     case 17:

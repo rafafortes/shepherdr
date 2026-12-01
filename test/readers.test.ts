@@ -896,3 +896,68 @@ describe('turn marks', () => {
     expect(turns(retry)).toEqual(['turn-start', 'turn-end', 'turn-start', 'turn-end'])
   })
 })
+
+/* ---------- a tool call that fails ---------- */
+
+// The model sees a failed tool call (a file that is not there, a bad range, a refused command) and goes on, so a reader must
+// never turn one into the provider's error or the end of a turn: a review round fails on an error event, and a chat is cut
+// off by one (server/live/review-pane.ts readFindings, chats.ts cutOff). agy's and OpenCode's are in their own test files.
+describe('a tool call that fails', () => {
+  const noError = (ev: LogEvent[]) => expect(ev.filter((e) => e.kind === 'error')).toEqual([])
+  const ends = (ev: LogEvent[]) => ev.filter((e) => e.kind === 'turn-end').map((e) => e.id)
+
+  test('Claude Code: its tool result with is_error is a failed step; no error, and the turn ends with the reply only', () => {
+    const ev = parse('claude', [
+      cuser('u1', 'Look at the picture', typed),
+      cassistant('a1', 'msg_F1', { type: 'tool_use', id: 'toolu_F', name: 'Read', input: { file_path: '/work/app/a.png' } }, 'tool_use'),
+      cuser('u2', [{ tool_use_id: 'toolu_F', type: 'tool_result', content: 'File does not exist.', is_error: true }], { toolUseResult: 'File does not exist.', sourceToolAssistantUUID: 'x' }),
+      cassistant('a2', 'msg_F2', { type: 'text', text: 'It is not there.' }, 'end_turn'),
+    ])
+    expect(ev.find((e) => e.kind === 'step')).toMatchObject({ id: 'toolu_F', tool: 'Read', step: 'read' })
+    expect(ev.find((e) => e.kind === 'step-end')).toMatchObject({ id: 'toolu_F', failed: true })
+    noError(ev)
+    expect(ends(ev)).toEqual(['turn-msg_F2'])
+  })
+
+  test('Codex: a command that failed is a failed step (its exit code), and a call output ends its step; no error, no end of turn', () => {
+    const ev = parse('codex', [
+      line('event_msg', { type: 'task_started', turn_id: 'turn-1', started_at: 1792927516 }),
+      line('event_msg', {
+        type: 'item_completed',
+        item: {
+          type: 'CommandExecution',
+          id: 'exec-1',
+          command: ['/bin/bash', '-lc', 'cat nope.txt'],
+          parsed_cmd: [{ type: 'unknown', cmd: 'cat nope.txt' }],
+          status: 'failed',
+          exit_code: 1,
+          aggregated_output: 'cat: nope.txt: No such file or directory',
+        },
+      }),
+      line('response_item', { type: 'function_call', call_id: 'call_1', name: 'exec_command', arguments: '{"cmd":"git nope"}' }),
+      line('response_item', { type: 'function_call_output', call_id: 'call_1', output: 'git: nope is not a git command' }),
+      cxmsg('msg_a1', 'assistant', [{ type: 'output_text', text: 'It is not there.', annotations: [] }]),
+      line('event_msg', { type: 'task_complete', turn_id: 'turn-1', last_agent_message: 'It is not there.', duration_ms: 1000 }),
+    ])
+    expect(ev.filter((e) => e.kind === 'step').map((e) => e.kind === 'step' && [e.id, !!e.failed])).toEqual([
+      ['exec-1', true],
+      ['call_1', false],
+    ])
+    expect(ev.find((e) => e.kind === 'step-end')).toMatchObject({ id: 'call_1' })
+    noError(ev)
+    expect(ends(ev)).toEqual(['turn-turn-1'])
+  })
+
+  test('pi: a tool result with isError is a failed step; no error, and the turn ends with the reply only', () => {
+    const ev = parse('pi', [
+      pimsg('f1', null, { role: 'user', content: [{ type: 'text', text: 'Look at the picture' }], timestamp: 1 }),
+      pimsg('f2', 'f1', { role: 'assistant', content: [{ type: 'toolCall', id: 'call_f', name: 'read', arguments: { path: '/work/app/a.png' } }], usage: {}, stopReason: 'toolUse', timestamp: 2 }),
+      pimsg('f3', 'f2', { role: 'toolResult', toolCallId: 'call_f', toolName: 'read', content: [{ type: 'text', text: 'ENOENT: no such file' }], isError: true, timestamp: 3 }),
+      pimsg('f4', 'f3', { role: 'assistant', content: [{ type: 'text', text: 'It is not there.' }], usage: {}, stopReason: 'stop', timestamp: 4 }),
+    ])
+    expect(ev.find((e) => e.kind === 'step')).toMatchObject({ id: 'pi-call_f', tool: 'read' })
+    expect(ev.find((e) => e.kind === 'step-end')).toMatchObject({ id: 'pi-call_f', failed: true })
+    noError(ev)
+    expect(ends(ev)).toEqual(['turn-f4'])
+  })
+})

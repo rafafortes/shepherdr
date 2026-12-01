@@ -5,7 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { outputAt } from '../server/live/activity.ts'
-import { AgyReader, agyStep } from '../server/live/readers/agy.ts'
+import { AGY_RETRY_SETTLE_MS, AgyReader, agyStep } from '../server/live/readers/agy.ts'
 import { headless } from '../server/live/readers/background.ts'
 import { commandSay } from '../server/live/readers/steps.ts'
 import type { LogEvent } from '../server/live/readers/types.ts'
@@ -73,10 +73,10 @@ describe('agy reader: turns and words', () => {
     expect(brief(parse([{ idx: 5, at: 130, kind: 'tool', tool: 'run_command', args: '{"CommandLine":"ls"}', output: '' }], reader, FILE))).toEqual(['turn-start:start-5', 'step:tool-5'])
   })
 
-  test('an error ends the turn with its words', () => {
+  test('an error ends the turn with its words, and says how long agy may still go on by itself', () => {
     const ev = parse([{ idx: 7, at: 140, kind: 'error', text: 'quota | exceeded' }])
     expect(ev.slice(1)).toEqual([
-      { kind: 'error', id: 'error-7', at: 140, text: 'quota | exceeded' },
+      { kind: 'error', id: 'error-7', at: 140, text: 'quota | exceeded', settleMs: AGY_RETRY_SETTLE_MS },
       { kind: 'turn-end', id: 'turn-7', at: 140 },
     ])
     expect(parse([{ idx: 8, at: 141, kind: 'error' }]).find((e) => e.kind === 'error')).toMatchObject({ text: 'the step failed' })
@@ -85,7 +85,7 @@ describe('agy reader: turns and words', () => {
   test("an error with its provider's HTTP status keeps it, and still ends the turn", () => {
     const ev = parse([{ idx: 9, at: 150, kind: 'error', text: 'RESOURCE_EXHAUSTED (code 429)', status: 429 }])
     expect(ev.slice(1)).toEqual([
-      { kind: 'error', id: 'error-9', at: 150, text: 'RESOURCE_EXHAUSTED (code 429)', status: 429 },
+      { kind: 'error', id: 'error-9', at: 150, text: 'RESOURCE_EXHAUSTED (code 429)', status: 429, settleMs: AGY_RETRY_SETTLE_MS },
       { kind: 'turn-end', id: 'turn-9', at: 150 },
     ])
   })
@@ -142,6 +142,39 @@ describe('agy reader: tool calls as steps', () => {
     expect(run({ output: 'Command exited with code 2.' })).toMatchObject({ failed: true })
   })
 
+  test('a tool call that failed is a failed step with no error event and no end of turn: the turn goes on', () => {
+    const reader = new AgyReader()
+    const ev = parse(
+      [
+        { idx: 1, at: 101, kind: 'agent' },
+        { idx: 2, at: 102, kind: 'tool', tool: 'view_file', args: '{"AbsolutePath":"/w/a.png"}', error: 'file does not exist' },
+        { idx: 3, at: 103, kind: 'agent' },
+        { idx: 4, at: 104, kind: 'tool', tool: 'view_file', args: '{"AbsolutePath":"/w/a.ts"}', output: 'the file' },
+        { idx: 5, at: 105, kind: 'agent', text: 'major: it breaks' },
+      ],
+      reader,
+    )
+    // the failed call is one step, failed, with its line to read why from; nothing in the stream says the turn ended or erred
+    expect(ev.find((e) => e.id === 'tool-2')).toMatchObject({ kind: 'step', tool: 'view_file', step: 'other', title: 'Used view file', end: 102, failed: true, out: { file: FILE, offset: 100 } })
+    expect(ev.some((e) => e.kind === 'error')).toBe(false)
+    expect(brief(ev)).toEqual(['step:tool-2', 'step:tool-4', 'agent:major: it breaks', 'turn-end:turn-5'])
+    // the call that went well is not failed, and the one turn is the one the model's reply ends
+    expect(ev.find((e) => e.id === 'tool-4')).not.toHaveProperty('failed', true)
+  })
+
+  test('a failed tool call after an ended turn starts a turn of its own, and still ends nothing', () => {
+    const reader = new AgyReader()
+    parse([{ idx: 1, at: 110, kind: 'agent', text: 'done' }], reader)
+    const ev = parse([{ idx: 5, at: 130, kind: 'tool', tool: 'run_command', args: '{"CommandLine":"cat /nope"}', error: 'target not found' }], reader)
+    expect(brief(ev)).toEqual(['turn-start:start-5', 'step:tool-5'])
+    expect(ev.find((e) => e.kind === 'step')).toMatchObject({ failed: true })
+  })
+
+  test('a failed shell command that also ran says its words: failed by its error, its exit code too', () => {
+    expect(run({ error: 'permission check failed for unsandboxed "git status"', output: undefined })).toMatchObject({ failed: true })
+    expect(run({ error: 'x', output: 'Command exited with code 0.' })).toMatchObject({ failed: true })
+  })
+
   test('a shell command with no summary is worded from what it runs', () => {
     expect(run({ args: '{"CommandLine":"git status"}' })).toMatchObject({ step: 'run', title: 'Checked git status' })
     expect(run({ args: 'not json' })).toMatchObject({ step: 'run' })
@@ -179,6 +212,23 @@ describe('agy reader: tool calls as steps', () => {
     const step = ev.find((e) => e.kind === 'step')!
     expect(step.kind === 'step' && step.out).toEqual({ file, offset })
     expect(outputAt(step.kind === 'step' ? step.out! : { file, offset }, step.id)).toBe('Command exited with code 0.\n\nCommand output: a.txt')
+  })
+
+  test('outputAt: a tool call that failed says why first, then what it printed; one that went well, only its output', () => {
+    const dir = tmp('agy-reader-failed-out')
+    const file = join(dir, 'conv-1.jsonl')
+    const lines = [
+      { idx: 1, kind: 'tool', tool: 'view_file', error: 'file does not exist' },
+      { idx: 2, kind: 'tool', tool: 'run_command', error: 'permission check failed', output: 'partial' },
+      { idx: 3, kind: 'tool', tool: 'run_command', output: 'fine' },
+      { idx: 4, kind: 'tool', tool: 'run_command', error: '', output: '' },
+    ].map((l) => JSON.stringify(l))
+    writeFileSync(file, `${lines.join('\n')}\n`)
+    const at = (n: number) => lines.slice(0, n).reduce((o, l) => o + Buffer.byteLength(l) + 1, 0)
+    expect(outputAt({ file, offset: at(0) }, 'tool-1')).toBe('file does not exist')
+    expect(outputAt({ file, offset: at(1) }, 'tool-2')).toBe('permission check failed\n\npartial')
+    expect(outputAt({ file, offset: at(2) }, 'tool-3')).toBe('fine')
+    expect(outputAt({ file, offset: at(3) }, 'tool-4')).toBeUndefined()
   })
 
   test('outputAt: a line that is no tool call has no output of its own', () => {

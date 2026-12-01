@@ -1017,12 +1017,15 @@ export class Chats {
   }
 
   /** what cut off the agent's last turn (its provider failed), when nothing began since; never one from before it last
-   *  started (started again, or a backup agent that took over, whose own log has nothing yet) */
+   *  started (started again, or a backup agent that took over, whose own log has nothing yet), and never an error its CLI
+   *  may still go on from by itself (settleMs: agy retries a failed request itself): that is looked at again once it has
+   *  stood that long (source.ts lookForLateCut) */
   cutOff(key: string): Cut | undefined {
     this.pull(key)
     const ev = this.events.get(key) ?? []
     const e = ev.findLast((e) => e.kind === 'error' || e.kind === 'turn-start' || e.kind === 'user')
     if (e?.kind !== 'error' || e.at < (this.agents.record(key)?.started ?? 0)) return undefined
+    if (e.settleMs && Date.now() - e.at < e.settleMs) return undefined
     return { id: e.id, at: e.at, text: e.text, code: e.code, status: e.status, ...(e.retryAfterMs ? { retryAfterMs: e.retryAfterMs } : {}) }
   }
 
