@@ -4,6 +4,7 @@
 // can be changed or cancelled (engine-world.ts).
 import { describe, expect, test } from 'bun:test'
 import { placeId, repo, started, until, world, writeJson } from './engine-world.ts'
+import { roundsLine } from '../server/live/prompts.ts'
 
 describe('a task that starts by itself at a time', () => {
   test('waits in Scheduled with no agent, saying when, and starts by itself at its time', async () => {
@@ -37,7 +38,7 @@ describe('a task that starts by itself at a time', () => {
     expect(w.settings.set('review.rounds', '1').ok).toBe(true)
     await until(() => w.started.some((s) => s.key === `${t.id}/Agent`), 15_000)
     const first = w.started.find((s) => s.key === `${t.id}/Agent`)!.first!
-    expect(first).toContain('Review rounds: 1. One round, no review again.')
+    expect(first).toContain(roundsLine(1))
     expect(t.rounds).toBe(1)
   })
 

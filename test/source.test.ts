@@ -2,7 +2,7 @@
 // model and effort, its review rounds, Task IDs and pinned models.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { execSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmp } from './tmp.ts'
 import { CODEX_WORDS, PI_WORDS, reviewerLineFor } from './reviewer-line.ts'
@@ -24,9 +24,11 @@ const { setPicks } = await import('../server/live/model-picks.ts')
 const { NO_PICKS } = await import('../shared/picks.ts')
 const { agentEnv } = await import('../server/live/box.ts')
 const { taskTmpDir } = await import('../server/live/task-tmp.ts')
+const { reviewerFindingsPath } = await import('../server/live/reviewer-prompt.ts')
 const { ROOT: APP_ROOT } = await import('../server/root.ts')
 const { ADVISOR_AT_ONCE } = await import('../shared/apply-waiting.ts')
 const { HELP } = await import('../server/live/args.ts')
+const { roundsLine } = await import('../server/live/prompts.ts')
 
 const src = new LiveSource()
 // this file is not about the spacing between starts: with machine.startEvery's 2 minutes, the shared machine of these
@@ -781,7 +783,7 @@ describe("a task's CLI, model and effort", () => {
     // shepherdr merge waits for GitHub's checks, as the brief says, whatever Settings say later
     expect(t.waitChecks).toBe(true)
     expect(t.reviewer?.kind).toBe('claude')
-    expect(t.desc).toContain('- Review rounds: 1. One round, no review again. (set by coordinator for this task)')
+    expect(t.desc).toContain(`- ${roundsLine(1)} (set by coordinator for this task)`)
     expect(t.desc).toContain("- Merge: after GitHub checks. Merge it yourself once it works and all of GitHub's checks pass (shepherdr checks " + t.id)
     expect(t.desc).toContain(reviewerLineFor('a headless Claude Code or a Claude Code subagent (its default model and effort).', t.id, '', '(set by coordinator for this task)'))
     // the rest stays Settings', unmarked
@@ -941,6 +943,73 @@ describe('review rounds from the command', () => {
     expect(more.out).toContain(`may now use ${rounds + 1} review rounds`)
     expect((await src.cli(['task', 'show', t.id], {})).out).toContain(`Review rounds: ${rounds} of ${rounds + 1} used, one added by its coordinator`)
     expect((await src.cli(['task', 'review-more', t.id], { chat: place })).out).toContain('already added its one more review round')
+  })
+
+  test('ready once every round is used takes the last fix and says what Shepherdr put in the Facts; task show carries it', async () => {
+    const { t } = await workedTask('review-last-fix')
+    const agent = { chat: `${t.id}/Agent` }
+    t.rounds = 1
+    expect((await src.cli(['review', t.id], agent)).code).toBe(0)
+    expect((await src.cli(['review', t.id, '--done'], agent)).code).toBe(0)
+    const wt = t.worktree
+    if (!wt) throw new Error(`${t.id} got no worktree`)
+    const reviewed = run('git rev-parse HEAD', wt).trim()
+    run('echo y > y.txt && git add -A && git commit -qm fix', wt)
+    // no round to run: the answer says to fix what the last round found and say ready, never to wait on another
+    const none = await src.cli(['review', t.id], agent)
+    expect(none.out).toContain(`say ready (shepherdr ready ${t.id}) without another round`)
+    const ready = await src.cli(['ready', t.id, '--summary', 'Worked', '--facts', 'checks passed'], agent)
+    const line = `review: all 1 review round used; the last fix (${reviewed.slice(0, 7)}..${run('git rev-parse HEAD', wt).trim().slice(0, 7)}, 1 file, +1 -0) was not reviewed again`
+    expect(ready.out).toContain(`Shepherdr put this in the Facts, and on the card: ${line}.`)
+    expect((await src.cli(['task', 'show', t.id], {})).out).toContain(`Not reviewed: ${line}`)
+  })
+
+  test("review --done --findings keeps the headless reviewer's output for the next round, and refuses what it cannot use", async () => {
+    const { t } = await workedTask('review-findings')
+    const wt = t.worktree
+    if (!wt) throw new Error(`${t.id} got no worktree`)
+    const agent = { chat: `${t.id}/Agent`, cwd: wt }
+    expect((await src.cli(['review', t.id], agent)).out).toContain('--done --findings <out>')
+    writeFileSync(join(wt, '..', `${t.id}-out.txt`), '  major x.txt:1: it breaks\nFix: no\n\n')
+    // a file that is not there, one that is empty, a directory, one too big and a bare flag leave the round as it was
+    for (const [args, why] of [
+      [['--findings', 'nowhere.txt'], 'no such file'],
+      [['--findings'], 'needs the file'],
+      [['--findings', wt], 'is not a file'],
+    ] as const) {
+      const r = await src.cli(['review', t.id, '--done', ...args], agent)
+      expect(r.out, args.join(' ')).toContain(why)
+      expect(t.reviewed).toBeUndefined()
+      expect(existsSync(reviewerFindingsPath(t.id, 1))).toBe(false)
+    }
+    writeFileSync(join(wt, '..', 'empty.txt'), '\n')
+    expect((await src.cli(['review', t.id, '--done', '--findings', join(wt, '..', 'empty.txt')], agent)).out).toContain('is empty: a reviewer that wrote nothing reviewed nothing')
+    writeFileSync(join(wt, '..', 'big.txt'), 'x'.repeat(200_001))
+    expect((await src.cli(['review', t.id, '--done', '--findings', join(wt, '..', 'big.txt')], agent)).out).toContain('KB: keep its findings, at most 200 KB')
+    expect((await src.cli(['review', t.id, '--done', '--findings', join(wt, '..', `${t.id}-out.txt`), '--failed'], agent)).out).toContain('do not go together')
+    expect(t.reviewed).toBeUndefined()
+    // a bad --commit refuses before anything is kept
+    expect((await src.cli(['review', t.id, '--done', '--commit', 'deadbeef', '--findings', join(wt, '..', `${t.id}-out.txt`)], agent)).code).toBe(1)
+    expect(existsSync(reviewerFindingsPath(t.id, 1))).toBe(false)
+    // the file, relative to where the agent runs: recorded on the commit and kept under the round's number
+    const ok = await src.cli(['review', t.id, '--done', '--findings', `../${t.id}-out.txt`], agent)
+    expect(ok.out).toContain('the round is recorded on')
+    expect(ok.out).toContain(`Its findings are kept in ${reviewerFindingsPath(t.id, 1)}: the next round's reviewer checks your fixes against them.`)
+    expect(readFileSync(reviewerFindingsPath(t.id, 1), 'utf8')).toBe('major x.txt:1: it breaks\nFix: no\n')
+    // and the next round's answer names it
+    run('echo y > y.txt && git add -A && git commit -qm fix', wt)
+    const again = await src.cli(['review', t.id], agent)
+    expect(again.out).toContain(`Round 1's findings are in ${reviewerFindingsPath(t.id, 1)}`)
+    expect(again.out).toContain("round 1's findings to check the fixes against")
+    // a round with no lease left (a restart) still keeps its findings: --done reads the newest round counted
+    src.engine.release(Date.now() + 60 * 60_000)
+    const late = await src.cli(['review', t.id, '--done', '--findings', `../${t.id}-out.txt`], agent)
+    expect(late.out).toContain(`Its findings are kept in ${reviewerFindingsPath(t.id, 2)}`)
+    // with no round to keep them for, nothing is written
+    const none = await workedTask('review-findings-none')
+    const noneOut = await src.cli(['review', none.t.id, '--done', '--findings', join(wt, '..', `${t.id}-out.txt`)], { chat: `${none.t.id}/Agent` })
+    expect(noneOut.out).toContain('nothing to release')
+    expect(existsSync(reviewerFindingsPath(none.t.id, 1))).toBe(false)
   })
 
   test('review --done records the commit it reviewed, and task show names it', async () => {

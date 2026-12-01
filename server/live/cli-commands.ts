@@ -6,7 +6,7 @@
 // createCliCommands() wires to the owning LiveSource. Keep method bodies identical when editing this file.
 import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
@@ -50,7 +50,8 @@ import { createSession } from './opencode.ts'
 import { parseFlags } from './flags.ts'
 import { reviewRunLine, reviewerWords, settingsBlock } from './prompts.ts'
 import { readPromptFile, runReviewInPane } from './review-pane.ts'
-import { reviewerPromptFile, reviewerPromptPath } from './reviewer-prompt.ts'
+import { FINDINGS_MAX, keepFindings, reviewerPromptFile, reviewerPromptPath } from './reviewer-prompt.ts'
+import { taskTmpDir } from './task-tmp.ts'
 import { trustWorktree } from './trust.ts'
 import type { RequestedNewsMailbox } from './requested-news.ts'
 import { type Resources, lines as resourceLines } from './resources.ts'
@@ -425,6 +426,24 @@ export class CliCommands {
       .map((x) => x.name)
   }
 
+  /** a headless reviewer's output file, named by `--done --findings`: its text, refused when it is no file, too big or
+   *  empty (a reviewer that wrote nothing reviewed nothing: that is `--done --failed`) */
+  private findingsFile(path: string, cwd: string | undefined, id: string): string {
+    const home = path.replace(/^~(?=\/)/, boxHome())
+    const real = isAbsolute(home) ? home : join(cwd ?? HOME, home)
+    let st: ReturnType<typeof task.statSync>
+    try {
+      st = task.statSync(real)
+    } catch {
+      throw new Error(`--findings ${path}: no such file. Name the file the reviewer's output went to.`)
+    }
+    if (!st.isFile()) throw new Error(`--findings ${path} is not a file`)
+    if (st.size > FINDINGS_MAX) throw new Error(`--findings ${path} is ${Math.round(st.size / 1024)} KB: keep its findings, at most ${FINDINGS_MAX / 1000} KB, in a file of their own`)
+    const text = task.readFileSync(real, 'utf8').trim()
+    if (!text) throw new Error(`--findings ${path} is empty: a reviewer that wrote nothing reviewed nothing, so run shepherdr review ${id} --done --failed instead`)
+    return text
+  }
+
   /**
    * `shepherdr review <id> --run <prompt-file>` (SHE-182, SHE-183): run the round's reviewer interactive and read-only
    * in a tab of the task's herdr space, wait for its findings, close the pane and free the reviewer. The prompt file is
@@ -453,6 +472,8 @@ export class CliCommands {
     const round = r.round
     const reviewer = r.reviewer
     const env = { ...agentEnv(`${t.id}/Reviewer`, ROOT) }
+    // the earlier round's findings are in the task's temp folder, outside the worktree: an OpenCode reviewer reads it without asking
+    const read = taskTmpDir(t.id)
     const step = (words: string) => {
       onStep?.(words)
       // the human watches the task's chat too: the round shows there while its pane is open
@@ -470,7 +491,7 @@ export class CliCommands {
       onStep: step,
       trust: trustWorktree,
       prepare: async (kind, _chat, rev) => {
-        if (kind === 'opencode') return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'] }) }
+        if (kind === 'opencode') return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'], read }) }
         if (kind === 'codex')
           // codex gives its tools the environment its own policy names, not the pane's shell environment (agents.ts)
           return {
@@ -495,19 +516,23 @@ export class CliCommands {
         : `Review round ${round} finished in its reviewer pane.`
     this.chats.post(`${t.id}/Agent`, { id: cardId, card: { id: cardId, text: cardText } })
     if (got.failed) {
-      return `Round ${round} of ${r.rounds} counted for ${t.id}. Its reviewer pane could not open (${got.failed}), so this round fell back to headless. Review with ${reviewerWords(reviewer)}: run \`${reviewRunLine(reviewer)}\` (fill in <out>; <prompt> is ${file}), then \`shepherdr review ${t.id} --done\` when the round's review has finished.`
+      return `Round ${round} of ${r.rounds} counted for ${t.id}. Its reviewer pane could not open (${got.failed}), so this round fell back to headless. Review with ${reviewerWords(reviewer)}: run \`${reviewRunLine(reviewer)}\` (fill in <out>; <prompt> is ${file}), then \`shepherdr review ${t.id} --done --findings <out>\` when the round's review has finished (or \`--done --failed\` when its reviewer errored or wrote nothing).`
     }
     // an answer, even "no findings", is the round's review of its commit; a round that errored or was cut with nothing
-    // written reviewed nothing, so it frees the reviewer and records no commit
-    this.engine.reviewDone(t.id, undefined, !!got.findings)
+    // written reviewed nothing, so it frees the reviewer, records no commit and is given back (not counted, up to the
+    // bound reviewFailed keeps)
+    const lost = got.findings ? undefined : this.engine.reviewFailed(t.id)
+    if (!lost) this.engine.reviewDone(t.id)
+    // the findings are kept beside the round's prompt: the next round's reviewer checks the fixes against them
+    const kept = got.findings ? keepFindings(t.id, round, got.findings) : undefined
     // a provider error is not a timeout: say which it was, and never call an empty cut-short answer "partial findings"
     const cut = got.error
       ? `The reviewer gave an error (${got.error}); ${got.findings ? 'these are its partial findings' : 'it wrote no findings before the error'}.\n\n`
       : got.cutShort
         ? `Cut short at the 900 s timeout; these are its partial findings.\n\n`
         : ''
-    const unrecorded = got.findings ? '' : `\n\nThis round is not recorded as a review of ${t.id}'s commit: \`shepherdr ready\` asks for one this commit was reviewed on.`
-    return `Review round ${round} of ${r.rounds} for ${t.id} ran in a herdr pane (${reviewer.kind}); its pane is closed and its reviewer is free. Prompt: ${file}.\n\n${cut}${got.findings || 'The reviewer wrote no findings before its turn ended.'}${unrecorded}`
+    const unrecorded = lost ? `\n\nThis round is not recorded as a review of ${t.id}'s commit. ${this.engine.lostWords(t.id, lost)}` : ''
+    return `Review round ${round} of ${r.rounds} for ${t.id} ran in a herdr pane (${reviewer.kind}); its pane is closed and its reviewer is free. Prompt: ${file}.${kept ? ` Its findings are kept in ${kept}: the next round's reviewer checks your fixes against them.` : ''}\n\n${cut}${got.findings || 'The reviewer wrote no findings before its turn ended.'}${unrecorded}`
   }
 
   async command(
@@ -637,14 +662,30 @@ export class CliCommands {
         const t = this.engine.task(a1 ?? '')
         if (!t) throw new Error(`No task ${a1 ?? ''}; shepherdr review <id>`)
         if (ctx.chat !== `${t.id}/Agent`)
-          throw new Error(`${t.id}'s own agent counts its review rounds, not ${ctx.chat ? 'this chat' : 'you at the command'}; a coordinator adds one with shepherdr task review-more ${t.id}`)
+          throw new Error(
+            `${t.id}'s own agent counts its review rounds, not ${ctx.chat ? 'this chat' : 'you at the command'}; the human adds one through its coordinator (shepherdr task review-more ${t.id})`,
+          )
+        // --done --failed: the round's reviewer errored or wrote nothing, so no commit is recorded and the round is given back
+        if (p.flags.has('done') && p.flags.has('failed')) {
+          if (p.flags.has('findings') || one(p, 'findings') !== undefined) throw new Error('--findings and --failed do not go together: a round that reviewed nothing has no findings to keep')
+          const lost = this.engine.reviewFailed(t.id)
+          return `${lost.freed ? `Review of ${t.id} is over: its reviewer is free again, and no commit is recorded.` : `No review of ${t.id} is running: nothing to release.`} ${this.engine.lostWords(t.id, lost)}`
+        }
         if (p.flags.has('done')) {
+          // --findings <file>: the headless reviewer's output, kept beside the round's prompt for the next round to check
+          // your fixes against. Read first, so a file that cannot be read leaves the round as it was
+          if (p.flags.has('findings')) throw new Error(`--findings needs the file the reviewer's output went to: shepherdr review ${t.id} --done --findings <file>`)
+          const text = one(p, 'findings') === undefined ? undefined : this.findingsFile(one(p, 'findings')!, ctx.cwd, t.id)
+          const round = this.engine.activeRound(t.id)?.round ?? t.reviewLast?.round
           const before = t.reviewed?.length ?? 0
           const had = this.engine.reviewDone(t.id, one(p, 'commit'))
           const rec = (t.reviewed?.length ?? 0) > before ? t.reviewed?.at(-1) : undefined
           const on = rec ? `; the round is recorded on ${rec.commit.slice(0, 7)}` : ''
-          if (had) return `Review of ${t.id} is done: its reviewer is free again${on}.`
-          return rec ? `Review of ${t.id} is done: nothing was leased to release${on}.` : `No review of ${t.id} is running: nothing to release.`
+          // the round's findings: the round the lease held, or the newest one counted (a restart, REVIEW_TIMEOUT)
+          const kept = text !== undefined && round !== undefined && (had || rec) ? keepFindings(t.id, round, text) : undefined
+          const keeps = kept ? ` Its findings are kept in ${kept}: the next round's reviewer checks your fixes against them.` : ''
+          if (had) return `Review of ${t.id} is done: its reviewer is free again${on}.${keeps}`
+          return rec ? `Review of ${t.id} is done: nothing was leased to release${on}.${keeps}` : `No review of ${t.id} is running: nothing to release.`
         }
         if (one(p, 'run') !== undefined || p.flags.has('run')) return this.reviewRunCommand(t, one(p, 'run') ?? rest[0], ctx, onStep)
         const r = await this.engine.reviewRound(t.id)
@@ -663,7 +704,8 @@ export class CliCommands {
           return `Noted: ${r.note}, so ${t.id} is Done (merged): there is nothing to merge, and no pull request to open.${ctx.chat === `${t.id}/Agent` ? ' Your worktree, branch and herdr space close once this turn ends: do nothing more in them.' : ''}`
         if (r.state === 'closed')
           return `Noted: ${t.branch} has no changes, so there is nothing to merge: ${t.id} is Done.${ctx.chat === `${t.id}/Agent` ? ' Your worktree, branch and herdr space close once this turn ends: do nothing more in them.' : ''}`
-        return `Noted: ${t.id} shows as Ready to merge (not merged yet). Merge only when your brief or the human says so (shepherdr merge ${t.id}).`
+        const unreviewed = r.note ? ` Shepherdr put this in the Facts, and on the card: ${r.note}.` : ''
+        return `Noted: ${t.id} shows as Ready to merge (not merged yet).${unreviewed} Merge only when your brief or the human says so (shepherdr merge ${t.id}).`
       }
       case 'todo': {
         const t = this.engine.task(a1 ?? '')
@@ -1416,9 +1458,11 @@ export class CliCommands {
         const rounds =
           t.reviews === undefined
             ? undefined
-            : `Review rounds: ${this.engine.normalReviews(t)} of ${this.engine.roundsOf(t)} used${t.reviewsAdded ? ', one added by its coordinator' : ''}${t.rebaseReviews ? `, plus ${t.rebaseReviews} rebase review${t.rebaseReviews === 1 ? '' : 's'}` : ''}`
+            : `Review rounds: ${this.engine.normalReviews(t)} of ${this.engine.roundsOf(t)} used${t.reviewsAdded ? ', one added by its coordinator' : ''}${t.rebaseReviews ? `, plus ${t.rebaseReviews} rebase review${t.rebaseReviews === 1 ? '' : 's'}` : ''}${t.lostReviews ? `, ${t.lostReviews} given back (its reviewer gave no review)` : ''}`
         const last = t.reviewed?.at(-1)
         const reviewed = last ? `Reviewed: round ${last.round} on ${last.commit.slice(0, 7)} (${last.reviewer.kind}${last.reviewer.model ? `/${last.reviewer.model}` : ''})` : undefined
+        // every round used and the final commit taken unreviewed: the line Shepherdr put in its Facts
+        const unreviewed = t.unreviewed ? `Not reviewed: ${t.unreviewed.text}` : undefined
         return [
           `${v.id} ${v.name}`,
           `State: ${v.state}${statusLine(v) ? ` · ${statusLine(v)}` : ''}${v.pinned ? ' · pinned' : ''}`,
@@ -1427,6 +1471,7 @@ export class CliCommands {
           v.base ? `Merges into: ${v.base}` : '',
           rounds,
           reviewed,
+          unreviewed,
           v.desc ? `\n${v.desc}` : '',
         ]
           .filter(Boolean)

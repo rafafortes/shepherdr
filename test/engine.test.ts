@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { sh, repo, world, until, started, placeId, settingsBlock, writeJson, fakeHerdr } from './engine-world.ts'
 import { CODEX_WORDS, reviewerLineFor } from './reviewer-line.ts'
 const { fitStatus, reportOf, STALL_QUIET } = await import('../server/live/engine/engine.ts')
+const { roundsLine } = await import('../server/live/prompts.ts')
 const { STATUS_CADENCE_MIN } = await import('../shared/types.ts')
 
 describe('recovered private routing failures', () => {
@@ -166,7 +167,7 @@ describe('a task is its brief and one agent', () => {
     )
     // what a review is stays as it was: the findings' bar and the rounds its agent counts
     expect(own.desc).toContain('- Must fix: major. Findings are tagged critical/major/minor/trivial; fix critical and major, then review again.')
-    expect(own.desc).toContain('- Review rounds: 3. Stop when a round finds none to fix, at most 3 rounds.')
+    expect(own.desc).toContain(`- ${roundsLine(3)}`)
     expect(own.rounds).toBe(3)
     // and off again is off, at any level
     expect(w.settings.reviewerBackup(p.name, { 'reviewer.fallback': 'off' })).toBeUndefined()

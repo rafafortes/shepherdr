@@ -89,6 +89,14 @@ async function conflict(w: World, name: string, original: string, mine: string, 
 
 const recounted = (w: World, name: string, resolved: string) => conflict(w, name, ORIGINAL, MINE, THEIRS, resolved)
 
+/** a task out of rounds whose final commit has work of its own after the last round (and no rebase review to offer): the
+ *  gate takes it as the last fix, unreviewed, and says so; it is no short rebase review, so `review` still refuses */
+async function takenUnreviewed(w: World, t: Task, name?: string) {
+  expect(await w.engine.reviewGate(t), name).toBeUndefined()
+  expect(t.unreviewed?.text, name).toMatch(/was not reviewed/)
+  expect(t.unreviewed?.head, name).toBe(head(t))
+}
+
 describe('a review is tied to the commit it reviewed', () => {
   test('ready refuses an unreviewed final commit and names the last reviewed commit and what came after', async () => {
     const w = world()
@@ -334,7 +342,7 @@ describe('a review is tied to the commit it reviewed', () => {
     const second = await w.engine.reviewRound(t.id)
     if ('wait' in second) throw new Error('no reviewer free')
     const words = w.engine.reviewWords(t.id, second)
-    expect(words).toContain('Round after an earlier one')
+    expect(words).toContain('Later round: this round checks the fixes.')
     expect(words).toContain(`git diff ${first.commit.slice(0, 7)}..HEAD`)
     expect(words).toContain('whole change')
     const prompt = readFileSync(reviewerPromptPath(t.id, second.round), 'utf8')
@@ -388,34 +396,52 @@ describe('a review is tied to the commit it reviewed', () => {
     expect(await w.engine.reviewGate(t)).toBeUndefined()
   })
 
-  test('out of rounds, the refusal says why and only a coordinator can add one', async () => {
+  test('out of rounds, ready takes the fix of the last findings and says so; a round the human adds is run as any other', async () => {
     const w = world()
     const { t } = await withCommit(w, 'out-of-rounds')
     t.rounds = 1
-    await round(w, t)
+    const reviewed = (await round(w, t)).commit
     writeFileSync(join(t.worktree!, 'fix.txt'), 'fix\n')
     sh('git add -A && git commit -qm fix', t.worktree!)
-    const failed = await w.engine.done(t.id, 'done', 'facts').catch((e: Error) => e.message)
-    expect(failed).toContain('All 1 of')
-    expect(failed).toContain('review rounds are used')
-    expect(failed).toContain('last round on')
-    expect(failed).toContain('fix')
-    expect(failed).toContain(`shepherdr task review-more ${t.id}`)
+    // the rounds are used: `review` says what to do instead (ready, with Shepherdr's own line in the Facts)
+    const refused = await w.engine.reviewRound(t.id).catch((e: Error) => e.message)
+    expect(refused).toContain('All 1 of')
+    expect(refused).toContain('review rounds are used')
+    expect(refused).toContain(`say ready (shepherdr ready ${t.id}) without another round`)
+    expect(refused).toContain('Never ask for or wait on another round: only the human adds one')
+    expect(refused).toContain(`shepherdr task review-more ${t.id}`)
+    // ready takes the fix, and says it in the Facts and to its agent
+    const ready = await w.engine.done(t.id, 'done', 'checks passed')
+    expect(ready).toMatchObject({ state: 'ready' })
+    expect(ready.note).toBe(`review: all 1 review round used; the last fix (${reviewed.slice(0, 7)}..${head(t).slice(0, 7)}, 1 file, +1 -0) was not reviewed again`)
+    expect(w.engine.view(t).facts).toBe(`${ready.note} · checks passed`)
+    // the human asks for a round (the coordinator adds it): the fix is reviewed as any round's change, and the line goes
     expect(await w.engine.reviewMore(t.id, t.project)).toEqual({ rounds: 2 })
+    expect(await w.engine.reviewGate(t)).toContain('1 of 2 rounds left')
     await round(w, t)
-    expect(await w.engine.done(t.id, 'done', 'facts')).toMatchObject({ state: 'ready' })
+    expect(await w.engine.done(t.id, 'done', 'checks passed')).toMatchObject({ state: 'ready' })
+    expect(t.unreviewed).toBeUndefined()
+    expect(w.engine.view(t).facts).toBe('checks passed')
   })
 
-  test('a new own change after review still needs a normal round, even with no rounds left', async () => {
+  test('a new own change after review is taken as the last fix once there are no rounds left, and refused while there are', async () => {
     const w = world()
     const { t } = await withCommit(w, 'own-after')
-    t.rounds = 1
+    t.rounds = 2
     await round(w, t)
     writeFileSync(join(t.worktree!, 'fix.txt'), 'fix\n')
     sh('git add -A && git commit -qm "own fix"', t.worktree!)
+    // a round is left: the fix needs it, as always
     const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('short rebase review')
+    expect(refusal).toContain('Review is on and your final commit')
+    expect(refusal).toContain('1 of 2 rounds left')
+    expect(t.unreviewed).toBeUndefined()
+    await round(w, t)
+    writeFileSync(join(t.worktree!, 'second.txt'), 'second\n')
+    sh('git add -A && git commit -qm "second fix"', t.worktree!)
+    // none is left: it is no short rebase review either, so `review` refuses and the gate takes the fix
+    expect(await w.engine.reviewGate(t)).toBeUndefined()
+    expect(t.unreviewed?.text).toContain('all 2 review rounds used; the last fix')
     await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
   })
 
@@ -498,6 +524,11 @@ describe('a review is tied to the commit it reviewed', () => {
     const r = await w.engine.reviewRound(t.id)
     if ('wait' in r) throw new Error('no reviewer free')
     expect(r.rebase).toBe(true)
+    // the short review is judged as it always was: the delta only, with no earlier findings to check
+    const words = readFileSync(reviewerPromptPath(t.id, r.round), 'utf8')
+    expect(words).toContain('Short rebase review: judge only the delta below')
+    expect(words).not.toContain('Later round')
+    expect(words).not.toContain('findings.md')
     expect(w.engine.reviewDone(t.id)).toBe(true)
     expect(t.rebaseReviews).toBe(1)
     expect(w.engine.reviewsLeft(t)).toBe(0)
@@ -519,9 +550,7 @@ describe('a review is tied to the commit it reviewed', () => {
     ] as const) {
       const w = world()
       const t = await recounted(w, name, resolved)
-      const refusal = await w.engine.reviewGate(t)
-      expect(refusal, name).toContain('All 1 of')
-      expect(refusal, name).not.toContain('base moved')
+      await takenUnreviewed(w, t, name)
       await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
     }
   })
@@ -529,25 +558,19 @@ describe('a review is tied to the commit it reviewed', () => {
   test('a negation inserted from a word the base carries is own work, not a merge', async () => {
     const w = world()
     const t = await conflict(w, 'inserted-negation', 'the run is fast.\n', 'the run is fast and quiet.\n', 'the run is not slow.\n', 'the run is not fast and quiet.\n')
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
   })
 
   test('a word that only sits inside a base word cannot explain an inserted negation', async () => {
     const w = world()
     const t = await conflict(w, 'token-boundary', 'the run is fast.\n', 'the run is fast and quiet.\n', 'the run cannot be slow, 30 frames.\n', 'the run is not fast and quiet, 30 frames.\n')
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
   })
 
   test('a number the task and the base share does not excuse an inserted word', async () => {
     const w = world()
     const t = await conflict(w, 'shared-number', 'fast 30 seconds.\n', 'fast quiet 30 seconds.\n', 'not slow, 30 seconds.\n', 'not fast quiet 30 seconds.\n')
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
   })
 
   test('a word of an unrelated base line the resolution drops cannot explain a new own word', async () => {
@@ -560,9 +583,7 @@ describe('a review is tied to the commit it reviewed', () => {
       'the run is quicker.\nthe log is not verbose.\n',
       'the run is not fast and quiet.\n',
     )
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
   })
 
   test("a resolution that takes the base's side whole drops the task's own lines and is refused as dropped work", async () => {
@@ -591,9 +612,7 @@ describe('a review is tied to the commit it reviewed', () => {
     sh('git rebase main', t.worktree!)
     writeFileSync(join(t.worktree!, 'limits.md'), 'base a\nb\nc\nd\ne\nf\ng\nh\ni\nj\ntimeout is 60 seconds\n')
     sh('git add -A && git commit -qm "raise it again"', t.worktree!)
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
     await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
   })
 
@@ -613,9 +632,7 @@ describe('a review is tied to the commit it reviewed', () => {
     sh('git rebase main', t.worktree!)
     writeFileSync(join(t.worktree!, 'notes.md'), 'task a\nb\nc\nd\ne\nbase f\nnew own line\n')
     sh('git add -A && git commit -qm "own edit after rebase"', t.worktree!)
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
     await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
   })
 
@@ -656,9 +673,7 @@ describe('a review is tied to the commit it reviewed', () => {
     sh('git rebase main', t.worktree!)
     writeFileSync(join(t.worktree!, 'notes.md'), 'base line\nsneaky own line\n')
     sh('git add -A && git commit -qm "own line"', t.worktree!)
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
     await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
   })
 
@@ -677,9 +692,7 @@ describe('a review is tied to the commit it reviewed', () => {
     sh('git add -A && git commit -qm "base elsewhere"', dir)
     sh('git rebase main', t.worktree!)
     sh('git rm -q gone.txt && git commit -qm "delete gone"', t.worktree!)
-    const refusal = await w.engine.reviewGate(t)
-    expect(refusal).toContain('All 1 of')
-    expect(refusal).not.toContain('base moved')
+    await takenUnreviewed(w, t)
     await expect(w.engine.reviewRound(t.id)).rejects.toThrow('review rounds are used')
   })
 

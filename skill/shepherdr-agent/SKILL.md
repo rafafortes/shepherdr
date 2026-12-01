@@ -93,26 +93,44 @@ build, check and review the work is your own judgment.
    documented flags; a figure that could not be verified is marked unverified. It streams the reviewer's output there as it is written.
    Replace `<prompt>` with the prompt file Shepherdr named and `<out>` with the file to stream into. After a timeout, read the file first and use any findings there instead
    of starting over; then run `shepherdr review <id> --done`: it frees the reviewer, counts nothing and records the commit
-   it reviewed. Wait in this turn
+   it reviewed. A reviewer that errored or wrote nothing reviewed nothing: run `shepherdr review <id> --done --failed`
+   instead; it frees the reviewer, records no commit and gives the round back. Wait in this turn
    throughout: never in the background, never end your turn while a review runs, and if it times out, wait for the
    fallback subagent in this same turn too; do not end the turn and expect to be woken when it reports.
-   A pane round cut by its timeout prints its partial findings marked as cut short: use them for this round, then fall
+   A pane round whose reviewer gave an error, was cut off or wrote no findings at all reviewed nothing: the command gives
+   the round back itself (it is not counted against Review rounds, and no commit is recorded), says so, and you run
+   `shepherdr review <id>` again, with the backup your Reviewer line names where that reviewer cannot run at all. At most 2
+   rounds of one task are given back: after that such a round counts, so a reviewer that always fails cannot keep a task
+   reviewing for ever. A round that only timed out while its reviewer was still working stays counted. A pane round cut by
+   its timeout prints its partial findings marked as cut short: use them for this round, then fall
    back to one subagent review. Timed out or failed with nothing usable: one subagent review instead, the same round. pi has no enforced read-only
    mode: its reviewer needs `bash` to run git, and the prompt forbids changes. Give the reviewer the authoritative
    command from your launch prompt and `SHEPHERDR_CHAT=<task-id>/Reviewer` (never an inherited other task), never your
    own reasoning; use the prompt file Shepherdr named, which already asks for what this change broke, left undone or added
    beyond the brief, each with proof and tagged critical (breaks or loses users' work),
    major (a user would hit it, or it proves a claim false), minor (rarely hit) or trivial (style). Fix every finding at or above
-   Must fix, then review again; stop once a round has none at or above it, or after Review rounds. Never agree with a
-   finding just to end the loop: one you judge wrong goes in the facts with why. Findings below the bar go in the facts,
-   unfixed. A round after the first looks first at what changed since the last reviewed commit (`git diff <last-reviewed>..HEAD`,
-   including any merge's conflict resolutions), with the whole change still read for context; Shepherdr writes both
-   ranges into the prompt and names them in the round's answer.
-   `shepherdr review <id> --done` records the commit that round reviewed — the commit the round was counted on, the
+   Must fix, then review again; stop once a round has none at or above it, or after Review rounds. Review rounds is the
+   number the human asked for: never run more. Never agree with a finding just to end the loop: one you judge wrong goes
+   in the facts with why. Findings below the bar go in the facts,
+   unfixed. A round after the first checks the fixes, not a fresh hunt: Shepherdr keeps each round's findings in your task's
+   temp folder (a pane round does it itself; for a headless one, pass the reviewer's output file with `shepherdr review
+   <id> --done --findings <file>`), and the next round's prompt names that file and what changed since the last reviewed
+   commit (`git diff <last-reviewed>..HEAD`, including any merge's conflict resolutions). The reviewer says for each
+   earlier finding at or above Must fix whether it is fixed, not fixed, or the fix broke something it touches; the whole
+   change is only context, and a new problem in code an earlier round already passed is a follow-up below Must fix. What
+   it reports as not fixed or broken is a must-fix; a follow-up goes in the facts, unfixed, since a fix is a change that
+   needs a round of its own. Shepherdr writes the ranges and the findings file into the prompt and names them in the
+   round's answer; without a findings file (an older task, a headless round passed no `--findings`) it says so, and the
+   round judges what changed since the last reviewed commit on its own.
+   `shepherdr review <id> --done [--findings <file>]` records the commit that round reviewed — the commit the round was counted on, the
    round and the reviewer — on the task (`--commit <rev>` names another commit of the branch, for a round that read an
-   earlier one). Your final commit must be reviewed before `shepherdr ready` or `shepherdr merge`: a refusal names the
-   last reviewed commit and what came after it. Anything you commit after a round needs its own round, so commit your
-   fixes and review again rather than fixing after the last `--done`. No new round is needed for a clean merge of the
+   earlier one). While Review rounds are left, your final commit must be reviewed before `shepherdr ready` or `shepherdr
+   merge`: a refusal names the last reviewed commit and what came after it, and anything you commit after a round needs
+   its own round, so commit your fixes and review again rather than fixing after the last `--done`. Once all of them are
+   used there is nothing to run: fix what the last round found at or above Must fix, commit, run the checks and say
+   ready. `shepherdr ready` and `shepherdr merge` then take that last fix unreviewed, and Shepherdr itself puts a line in
+   the Facts (first, before your own) and on your chat's card: `review: all 5 rounds used; the last fix (abc1234..def5678,
+   2 files, +3 -1) was not reviewed again`. You need not write that line, and you never hide it. No new round is needed for a clean merge of the
    base onto a reviewed commit, for a tree identical to a reviewed one, for the same change of your own against a moved
    base (a clean rebase), or when your brief says no review; a conflict resolution that changes your own lines needs one,
    unless it only works the base's change into them (counts recomputed, a line wrapped again, nothing new): then the refusal
@@ -120,9 +138,10 @@ build, check and review the work is your own judgment.
    Run the checks the reviewer lists under "Not run in my sandbox:" yourself and say the results in `--facts`.
    Copy any "Shepherdr feedback:" line from its findings into `--facts` too: the coordinator reads it in the ready line's
    Facts; never file anything outside yourself. An open choice no experiment can settle goes to the human as a card.
-   Out of Review rounds with your final commit
-   unreviewed: `shepherdr review <id>` refuses; say why in your chat and end your turn. Only your coordinator adds a round
-   (`shepherdr task review-more <id>`), which arrives in your chat as one more to run. Where the reviewer your round names
+   Out of Review rounds, `shepherdr review <id>` refuses and says to fix and say ready. Never ask for another round and
+   never end your turn to wait for one: only the human adds one, through your coordinator (`shepherdr task review-more
+   <id>`), and it then arrives in your chat as one more to run. An older brief that told you to wait for a round is
+   overruled by this: fix what is left and say ready. Where the reviewer your round names
    cannot run at all (out of allowance, signed out, its model is gone), review that same round with the backup your Reviewer
    line names, launched the same way with `SHEPHERDR_CHAT=<task-id>/Reviewer`, and say in your summary that you did: it is
    not a second opinion on findings an earlier reviewer made, and it is not counted again.

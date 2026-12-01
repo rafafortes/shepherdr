@@ -64,6 +64,7 @@ import {
   settingsBlock,
   queuedLine,
   rebriefReviewer,
+  briefMustFix,
   briefReview,
   reviewerChangedLine,
   reviewerLine,
@@ -73,7 +74,7 @@ import {
   reviewerWords,
   reviewRunLine,
 } from '../prompts.ts'
-import { focusWords, lastReviewedOf, reviewerPromptPath, writeReviewerPrompt } from '../reviewer-prompt.ts'
+import { earlierRound, focusWords, lastReviewedOf, reviewerPromptPath, writeReviewerPrompt } from '../reviewer-prompt.ts'
 import { inMins, type Retry } from '../retry.ts'
 import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
@@ -208,6 +209,9 @@ export interface TaskRec {
   reviews?: number
   /** of the rounds above, how many were short reviews of a rebase delta: not counted against the brief's rounds */
   rebaseReviews?: number
+  /** of the rounds above, how many were given back because their reviewer reviewed nothing (it errored, was cut off or
+   *  wrote nothing): not counted against the brief's rounds either, at most LOST_ROUNDS_MAX per task (reviewFailed) */
+  lostReviews?: number
   /** the own-diff lines a rebase review is about, kept so a round that waited for a reviewer keeps its focus */
   reviewDelta?: string[]
   /** its agent asked for a round while every reviewer of its chain was full or out, and was told to end its turn: the
@@ -220,10 +224,13 @@ export interface TaskRec {
   reviewGate?: true
   /** each round recorded on the commit it reviewed (shepherdr review --done): the commit, round and reviewer */
   reviewed?: Reviewed[]
+  /** every review round was used and ready or merge took its final commit unreviewed (reviewGate): the words Shepherdr
+   *  adds to its Facts, whatever its agent wrote there, for as long as that commit stays unreviewed */
+  unreviewed?: Unreviewed
   /** the newest round counted, kept past its lease (a restart, or REVIEW_TIMEOUT): `--done` still records the commit it
    *  reviewed, so a whole round of a task's own allowance is never lost to a lease ending first. Its commit is the
    *  branch's HEAD when the round was counted: what the reviewer was sent to read, not what came after it */
-  reviewLast?: { round: number; reviewer: Harness; since: number; commit?: string; rebase?: true }
+  reviewLast?: { round: number; reviewer: Harness; since: number; commit?: string; rebase?: true; lost?: true }
   /** what its agent last said of its own progress (shepherdr status): kept while it works or waits on you */
   report?: Reported
   /** its backup agent took over once its agent couldn't go on (retry.ts): from which CLI, to which, and why */
@@ -668,6 +675,20 @@ export interface Round {
   rebase?: true
 }
 
+/** most rounds of one task a reviewer that reviewed nothing gives back (reviewFailed): past it such a round counts */
+export const LOST_ROUNDS_MAX = 2
+
+/** what became of a round whose reviewer reviewed nothing: given back, or why not (it counts, it never counted, it was
+ *  recorded after all, it was given back already, or there is no round) */
+export interface Lost {
+  why: 'given' | 'bound' | 'rebase' | 'recorded' | 'again' | 'none'
+  round?: number
+  /** rounds of this task given back so far, this one included when it was */
+  lost: number
+  /** a lease was held and is released */
+  freed?: true
+}
+
 /** a round finished and recorded on the commit it reviewed, so what merges was seen by fresh eyes */
 export interface Reviewed {
   round: number
@@ -677,6 +698,19 @@ export interface Reviewed {
   /** a short review of only what a rebase or merge of the base changed in the own diff, outside the brief's rounds */
   rebase?: true
 }
+
+/** a final commit taken unreviewed because every review round was used: the commit, where the last reviewed one was, and
+ *  the line Shepherdr adds to the task's Facts (never the agent's own words: it is said even when the agent says nothing) */
+export interface Unreviewed {
+  head: string
+  /** the last reviewed commit still on the branch, when there is one: the fix is what came after it */
+  since?: string
+  text: string
+}
+
+/** a task's Facts as people and the merge read them: what its agent wrote, with Shepherdr's own line first when its final
+ *  commit was taken unreviewed (a warning goes to the front of the facts, as the agent skill says of a failure) */
+export const factsOf = (t: Pick<TaskRec, 'facts' | 'unreviewed'>) => [t.unreviewed?.text, t.facts].filter(Boolean).join(' · ') || undefined
 
 export const HELD = {
   slots: 'Waiting for a free slot',
@@ -1516,7 +1550,7 @@ export class Engine extends Emitter<Events> {
         this.emit(
           'news',
           t.project,
-          `${t.id} ${status === 'ready' ? `is ready to merge${t.said ? `: ${t.said}` : ''}${t.facts ? ` (Facts: ${t.facts})` : ''}` : `needs you: ${sub}`}`,
+          `${t.id} ${status === 'ready' ? `is ready to merge${t.said ? `: ${t.said}` : ''}${factsOf(t) ? ` (Facts: ${factsOf(t)})` : ''}` : `needs you: ${sub}`}`,
           status === 'ready' ? 'ready' : 'need',
           { task: t.id, event: status === 'ready' ? 'ready' : 'needs-you' },
         )
@@ -1605,7 +1639,7 @@ export class Engine extends Emitter<Events> {
           : undefined,
       desc: t.desc || 'No brief yet.',
       said: t.said,
-      facts: t.facts,
+      facts: factsOf(t),
       state: t.archived
         ? `Archived · ${ago(t.archived)}`
         : status === 'todo'
@@ -3705,9 +3739,10 @@ export class Engine extends Emitter<Events> {
     return (t.rounds ?? this.settings.ways(this.places.space(t.project)?.name).rounds) + (t.reviewsAdded ?? 0)
   }
 
-  /** rounds counted against the brief's cap: rebase reviews are kept out of this number everywhere they show */
+  /** rounds counted against the brief's cap: rebase reviews and rounds given back (their reviewer reviewed nothing) are
+   *  kept out of this number everywhere they show */
   normalReviews(t: TaskRec) {
-    return (t.reviews ?? 0) - (t.rebaseReviews ?? 0)
+    return (t.reviews ?? 0) - (t.rebaseReviews ?? 0) - (t.lostReviews ?? 0)
   }
 
   /** the review rounds it has left, as its agent counted them (shepherdr review). Rebase reviews are kept out:
@@ -3797,6 +3832,9 @@ export class Engine extends Emitter<Events> {
       worktree: t.worktree ?? '',
       // a later round reads what changed since the last reviewed commit first, with the whole change for context
       since: lastReviewedOf(t.reviewed, t.worktree ?? '')?.commit,
+      // a later round checks the fixes of the last recorded round's findings, when Shepherdr kept them
+      earlier: earlierRound(t.id, t.reviewed),
+      mustFix: this.mustFixOf(t),
       rebase: rebase || undefined,
       delta: rebase ? t.reviewDelta : undefined,
       privacy: privatePrompt('', this.settings.instructions('reviewer', this.nameOf(t) ?? '')),
@@ -3830,10 +3868,9 @@ export class Engine extends Emitter<Events> {
   /** `shepherdr review <id> --done`: the round's review has finished, so its reviewer is free again (no round is counted),
    *  and the commit it reviewed is recorded on the task: round, commit and reviewer. That is the branch's HEAD when the
    *  round was counted, which is what its reviewer was sent to read, never a fix committed after it; `--commit` names
-   *  another commit when the round read an earlier one. `record: false` frees the reviewer and records nothing (a round
-   *  that gave no findings because it errored reviewed nothing). A round that waits for a reviewer is counted when one
-   *  frees, as before */
-  reviewDone(id: string, commit?: string, record = true): boolean {
+   *  another commit when the round read an earlier one. A round that reviewed nothing is reviewFailed's, not this. A round
+   *  that waits for a reviewer is counted when one frees, as before */
+  reviewDone(id: string, commit?: string): boolean {
     const t = this.req(id)
     const open = this.reviewing.get(t.id)
     const had = !!open
@@ -3848,13 +3885,80 @@ export class Engine extends Emitter<Events> {
     if (named && done?.commit && named !== done.commit && !G.isAncestor(t.worktree ?? '', named, done.commit))
       throw new Error(`--commit ${commit} is not the commit ${t.id}'s round reviewed (${done.commit.slice(0, 7)}) or one before it`)
     const at = named ?? done?.commit
-    if (record && at && done && !(t.reviewed ?? []).some((r) => r.round === done.round)) {
+    if (at && done && !(t.reviewed ?? []).some((r) => r.round === done.round)) {
       ;(t.reviewed ??= []).push({ round: done.round, commit: at, reviewer: done.reviewer, at: done.since, ...(done.rebase ? { rebase: true } : {}) })
+      // a round given back that was recorded after all reviewed something: it counts again
+      if (t.reviewLast?.round === done.round && t.reviewLast.lost) {
+        t.reviewLast.lost = undefined
+        t.lostReviews = Math.max(0, (t.lostReviews ?? 0) - 1)
+      }
+      // the fix Shepherdr said was not reviewed again is reviewed now, when this round's commit is it or comes after it
+      if (t.unreviewed && (at === t.unreviewed.head || G.isAncestor(t.worktree ?? '', t.unreviewed.head, at))) t.unreviewed = undefined
     }
     t.reviewDelta = undefined
     this.saveNow()
     if (had) this.retryReviews()
     return had
+  }
+
+  /**
+   * The round's reviewer reviewed nothing: it gave an error, was cut off or wrote no findings (`shepherdr review <id>
+   * --run` ends so by itself, `--done --failed` says it for a headless round). Its reviewer is free again and no commit is
+   * recorded, and the round is given back: it does not count against the brief's Review rounds, so a reviewer that fails
+   * does not use up the rounds a task has (a round in 20 of the recent ones did). At most LOST_ROUNDS_MAX rounds of one task
+   * are given back, so a reviewer that always fails cannot keep a task reviewing for ever; past that it counts. A lease
+   * that merely timed out (sweepReviews) stays counted, as a short rebase review never was, and a round already
+   * recorded or given back is not given back twice.
+   */
+  reviewFailed(id: string): Lost {
+    const t = this.req(id)
+    const had = this.reviewing.has(t.id)
+    this.endReview(t.id)
+    const last = t.reviewLast
+    const lost = t.lostReviews ?? 0
+    const freed = had ? ({ freed: true } as const) : {}
+    let verdict: Lost
+    if (!last) verdict = { why: 'none', lost, ...freed }
+    else if ((t.reviewed ?? []).some((r) => r.round === last.round)) verdict = { why: 'recorded', round: last.round, lost, ...freed }
+    else if (last.lost) verdict = { why: 'again', round: last.round, lost, ...freed }
+    else if (last.rebase) verdict = { why: 'rebase', round: last.round, lost, ...freed }
+    else if (lost >= LOST_ROUNDS_MAX) verdict = { why: 'bound', round: last.round, lost, ...freed }
+    else {
+      t.lostReviews = lost + 1
+      last.lost = true
+      verdict = { why: 'given', round: last.round, lost: lost + 1, ...freed }
+    }
+    t.reviewDelta = undefined
+    this.saveNow()
+    if (had) this.retryReviews()
+    return verdict
+  }
+
+  /** what a task's agent is told after a round whose reviewer reviewed nothing: whether it counted, and what to do next */
+  lostWords(id: string, r: Lost) {
+    const t = this.req(id)
+    const rounds = this.roundsOf(t)
+    const again = `Run \`shepherdr review ${id}\` again; where that reviewer cannot run at all (out of allowance, signed out, its model is gone), review with the backup your Reviewer line names.`
+    switch (r.why) {
+      case 'given':
+        return `Round ${r.round} reviewed nothing (its reviewer gave no review), so it is not counted against your ${rounds} Review rounds (${this.normalReviews(t)} of ${rounds} used; ${r.lost} of the at most ${LOST_ROUNDS_MAX} such rounds given back). ${again}`
+      case 'bound':
+        return `Round ${r.round} reviewed nothing, but ${r.lost} rounds of ${id} were given back already, the most one task gets, so this one counts (${this.normalReviews(t)} of ${rounds} used). ${this.reviewsLeft(t) > 0 ? again : this.roundsUsed(t)}`
+      case 'rebase':
+        return `This short rebase review reviewed nothing; it was never counted against your Review rounds. ${again}`
+      case 'recorded':
+        return `Round ${r.round} is recorded on a commit already: it reviewed something, so nothing is given back.`
+      case 'again':
+        return `Round ${r.round} was given back already. ${again}`
+      default:
+        return `No review round of ${id} is counted yet: nothing to give back.`
+    }
+  }
+
+  /** the Must fix level its brief names, else its --set and Settings': the bar between a finding its agent fixes and one it
+   *  leaves as a follow-up (a later round's reviewer is told it) */
+  private mustFixOf(t: TaskRec) {
+    return briefMustFix(t.desc ?? '') ?? this.settings.ways(this.nameOf(t), t.set).mustFix
   }
 
   /** whether this task's brief still asks for a review: its own Review line wins, then its --set, then Settings */
@@ -3870,8 +3974,21 @@ export class Engine extends Emitter<Events> {
    * reviewed). A brief that says no review needs none. The refusal names the last reviewed commit and what came after it.
    * When the own diff differs only through a rebase/merge of the base, the refusal offers a short rebase review of just
    * that delta, counted apart from the brief's rounds; a dropped own change is named and refused instead.
+   * Once every round is used, a final commit with work of its own after the last reviewed one is taken (upstream's #1557:
+   * the rounds are the number the human asked for, and the fix of the last findings must not cost a round of its own). It
+   * is never taken silently: Shepherdr puts a line in the task's Facts (factsOf) and on its chat's card (settleUnreviewed),
+   * and a round the human adds later (review-more) is judged like any other.
    */
   async reviewGate(t: TaskRec): Promise<string | undefined> {
+    const verdict = await this.reviewVerdict(t)
+    if (typeof verdict === 'string') return verdict
+    // a task that went in (or whose worktree is gone) keeps the line its merge carried: the gate has nothing left to judge
+    if (!verdict && (ended(t) || !t.worktree || !existsSync(t.worktree))) return
+    this.settleUnreviewed(t, verdict)
+  }
+
+  /** reviewGate's judgment: the refusal, the line for a final commit taken unreviewed, or nothing (reviewed, or no review) */
+  private async reviewVerdict(t: TaskRec): Promise<string | Unreviewed | undefined> {
     if (!t.reviewGate || !this.reviewOn(t) || !t.worktree || !existsSync(t.worktree)) return
     const base = t.base ?? 'main'
     const h = await G.git(t.worktree, 'rev-parse', 'HEAD')
@@ -3896,7 +4013,43 @@ export class Engine extends Emitter<Events> {
     const delta = last && t.worktree ? await this.ownDelta(t, last.commit, head, base) : undefined
     if (delta?.kind === 'base') return this.rebaseRefusal(t, head, last!, delta.lines)
     if (delta?.kind === 'dropped') return this.droppedRefusal(head, last!, delta.dropped)
+    // every round used (its coordinator's added one too): the fix of the last findings goes in, said where it is read
+    if (this.reviewsLeft(t) <= 0) return this.unreviewedFix(t, head, lastReviewedOf(recs, t.worktree, head)?.commit)
     return this.reviewRefusal(t, head, last)
+  }
+
+  /** the Facts line for a final commit taken because every round was used: how many, and what the unreviewed fix is (the
+   *  range after the last reviewed commit, its files and lines) */
+  private async unreviewedFix(t: TaskRec, head: string, since?: string): Promise<Unreviewed> {
+    const rounds = this.roundsOf(t)
+    const used = `all ${rounds} review round${rounds === 1 ? '' : 's'} used`
+    if (!since) {
+      // a rebase moves the reviewed commit off the branch: there is no range to name then, only the commit it left
+      const was = t.reviewed?.at(-1)?.commit
+      const why = was ? `the last reviewed commit ${was.slice(0, 7)} is no longer on this branch` : 'no round was recorded on it'
+      return { head, text: `review: ${used}; the final commit ${head.slice(0, 7)} was not reviewed (${why})` }
+    }
+    const stat = (await G.git(t.worktree!, 'diff', '--shortstat', since, head)).out
+    const n = (re: RegExp) => Number(stat.match(re)?.[1] ?? 0)
+    const files = n(/(\d+) files? changed/)
+    const size = files ? `, ${files} file${files === 1 ? '' : 's'}, +${n(/(\d+) insertions?\(\+\)/)} -${n(/(\d+) deletions?\(-\)/)}` : ''
+    return { head, since, text: `review: ${used}; the last fix (${since.slice(0, 7)}..${head.slice(0, 7)}${size}) was not reviewed again` }
+  }
+
+  /** what the gate found about a final commit taken unreviewed, kept on the task: the line for its Facts, once on the
+   *  task's chat as a card (the same commit said again says nothing new); nothing found takes the line away, since the
+   *  commit it was about is reviewed now, or gone */
+  private settleUnreviewed(t: TaskRec, u?: Unreviewed) {
+    if (!u) {
+      if (!t.unreviewed) return
+      t.unreviewed = undefined
+      return this.saveSoon()
+    }
+    if (t.unreviewed?.head === u.head && t.unreviewed.text === u.text) return
+    t.unreviewed = u
+    const id = `unreviewed:${t.id}:${u.head.slice(0, 7)}`
+    this.chats.post(this.key(t), { id, card: { id, task: t.id, text: u.text } })
+    this.saveSoon()
   }
 
   /** a reviewed commit's round still holds: every commit after it (along the first parents) is a clean merge of the base */
@@ -4208,7 +4361,7 @@ export class Engine extends Emitter<Events> {
       : ' No round has been recorded on this task yet.'
     const what = `your final commit ${head.slice(0, 7)} is not reviewed${last ? ` (last round on ${last.commit.slice(0, 7)})` : ''}.${delta}`
     const how = `Have it reviewed (shepherdr review ${t.id}), fix what must be fixed, record the round on the reviewed commit with \`shepherdr review ${t.id} --done\`, then run ready again.`
-    return this.reviewsLeft(t) <= 0 ? `${this.roundsUsed(t)} ${what}` : `Review is on and ${what} ${how} ${this.reviewsLeft(t)} of ${this.roundsOf(t)} rounds left.`
+    return `Review is on and ${what} ${how} ${this.reviewsLeft(t)} of ${this.roundsOf(t)} rounds left.`
   }
 
   /** the lease of a task's review ends: its reviewer is free (the round is over, or its step is) */
@@ -4247,10 +4400,11 @@ export class Engine extends Emitter<Events> {
     const t = this.task(id)
     const since = lastReviewedOf(t?.reviewed, t?.worktree ?? '')?.commit
     const label = a.rebase ? `Short rebase review ${a.round} (not counted against your ${a.rounds} Review rounds)` : `Round ${a.round} of ${a.rounds}`
+    const earlier = a.rebase ? undefined : earlierRound(id, t?.reviewed)
     const focus = a.rebase
       ? ` It names the ${t?.reviewDelta?.length ?? 0} lines of your own diff the base moved, with the whole change for context.`
-      : ` It names both the whole change against the base and ${since ? `this round's change since ${since.slice(0, 7)} (git diff ${since.slice(0, 7)}..HEAD)` : 'what changed since the base'}.`
-    return `${label} counted for ${id}. Review with ${reviewerWords(a.reviewer)} this round${why}. ${focusWords(since, a.round, a.rebase, t?.reviewDelta)} Shepherdr wrote this round's reviewer prompt to ${prompt}: pass that file and write no prompt of your own.${focus} Run \`shepherdr review ${id} --run ${prompt}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(a.reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done\`, which records the commit this round reviewed.`
+      : ` It names both the whole change against the base and ${since ? `this round's change since ${since.slice(0, 7)} (git diff ${since.slice(0, 7)}..HEAD)` : 'what changed since the base'}${earlier?.file ? `, and round ${earlier.round}'s findings to check the fixes against` : ''}.`
+    return `${label} counted for ${id}. Review with ${reviewerWords(a.reviewer)} this round${why}. ${focusWords(since, a.round, a.rebase, t?.reviewDelta, earlier, t ? this.mustFixOf(t) : undefined)} Shepherdr wrote this round's reviewer prompt to ${prompt}: pass that file and write no prompt of your own.${focus} Run \`shepherdr review ${id} --run ${prompt}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(a.reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done --findings <out>\`, which records the commit this round reviewed and keeps the reviewer's findings for the next round to check your fixes against. A reviewer that errored or wrote nothing reviewed nothing: \`shepherdr review ${id} --done --failed\` gives the round back instead.`
   }
 
   /** the answer to a round every reviewer of which is full or out: it ends its turn, and is woken with the reviewer */
@@ -4286,9 +4440,11 @@ export class Engine extends Emitter<Events> {
     }
   }
 
-  /** what a task out of review rounds is told: the rounds are a limit, so only its coordinator raises it */
+  /** what a task out of review rounds is told: the rounds are the number the human asked for, so its agent never asks for
+   *  another or waits on one; the fix of the last findings goes in with ready, and Shepherdr says in the Facts that it was
+   *  not reviewed again. Only the human adds one, through its coordinator (upstream's #1557) */
   private roundsUsed(t: TaskRec) {
-    return `All ${this.roundsOf(t)} of ${t.id}'s review rounds are used. If its last commit still needs a review, say why in your chat and end your turn: only ${this.spaceName(t)}'s coordinator adds one (shepherdr task review-more ${t.id})`
+    return `All ${this.roundsOf(t)} of ${t.id}'s review rounds are used: that is the number the human asked for, so there is no round to run. Fix what the last round found at or above Must fix, commit, run the checks and say ready (shepherdr ready ${t.id}) without another round: Shepherdr notes in the Facts that the last fix was not reviewed again. Never ask for or wait on another round: only the human adds one, through ${this.spaceName(t)}'s coordinator (shepherdr task review-more ${t.id}), and it then arrives in your chat.`
   }
 
   /** the card an agent asks when its review rounds ran out: its title or choices say it wants another one, whatever
@@ -4401,7 +4557,8 @@ export class Engine extends Emitter<Events> {
     this.settleSoon(t)
     // its pull request gets the summary and is ready for review; GitHub away changes nothing here
     if (t.pr && !t.merged) this.readyForReview(t).catch(() => undefined)
-    return { state: 'ready' }
+    // a final commit taken unreviewed (every round used) is said to its agent too, as it is said in the Facts and on the card
+    return { state: 'ready', ...(t.unreviewed ? { note: t.unreviewed.text } : {}) }
   }
 
   /**

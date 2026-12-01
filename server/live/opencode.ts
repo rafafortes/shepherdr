@@ -75,14 +75,32 @@ export async function api(args: string[], opts: { cwd: string; timeoutMs?: numbe
 const ASK = ['edit', 'shell', 'webfetch', 'external_directory', 'subagent'].map((action) => ({ action, resource: '*', effect: 'ask' }))
 
 /** a new session in cwd, with OpenCode's own id (never ours: its free models refuse a session with a custom id) */
-export async function createSession(o: { cwd: string; title: string; model?: string; effort?: string; ask?: boolean; command?: string; chat?: string; deny?: string[] }): Promise<string> {
+export async function createSession(o: {
+  cwd: string
+  title: string
+  model?: string
+  effort?: string
+  ask?: boolean
+  command?: string
+  chat?: string
+  deny?: string[]
+  /** a folder outside cwd the session may read without asking: a reviewer's task temp folder, where the earlier round's
+   *  findings are (OpenCode asks before it goes outside its folder, and nobody answers a reviewer pane). Its rule names
+   *  the folder's files as OpenCode does, `<folder>/*` */
+  read?: string
+}): Promise<string> {
   const body: Record<string, unknown> = { title: o.title, location: { directory: o.cwd } }
   if (o.model) body.model = { ...parseModel(o.model), ...(o.effort ? { variant: o.effort } : {}) }
   // The allow rules come after the broad ask rules: OpenCode uses the last match. Without a command and chat (an older
   // call) the session only asks, as it always did; a full-access session has no rules at all. A reviewer's session
   // denies the edit permission (which covers file writes); bash stays so it can read the diff with git, and the prompt
   // forbids changes. The deny rules come last, so nothing can allow writes later.
-  if (o.deny?.length) body.permissions = [...(o.ask ? ASK : []), ...o.deny.map((action) => ({ action, resource: '*', effect: 'deny' }))]
+  if (o.deny?.length)
+    body.permissions = [
+      ...(o.ask ? ASK : []),
+      ...(o.read ? [{ action: 'external_directory', resource: `${o.read}/*`, effect: 'allow' }] : []),
+      ...o.deny.map((action) => ({ action, resource: '*', effect: 'deny' })),
+    ]
   else if (o.ask) body.permissions = [...ASK, ...(o.command && o.chat ? ownShellRules(o.command, o.chat) : [])]
   const data = await api(['session.create', '--data', JSON.stringify(body)], { cwd: o.cwd })
   const id = data?.id

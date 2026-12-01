@@ -6,7 +6,20 @@ import { describe, expect, test } from 'bun:test'
 import { execSync } from 'node:child_process'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { fillReviewerPrompt, focusWords, lastReviewedOf, mergeBaseOf, REVIEWER_TEMPLATE, reviewerPromptFile, reviewerPromptPath, rulesIn, writeReviewerPrompt } from '../server/live/reviewer-prompt.ts'
+import {
+  earlierRound,
+  fillReviewerPrompt,
+  focusWords,
+  keepFindings,
+  lastReviewedOf,
+  mergeBaseOf,
+  REVIEWER_TEMPLATE,
+  reviewerFindingsPath,
+  reviewerPromptFile,
+  reviewerPromptPath,
+  rulesIn,
+  writeReviewerPrompt,
+} from '../server/live/reviewer-prompt.ts'
 import { tmp } from './tmp.ts'
 
 describe('the template Shepherdr owns', () => {
@@ -22,6 +35,10 @@ describe('the template Shepherdr owns', () => {
     expect(t).toContain("critical (breaks or loses people's work)")
     expect(t).toContain('major (a user would hit it, or it proves a')
     expect(t).toContain('claim false), minor (rarely hit) or trivial (style)')
+    // upstream's calibration (#1557): what could plausibly go wrong here, most important first
+    expect(t).toContain('Report only what could plausibly go wrong in this repo, as its own people, tools and machines use it, most important')
+    expect(t).toContain('Something that needs tampering, a hostile setup or contrived timing is minor at most.')
+    expect(t).toContain('On a later round it is context only')
     expect(t).toContain('<tag> <file>:<line>: <what is wrong>')
     expect(t).toContain('Fix: <what to do instead>')
     expect(t).toContain('Not run in my sandbox:')
@@ -55,22 +72,74 @@ describe('the template Shepherdr owns', () => {
     expect(p).not.toContain('{{')
   })
 
-  test('a later round names both the whole change and what changed since the last reviewed commit', () => {
+  test('the first round reads the whole change; a later one checks the fixes over what changed since the last reviewed commit', () => {
     const first = fillReviewerPrompt({ ...facts, round: 1 })
     expect(first).toContain('First round: review the whole change above.')
     const later = fillReviewerPrompt({ ...facts, round: 2, since: 'abc123def456' })
     expect(later).toContain('git diff abc123def456..HEAD')
     expect(later).toContain('git log --oneline abc123def456..HEAD')
-    expect(later).toContain('git diff abc123...HEAD') // the whole change stays for context
+    expect(later).toContain('git diff abc123...HEAD') // the whole change stays, as context
+    expect(later).toContain('the whole change above is context only')
     expect(later).not.toContain('{{')
-    expect(focusWords('abc123def456', 2)).toContain('Round after an earlier one')
+    expect(focusWords('abc123def456', 2)).toContain('Later round: this round checks the fixes.')
     // a later round whose reviewed commit a rebase left behind has no range to name: it says so, never "First round"
-    expect(focusWords(undefined, 3)).toContain('Round 3: the commit the last round reviewed is no longer on this branch')
+    expect(focusWords(undefined, 3, undefined, undefined, { round: 2 })).toContain('Round 3: the commit the last round reviewed is no longer on this branch (it was rebased)')
     expect(focusWords(undefined, 1)).toBe('First round: review the whole change above.')
+    // a round after one that reviewed nothing recorded nothing: it is the first round for the reviewer
+    expect(focusWords(undefined, 3)).toBe('First round: review the whole change above.')
     // a short rebase review names the delta; with no lines to name it still says what to judge
     expect(focusWords(undefined, 2, true)).toContain('Short rebase review: judge only the delta below')
     expect(focusWords(undefined, 2, true)).not.toContain('The lines of this change')
     expect(focusWords(undefined, 2, true, ['hash.txt: - const HASH'])).toContain('hash.txt: - const HASH')
+  })
+
+  test("a later round checks the earlier round's findings by reference, never pasted, and starts no fresh hunt", () => {
+    const file = '/tmp/shepherdr-task/RV-9/reviewer-RV-9-1-findings.md'
+    const words = focusWords('abc123def456', 2, undefined, undefined, { round: 1, file }, 'major')
+    expect(words).toBe(
+      `Later round: this round checks the fixes. Round 1's findings are in ${file}: read that file. For each finding in it at or above Must fix (major), say whether it is fixed, not fixed, or the fix broke something it touches: one line each, first, under "Earlier findings:", and tag one that is not fixed or broken as it was tagged.` +
+        " Review what changed since the last reviewed commit abc123d (git diff abc123def456..HEAD and git log --oneline abc123def456..HEAD, including any merge's conflict resolutions); the whole change above is context only." +
+        ' No fresh hunt: a new problem in code an earlier round already passed is a follow-up, tagged minor or trivial (below Must fix (major)), never at or above it.',
+    )
+    // what is below the bar depends on it, and a bar of trivial leaves nothing below it
+    expect(focusWords('abc123def456', 2, undefined, undefined, { round: 1, file }, 'critical')).toContain('tagged major, minor or trivial (below Must fix (critical))')
+    expect(focusWords('abc123def456', 2, undefined, undefined, { round: 1, file }, 'minor')).toContain('tagged trivial (below Must fix (minor))')
+    expect(focusWords('abc123def456', 2, undefined, undefined, { round: 1, file }, 'trivial')).toContain('tagged trivial (below Must fix (trivial))')
+    expect(focusWords('abc123def456', 2, undefined, undefined, { round: 1, file })).toContain('at or above Must fix, say whether it is fixed')
+    // the findings themselves are in the file: the prompt carries its name only
+    const prompt = fillReviewerPrompt({ ...facts, since: 'abc123def456', earlier: { round: 1, file }, mustFix: 'major' })
+    expect(prompt).toContain(file)
+    expect(prompt).not.toContain('{{')
+  })
+
+  test('with no findings file the prompt says the earlier findings are not at hand, and still judges the change since', () => {
+    for (const earlier of [undefined, { round: 1 }]) {
+      const words = focusWords('abc123def456', 2, undefined, undefined, earlier, 'major')
+      expect(words).toContain('The earlier findings are not at hand (an older task, or a round run headless without --findings), so judge the change since the last reviewed commit on its own.')
+      expect(words).toContain('git diff abc123def456..HEAD')
+      expect(words).toContain('No fresh hunt')
+      expect(words).not.toContain('Earlier findings:')
+    }
+    // a reviewed commit a rebase left off the branch still points at the findings, when there are some
+    const file = '/tmp/x/reviewer-RV-9-1-findings.md'
+    expect(focusWords(undefined, 2, undefined, undefined, { round: 1, file })).toContain(`Round 1's findings are in ${file}`)
+    expect(focusWords(undefined, 2, undefined, undefined, { round: 1 })).not.toContain('not at hand')
+  })
+
+  test("a round's findings are kept beside its prompt, and the newest recorded round's are the ones the next round names", () => {
+    const id = 'RV-FIND'
+    const file = keepFindings(id, 1, '\n  major hello.txt:1: it breaks\nFix: do not\n\n')
+    expect(file).toBe(reviewerFindingsPath(id, 1))
+    expect(file).toBe(join(reviewerPromptPath(id, 1), '..', `reviewer-${id}-1-findings.md`))
+    expect(readFileSync(file, 'utf8')).toBe('major hello.txt:1: it breaks\nFix: do not\n')
+    // none recorded yet: nothing to check; the newest record's file when there is one; its round without a file when not
+    expect(earlierRound(id, undefined)).toBeUndefined()
+    expect(earlierRound(id, [])).toBeUndefined()
+    expect(earlierRound(id, [{ round: 1 }])).toEqual({ round: 1, file })
+    expect(earlierRound(id, [{ round: 1 }, { round: 2 }])).toEqual({ round: 2 })
+    // a short rebase review after it is not the round whose fixes are checked: the last normal round is
+    expect(earlierRound(id, [{ round: 1 }, { round: 2, rebase: true }])).toEqual({ round: 1, file })
+    expect(earlierRound(id, [{ round: 1, rebase: true }])).toBeUndefined()
   })
 
   test('with no rule files it says so, and an unfilled placeholder is a loud failure', () => {

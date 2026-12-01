@@ -18,6 +18,7 @@ const { herdr } = await import('../server/live/herdr.ts')
 const { heartbeatFile } = await import('../server/live/heartbeat.ts')
 const { Worktrees } = await import('../server/live/engine/worktrees.ts')
 const { fakeHerdr } = await import('./fake-herdr.ts')
+const { roundsLine } = await import('../server/live/prompts.ts')
 
 const src = new LiveSource()
 // this file is not about the spacing between starts: with machine.startEvery's 2 minutes, the shared machine of these
@@ -877,7 +878,7 @@ describe('automations add tasks with fresh agents', () => {
     expect(t.set).toEqual(a.task.set)
     // the brief says who set the ways, as a coordinator's flags do
     expect(t.desc).toContain("- Review: off. No review; the lines on reviewing below don't apply. (set by coordinator for this task)")
-    expect(t.desc).toContain('- Review rounds: 1. One round, no review again. (set by coordinator for this task)')
+    expect(t.desc).toContain(`- ${roundsLine(1)} (set by coordinator for this task)`)
     // setForTask's own refusal at add and at edit, leaving what was stored alone
     const bad = await src.cli(['automation', 'add', 'Bad', '--task', 'x', '--when', 'FREQ=DAILY', '--set', 'nonsense=1'], { chat: place })
     expect(bad.code).toBe(1)

@@ -13,6 +13,7 @@ import { claudeLogPath, piSessionDir } from '../server/live/readers/find.ts'
 import { readFindings, REVIEW_ERROR_GRACE, runReviewInPane, type Findings, type PaneHerdr } from '../server/live/review-pane.ts'
 import { home } from '../server/store.ts'
 import { agentPayload, genRow, makeConversation, makeSummaries, pb, stepAt, toolPayload, userPayload } from './agy-fixture.ts'
+import { taskTmpDir } from '../server/live/task-tmp.ts'
 import { tmp } from './tmp.ts'
 
 const KINDS = ['claude', 'codex', 'pi', 'opencode', 'agy']
@@ -432,6 +433,27 @@ describe('a round in a pane', () => {
       expect(calls.prompt).toEqual(['shep-she-9-review', base.prompt])
       expect(calls.closed).toEqual(['w1:p9'])
       expect(steps.join('\n')).toContain('Review round 1 running in a pane')
+    })
+  }
+
+  // a later round reads the earlier round's findings file in the task's temp folder, outside the worktree (by reference,
+  // never pasted): the reviewer must be able to read it without a permission card that would stall the round
+  for (const kind of KINDS) {
+    test(`${kind}: the earlier round's findings file in the task's temp folder is readable by the reviewer`, async () => {
+      const { h, calls } = fake()
+      await runReviewInPane({ ...base, h, reviewer: { kind, model: 'm', effort: 'high' }, findings: async () => ({ text: 'major: it broke the build', done: true }) })
+      const args = calls.start?.[3] ?? []
+      if (kind === 'claude') {
+        // plan mode asks before it reads outside the worktree: the folder is named with --add-dir (variadic, so before the next flag)
+        expect(args).toEqual(expect.arrayContaining(['--add-dir', taskTmpDir('SHE-9')]))
+        expect(args[args.indexOf('--add-dir') + 2]).toStartWith('--')
+        expect(args).toEqual(expect.arrayContaining(['--permission-mode', 'plan']))
+      } else {
+        // codex's read-only sandbox, pi's tools (no permission system), OpenCode's session (it denies edit only) and agy's
+        // bypass of read-only commands let it read any file: nothing to add, and nothing wider is given
+        expect(args).not.toContain('--add-dir')
+        expect(args.join(' ')).not.toContain(taskTmpDir('SHE-9'))
+      }
     })
   }
 

@@ -14,6 +14,7 @@ import { claudeLogPath, findLog, piSessionDir } from './readers/find.ts'
 import { LogTail, readerFor } from './readers/index.ts'
 import type { LogEvent } from './readers/types.ts'
 import { home } from '../store.ts'
+import { taskTmpDir } from './task-tmp.ts'
 
 /** the herdr calls the pane round makes; the real `herdr` is the default, tests pass a fake with the same shape */
 export interface PaneHerdr {
@@ -209,7 +210,7 @@ export async function runReviewInPane(
     // the log already there is the task agent's: a round run in the same worktree must never read its last message as
     // the reviewer's. codex and agy name their sessions themselves, so this is how those two are told apart.
     const before = await read(kind, o.cwd, 0)
-    const args = [...reviewerPaneArgs(o.reviewer, { ...prepared, cwd: o.cwd }), ...(prepared.extra ?? [])]
+    const args = [...reviewerPaneArgs(o.reviewer, { ...prepared, cwd: o.cwd, readDir: taskTmpDir(o.id) }), ...(prepared.extra ?? [])]
     step(`Review round ${o.round} is opening ${o.id}'s reviewer pane (${kind}).`)
     // the same start a task's agent uses: a tab's shell may not be ready on the first call, herdr may drop a launch,
     // and it may leave the name pending until it is asked for. Only then is the pane one herdr will take a prompt for.

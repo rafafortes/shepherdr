@@ -469,6 +469,17 @@ describe('opencode api client', () => {
     expect(body.permissions.filter((p: { effect: string }) => p.effect === 'ask')).toHaveLength(5)
   })
 
+  test("a review session reads its task's temp folder without asking, and still writes nothing", async () => {
+    reset()
+    answer({ id: 'ses_read' })
+    await createSession({ cwd: app, title: 'Reviewer', deny: ['edit'], read: '/tmp/shep/POL-1' })
+    const body = JSON.parse(calls()[0].argv[4])
+    expect(body.permissions).toEqual([
+      { action: 'external_directory', resource: '/tmp/shep/POL-1/*', effect: 'allow' },
+      { action: 'edit', resource: '*', effect: 'deny' },
+    ])
+  })
+
   test('createSession without a model or ask sends neither', async () => {
     reset()
     answer({ id: 'ses_2' })
