@@ -23,8 +23,9 @@ export interface MaxEntry {
 /** a model key's provider: the prefix before the first "/" (the same as the usage ledger's) */
 export const providerOfKey = (key: string) => (key.includes('/') ? key.slice(0, key.indexOf('/')) : key)
 
-/** a pattern: a provider id (letters, digits, dots, dashes), or a model key with one "/" or more after its provider */
-const PATTERN = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._:@+\-/[\]]*)?$/
+/** a pattern: a provider id (letters, digits, dots, dashes), or a model key with one "/" or more after its provider. Other
+ *  per-model settings (the instruction files of a task's agent, context-by-model.ts) name their models the same way */
+export const MODEL_PATTERN = /^[a-z0-9][a-z0-9._-]*(\/[a-z0-9][a-z0-9._:@+\-/[\]]*)?$/
 
 /** the setting's words for a bad value, one line for the refusal and the hint */
 export const CAP_HINT = 'Write provider=number or model=number, separated by commas: pi.spark=4, claude/claude-opus-5-5=2 (0 to 200 each; 0 blocks it), or off.'
@@ -43,7 +44,7 @@ export function parseMaxAtOnce(text: string): { ok: true; entries: MaxEntry[] } 
     const eq = bit.lastIndexOf('=')
     const pattern = eq < 0 ? '' : bit.slice(0, eq).trim().toLowerCase()
     const num = eq < 0 ? '' : bit.slice(eq + 1).trim()
-    if (!PATTERN.test(pattern)) return { ok: false, error: `${bit.slice(0, eq < 0 ? undefined : eq).trim() || bit} is no provider or model. ${CAP_HINT}` }
+    if (!MODEL_PATTERN.test(pattern)) return { ok: false, error: `${bit.slice(0, eq < 0 ? undefined : eq).trim() || bit} is no provider or model. ${CAP_HINT}` }
     if (!/^\d+$/.test(num) || Number(num) > MAX_CAP) return { ok: false, error: `${pattern} needs a whole number from 0 to ${MAX_CAP}, not "${num || 'nothing'}". ${CAP_HINT}` }
     if (entries.some((e) => e.pattern === pattern)) return { ok: false, error: `${pattern} is set twice. ${CAP_HINT}` }
     entries.push({ pattern, max: Number(num) })

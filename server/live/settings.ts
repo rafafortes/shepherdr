@@ -19,6 +19,7 @@ import { effortFor, effortsOf, findModel, knowsModels, LEVELS, modelsOf, offers,
 import { picksOf, rememberModel } from './model-picks.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { fitToProviders, formatMaxAtOnce, loweredWords, parseMaxAtOnce, toHarnessPatterns, type Lowered, type MaxEntry } from '../../shared/model-caps.ts'
+import { byModel, CONTEXT_FILES, formatByModel, parseContextFilesByModel, parseHostRulesByModel, type ByModel, type ContextFiles } from './context-by-model.ts'
 import { eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone, type EventRule } from './trigger.ts'
 
 /** every agent kind herdr can start (interactive chat requires runtime log discovery and a reader) */
@@ -98,10 +99,9 @@ export const EFFORTS = ['default', ...LEVELS]
 
 export { effortFor }
 
-/** which instruction files a task's agent reads (tasks.contextFiles): every one its CLI finds, or only the worktree's own and the
- *  CLI's user-level ones (context-files.ts) */
-export const CONTEXT_FILES = ['all', 'worktree'] as const
-export type ContextFiles = (typeof CONTEXT_FILES)[number]
+/** which instruction files a task's agent reads (tasks.contextFiles): every one its CLI finds, the worktree's own and the CLI's
+ *  user-level ones, or the worktree's own alone (context-by-model.ts, context-files.ts) */
+export { CONTEXT_FILES, type ContextFiles }
 
 /** the CLIs a brief's Review line may suggest for a task's review */
 export const REVIEWERS = ['Codex', 'Claude Code', 'pi', 'OpenCode', 'Antigravity']
@@ -453,14 +453,23 @@ export const CATALOG: Section[] = [
         hint: `Extra flags for ${FLAG_NAMES[kind]} when it runs a task, as you'd type them (e.g. ${kind === 'claude' ? '--advisor opus' : '--search'}): only flags that CLI really has, none Shepherdr sets itself. A task can set its own. Empty: the level above's; "none": no extra flags.`,
       })),
       // which instruction files (AGENTS.md, CLAUDE.md) a task's agent reads, and the digest of the host's rules that may
-      // stand in for the folders above its worktree (context-files.ts, agents.ts)
+      // stand in for the folders above its worktree (context-files.ts, agents.ts); each also by the model the agent starts on
+      // (context-by-model.ts)
       {
         group: 'Tasks',
         label: 'Instruction files',
         key: 'tasks.contextFiles',
         value: 'all',
         options: [...CONTEXT_FILES],
-        hint: "Which AGENTS.md and CLAUDE.md files a task's agent reads. All: every one its CLI finds, the worktree's own and those of the folders above it (your home folder's included). Worktree: the worktree's own, its CLI's user-level instructions and Shepherdr's task instructions, and nothing from the folders above. Claude Code and pi only: Codex and Antigravity never read above the repository, and OpenCode reads up to your home folder and has no way to stop it. Used at the next start or restart.",
+        hint: "Which AGENTS.md and CLAUDE.md files a task's agent reads. All: every one its CLI finds, the worktree's own and those of the folders above it (your home folder's included). Worktree: the worktree's own, its CLI's user-level instructions (Claude Code's user memory, pi's agent-directory file) and Shepherdr's task instructions, and nothing from the folders above. Project: the worktree's own and Shepherdr's task instructions only, with no user-level instructions either. Claude Code and pi only: Codex and Antigravity never read above the repository, and OpenCode reads up to your home folder and has no way to stop it. Used at the next start or restart.",
+      },
+      {
+        group: 'Tasks',
+        label: 'Instruction files by model',
+        key: 'tasks.contextFilesByModel',
+        value: '',
+        text: true,
+        hint: "Instruction files for some models, as pattern=level: pi.spark/inkling-2-mini-tf-v3=project, claude=worktree. A pattern is a provider (pi.spark, claude) or one model, written as in Max at once per model; a model beats its provider. The model a task's agent starts on picks the level, so a backup on another model gets that model's. A model with no entry uses Instruction files. Empty or off: none.",
       },
       {
         group: 'Tasks',
@@ -468,7 +477,15 @@ export const CATALOG: Section[] = [
         key: 'tasks.hostRules',
         value: '',
         text: true,
-        hint: 'With Worktree: the absolute path of a text file, read at each start, whose text is added to the instructions of a task agent on Claude Code or pi: a short digest of your own rules to stand in for the folders above its worktree. Empty or "none": nothing is added. A file that is missing or can\'t be read is logged and skipped.',
+        hint: 'With Worktree or Project: the absolute path of a text file, read at each start, whose text is added to the instructions of a task agent on Claude Code or pi: a short digest of your own rules to stand in for the folders above its worktree. Empty or "none": nothing is added. A file that is missing or can\'t be read is logged and skipped.',
+      },
+      {
+        group: 'Tasks',
+        label: 'Host rules file by model',
+        key: 'tasks.hostRulesByModel',
+        value: '',
+        text: true,
+        hint: "A host rules file for some models, as pattern=path: pi.spark/inkling-2-mini-tf-v3=/home/you/task-safety-rules.md, claude=none (none: no file for them). A path has no comma in it. Patterns as in Instruction files by model: the model a task's agent starts on picks the file, so a backup on another model gets that model's; a model beats its provider, and a model with no entry uses Host rules file. Empty or off: none.",
       },
       // a backup takes over where a task's or a coordinator's agent can't go on (engine.ts cantGoOn, source.ts
       // cannotGoOn): the same CLI again on the backup's model and effort, keeping its session, or another CLI taking over
@@ -1054,6 +1071,14 @@ export class Settings {
         if (words.length) note = words.join(' ')
         value = fit.text
       }
+      // the entries by model are kept as read: patterns and levels lowercase, none for no file, a path as it was written
+      else if (key === 'tasks.contextFilesByModel') {
+        const p = parseContextFilesByModel(value)
+        value = p.ok ? formatByModel(p.entries) || 'off' : value
+      } else if (key === 'tasks.hostRulesByModel') {
+        const p = parseHostRulesByModel(value)
+        value = p.ok ? formatByModel(p.entries) || 'off' : value
+      }
       // a CLI is kept by its name, however it was written
       else if (isBackupCli(key) && value.trim().toLowerCase() === 'off') value = 'off'
       else if (key.endsWith('.agent') || isBackupCli(key)) value = CLI_NAME[kindOf(value)!]
@@ -1428,15 +1453,35 @@ export class Settings {
     return cleanFlagsLine(kind, v)
   }
 
-  /** which instruction files a task's agent reads, for a space (none: this machine): all, unless it says worktree */
-  contextFiles(space?: string): ContextFiles {
-    return this.pick('tasks.contextFiles', space ? { space } : 'machine').value === 'worktree' ? 'worktree' : 'all'
+  /** which instruction files a task's agent reads, for a space (none: this machine): all, unless it says worktree or project.
+   *  `key`: the model key its agent starts on (models-summary.ts keyOf), whose entry in tasks.contextFilesByModel wins over
+   *  the plain setting (context-by-model.ts) */
+  contextFiles(space?: string, key?: string): ContextFiles {
+    const own = key ? byModel(this.contextFilesByModel(space), key) : undefined
+    if (own) return own
+    const v = this.pick('tasks.contextFiles', space ? { space } : 'machine').value
+    return v === 'worktree' || v === 'project' ? v : 'all'
   }
 
-  /** the path of the host rules file for a space's task agents (none: this machine's); empty for no file */
-  hostRules(space?: string): string {
+  /** the entries of tasks.contextFilesByModel for a space (none: this machine); none while it is off or can't be read */
+  contextFilesByModel(space?: string): ByModel<ContextFiles>[] {
+    const p = parseContextFilesByModel(this.pick('tasks.contextFilesByModel', space ? { space } : 'machine').value)
+    return p.ok ? p.entries : []
+  }
+
+  /** the path of the host rules file for a space's task agents (none: this machine's); empty for no file. `key`: the model key
+   *  its agent starts on, whose entry in tasks.hostRulesByModel wins over the plain setting, and may be none */
+  hostRules(space?: string, key?: string): string {
+    const own = key ? byModel(this.hostRulesByModel(space), key) : undefined
+    if (own !== undefined) return own
     const v = this.pick('tasks.hostRules', space ? { space } : 'machine').value.trim()
     return /^(none|off|default)$/i.test(v) ? '' : v
+  }
+
+  /** the entries of tasks.hostRulesByModel for a space (none: this machine); none while it is off or can't be read */
+  hostRulesByModel(space?: string): ByModel<string>[] {
+    const p = parseHostRulesByModel(this.pick('tasks.hostRulesByModel', space ? { space } : 'machine').value)
+    return p.ok ? p.entries : []
   }
 
   /** the backup reviewer's CLI, model and effort, for a space (none: this machine), with what the coordinator set for one
@@ -1813,6 +1858,15 @@ export function refuse(key: string, value: string): string | undefined {
   if (key === 'tasks.hostRules') {
     const v = value.trim()
     if (v && !/^(none|off|default)$/i.test(v) && (!v.startsWith('/') || v.length > 4096 || v.includes('\0'))) return 'Write the absolute path of a text file (/home/you/host-rules.md), or none.'
+  }
+  // the instruction files and the host rules file by model: entries of pattern=value, read as models.maxAtOnce reads its patterns
+  if (key === 'tasks.contextFilesByModel') {
+    const p = parseContextFilesByModel(value)
+    if (!p.ok) return p.error
+  }
+  if (key === 'tasks.hostRulesByModel') {
+    const p = parseHostRulesByModel(value)
+    if (!p.ok) return p.error
   }
   if (key === 'opencode.models') {
     try {

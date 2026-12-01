@@ -1,6 +1,6 @@
-// What a task agent kept to its worktree's instruction files (tasks.contextFiles = worktree) is told to leave out, and
-// what is put back: the folders above a worktree, Claude Code's exclusion list (its user memory never in it), the
-// instruction files pi keeps in its appended prompt, and the host rules file.
+// What a task agent kept to its worktree's instruction files (tasks.contextFiles = worktree or project) is told to leave out,
+// and what is put back: the folders above a worktree, Claude Code's exclusion list (its user memory in it only with
+// project), the instruction files pi keeps in its appended prompt, and the host rules file.
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -68,6 +68,49 @@ describe('Claude Code’s exclusion list', () => {
   test('a folder name a glob would read still matches itself', () => {
     expect(claudeExcludes('/srv/[team]/wt/task', '/cfg')).toContain('/srv/[[]team[]]/CLAUDE.md')
   })
+
+  test('worktree is the default level, and it lists nothing of the config folder', () => {
+    expect(claudeExcludes('/home/u/wt/task', '/cfg/claude')).toEqual(claudeExcludes('/home/u/wt/task', '/cfg/claude', 'worktree'))
+    expect(claudeExcludes('/home/u/wt/task', '/cfg/claude')).not.toContain('/cfg/claude/CLAUDE.md')
+    expect(claudeExcludes('/home/u/wt/task', '/cfg/claude')).not.toContain('/cfg/claude/rules/**')
+  })
+})
+
+describe('Claude Code’s exclusion list at the project level: its user memory goes too', () => {
+  test('the config folder’s CLAUDE.md (what it imports goes with it) and rules folder are listed, beside every folder above', () => {
+    const list = claudeExcludes('/home/u/wt/task', '/cfg/claude', 'project')
+    expect(list).toContain('/cfg/claude/CLAUDE.md')
+    expect(list).toContain('/cfg/claude/rules/**')
+    // what the worktree level lists is all still there
+    for (const entry of claudeExcludes('/home/u/wt/task', '/cfg/claude', 'worktree')) expect(list).toContain(entry)
+    expect(list.some((p) => p.startsWith('/home/u/wt/task/'))).toBe(false)
+    expect(new Set(list).size).toBe(list.length)
+  })
+
+  test('the config folder as a folder’s .claude: nothing is skipped, and nothing is listed twice', () => {
+    const list = claudeExcludes('/home/u/wt/task', '/home/u/.claude', 'project')
+    expect(list).toContain('/home/u/.claude/CLAUDE.md')
+    expect(list).toContain('/home/u/.claude/rules/**')
+    expect(list).toContain('/home/u/CLAUDE.md')
+    expect(new Set(list).size).toBe(list.length)
+  })
+
+  test('a config folder behind a link is listed by the name it is given and by where it really is (Claude Code matches the first)', () => {
+    const real = tmp('ctx-cfg-real')
+    const links = tmp('ctx-cfg-links')
+    const link = join(links, 'claude-config')
+    symlinkSync(real, link)
+    const list = claudeExcludes('/home/u/wt/task', link, 'project')
+    for (const dir of [link, real]) {
+      expect(list).toContain(`${dir}/CLAUDE.md`)
+      expect(list).toContain(`${dir}/rules/**`)
+    }
+  })
+
+  test('a folder name a glob would read still matches itself, and a config folder that is no absolute path is not listed', () => {
+    expect(claudeExcludes('/home/u/wt/task', '/srv/[claude]/cfg', 'project')).toContain('/srv/[[]claude[]]/cfg/CLAUDE.md')
+    expect(claudeExcludes('/home/u/wt/task', 'cfg/claude', 'project').some((p) => p.includes('cfg/claude'))).toBe(false)
+  })
 })
 
 describe('where each CLI keeps its user-level folder', () => {
@@ -123,6 +166,25 @@ describe('the instruction files pi keeps', () => {
     const text = piContext(wt, join(wt, 'none'))
     expect(text).toContain('from override')
     expect(text).not.toContain('from agents')
+  })
+
+  test('without an agent directory (the project level) only the worktree’s own file, and a header that says the user-level one is left out too', () => {
+    const agent = tmp('ctx-pi-agent-off')
+    const wt = tmp('ctx-pi-wt-off')
+    file(join(agent, 'AGENTS.md'), 'User-level rule.\n')
+    file(join(wt, 'AGENTS.md'), 'Repository rule.\n')
+    const text = piContext(wt)
+    expect(text).toStartWith('# Project context')
+    expect(text).toContain(`## ${join(wt, 'AGENTS.md')}\n\nRepository rule.`)
+    expect(text).not.toContain('User-level rule.')
+    expect(text).not.toContain(agent)
+    expect(text).toContain("pi's own user-level one are left out on purpose")
+    // the other header names both files
+    expect(piContext(wt, agent)).toContain("your worktree's own and pi's own user-level one")
+    // an agent directory that is nothing is the same as none
+    expect(piContext(wt, '')).toBe(text)
+    // no file in the worktree: nothing at all, even where the agent directory has one
+    expect(piContext(tmp('ctx-pi-wt-bare'))).toBe('')
   })
 
   test('a folder that has a directory by that name, or nothing, gives nothing; with no file at all the text is empty', () => {
