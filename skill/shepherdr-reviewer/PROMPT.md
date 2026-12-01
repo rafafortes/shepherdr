@@ -18,6 +18,9 @@ Read the change with your own read-only tools from that worktree. Never a diff p
 - git log --oneline {{MERGE_BASE}}..HEAD
 - git status --short
 
+On the first round this whole change is what you judge. On a later round it is context only: the focus below says what
+to judge.
+
 ## This round's focus
 
 {{FOCUS}}
@@ -34,6 +37,9 @@ run in a read-only sandbox: do not run or wait on it. List it under "Not run in 
 those and checks the output.
 
 ## Findings
+
+Report only what could plausibly go wrong in this repo, as its own people, tools and machines use it, most important
+first. Something that needs tampering, a hostile setup or contrived timing is minor at most.
 
 Report each finding with one tag: critical (breaks or loses people's work), major (a user would hit it, or it proves a
 claim false), minor (rarely hit) or trivial (style). One finding per item, in this shape:

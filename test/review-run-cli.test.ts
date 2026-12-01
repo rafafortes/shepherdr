@@ -27,6 +27,7 @@ delete process.env.SHEPHERDR_MAIN
 const { LiveSource } = await import('../server/live/source.ts')
 const { placeId } = await import('../server/live/places.ts')
 const { HELP } = await import('../server/live/args.ts')
+const { reviewerFindingsPath } = await import('../server/live/reviewer-prompt.ts')
 
 let src: InstanceType<typeof LiveSource>
 let n = 0
@@ -359,5 +360,46 @@ describe('a round that reviewed nothing is given back, not counted', () => {
     const line = reviewerLine({ kind: 'claude' }, undefined, t.id)
     expect(line).toContain(`run \`shepherdr review ${t.id} --done --failed\` instead (a pane round does it itself)`)
     expect(line).toContain('gives the round back (it is not counted against Review rounds, up to 2 times for one task)')
+  })
+})
+
+describe("the findings a round keeps for the next round's reviewer to check the fixes against", () => {
+  const run = (t: { id: string }, ...args: string[]) => src.cli(['review', t.id, ...args], { chat: `${t.id}/Agent` })
+  /** a task whose worktree is a git repo with a commit, so its rounds record the commit they reviewed */
+  const repoTask = () => {
+    const t = task()
+    const wt = t.worktree as string
+    mkdirSync(wt, { recursive: true })
+    execSync('git init -q -b main && git config user.email t@t && git config user.name T && echo hi > a.txt && git add -A && git commit -qm init', { cwd: wt, shell: '/bin/sh' })
+    return { t, wt }
+  }
+
+  test('a pane round keeps its findings beside its prompt, says so, and the next round names the file, never its text', async () => {
+    const { t, wt } = repoTask()
+    next = { findings: 'major a.txt:1: it drops the user work\nFix: keep it' }
+    const first = await run(t, '--run')
+    const file = reviewerFindingsPath(t.id, 1)
+    expect(first.out).toContain(`Its findings are kept in ${file}: the next round's reviewer checks your fixes against them.`)
+    expect(readFileSync(file, 'utf8')).toBe('major a.txt:1: it drops the user work\nFix: keep it\n')
+    execSync('echo fix > fix.txt && git add -A && git commit -qm fix', { cwd: wt, shell: '/bin/sh' })
+    next = { findings: 'no findings' }
+    await run(t, '--run')
+    const prompt = calls.opts?.prompt as string
+    expect(prompt).toContain('Later round: this round checks the fixes.')
+    expect(prompt).toContain(`Round 1's findings are in ${file}: read that file.`)
+    expect(prompt).not.toContain('it drops the user work')
+    // the second round's own findings are kept too, under its own number
+    expect(readFileSync(reviewerFindingsPath(t.id, 2), 'utf8')).toBe('no findings\n')
+  })
+
+  test('partial findings a cut-short round wrote are kept too; a round that wrote none keeps no file', async () => {
+    const { t } = repoTask()
+    next = { findings: 'minor a.txt:1: a typo', cutShort: true }
+    expect((await run(t, '--run')).out).toContain(`Its findings are kept in ${reviewerFindingsPath(t.id, 1)}`)
+    expect(readFileSync(reviewerFindingsPath(t.id, 1), 'utf8')).toBe('minor a.txt:1: a typo\n')
+    next = { findings: '', error: '402 Insufficient funds', cutShort: true }
+    const empty = await run(t, '--run')
+    expect(empty.out).not.toContain('Its findings are kept')
+    expect(existsSync(reviewerFindingsPath(t.id, 2))).toBe(false)
   })
 })

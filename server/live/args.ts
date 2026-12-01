@@ -273,11 +273,15 @@ export const TOPIC = {
                                                   the pane (one verb for every task CLI; it frees the reviewer too). The
                                                   prompt file names the brief, base and diff command by reference. If a
                                                   pane cannot open, the answer says so and gives the headless line
-  shepherdr review <id> --done                   the round's headless review has finished: its reviewer is free again
+  shepherdr review <id> --done [--findings <file>]
+                                                 the round's headless review has finished: its reviewer is free again
                                                   and the commit the round was counted on is recorded on the task
                                                   (--commit <rev> names another commit of the branch when the round read
-                                                  an earlier one); ready and merge refuse an unreviewed final commit (a
-                                                  --run pane already released its reviewer)
+                                                  an earlier one); while rounds are left, ready and merge refuse an
+                                                  unreviewed final commit (a --run pane already released its reviewer).
+                                                  --findings copies the reviewer's output file beside the round's
+                                                  prompt: the next round's reviewer checks your fixes against it (a pane
+                                                  round keeps its findings itself)
   shepherdr review <id> --done --failed          the round's reviewer errored, was cut off or wrote nothing: its reviewer
                                                   is free again, no commit is recorded, and the round is given back (not
                                                   counted against Review rounds; at most 2 of a task's rounds, then it

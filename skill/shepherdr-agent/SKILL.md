@@ -112,10 +112,17 @@ build, check and review the work is your own judgment.
    Must fix, then review again; stop once a round has none at or above it, or after Review rounds. Review rounds is the
    number the human asked for: never run more. Never agree with a finding just to end the loop: one you judge wrong goes
    in the facts with why. Findings below the bar go in the facts,
-   unfixed. A round after the first looks first at what changed since the last reviewed commit (`git diff <last-reviewed>..HEAD`,
-   including any merge's conflict resolutions), with the whole change still read for context; Shepherdr writes both
-   ranges into the prompt and names them in the round's answer.
-   `shepherdr review <id> --done` records the commit that round reviewed — the commit the round was counted on, the
+   unfixed. A round after the first checks the fixes, not a fresh hunt: Shepherdr keeps each round's findings in your task's
+   temp folder (a pane round does it itself; for a headless one, pass the reviewer's output file with `shepherdr review
+   <id> --done --findings <file>`), and the next round's prompt names that file and what changed since the last reviewed
+   commit (`git diff <last-reviewed>..HEAD`, including any merge's conflict resolutions). The reviewer says for each
+   earlier finding at or above Must fix whether it is fixed, not fixed, or the fix broke something it touches; the whole
+   change is only context, and a new problem in code an earlier round already passed is a follow-up below Must fix. What
+   it reports as not fixed or broken is a must-fix; a follow-up goes in the facts, unfixed, since a fix is a change that
+   needs a round of its own. Shepherdr writes the ranges and the findings file into the prompt and names them in the
+   round's answer; without a findings file (an older task, a headless round passed no `--findings`) it says so, and the
+   round judges what changed since the last reviewed commit on its own.
+   `shepherdr review <id> --done [--findings <file>]` records the commit that round reviewed — the commit the round was counted on, the
    round and the reviewer — on the task (`--commit <rev>` names another commit of the branch, for a round that read an
    earlier one). While Review rounds are left, your final commit must be reviewed before `shepherdr ready` or `shepherdr
    merge`: a refusal names the last reviewed commit and what came after it, and anything you commit after a round needs

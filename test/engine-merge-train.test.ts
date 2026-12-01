@@ -163,6 +163,32 @@ describe('shepherdr merge', () => {
         expect(ran()).toEqual([x.id, a.id])
       })
 
+      test('a rider out of review rounds rides with its last fix, and its merge commit says the fix was not reviewed again', async () => {
+        const { w, dir, ts, go, ran } = await train('train-review-last-fix', 3, '3')
+        const [x, a, b] = ts
+        // b spent its one round on its first commit, then committed the fix of the findings: no round is left to review it,
+        // so (unlike the rider above, which has rounds left) the gate takes that fix and the train carries it
+        b.rounds = 1
+        expect(await w.engine.reviewRound(b.id)).toMatchObject({ round: 1 })
+        expect(w.engine.reviewDone(b.id)).toBe(true)
+        const wt = b.worktree
+        if (!wt) throw new Error(`${b.id} got no worktree`)
+        writeFileSync(join(wt, 'late.txt'), 'late\n')
+        sh('git add -A && git commit -qm late', wt)
+        const runs = [w.engine.merge(x.id, { self: true })]
+        await until(() => x.landing?.step === 'gate')
+        runs.push(w.engine.merge(a.id, { self: true }), w.engine.merge(b.id, { self: true }))
+        for (const t of [x, a]) go(t)
+        const [rx, ra, rb] = await Promise.all(runs)
+        expect([rx.ok, ra.ok, rb.ok]).toEqual([true, true, true])
+        expect(b.train).toBe(a.id)
+        expect(ran()).toEqual([x.id, a.id])
+        const body = sh(`git log -1 --format=%b ${b.squash}`, dir)
+        expect(body).toContain('Facts: review: all 1 review round used; the last fix (')
+        expect(body).toContain('1 file, +1 -0) was not reviewed again')
+        expect(body.split('was not reviewed again')).toHaveLength(2)
+      })
+
       test('one that conflicts stays out for its own turn; a refused pair is searched by halves: the head alone, then the other', async () => {
         // the gate refuses whenever 4.txt (the last task's) is in the tree it checks
         const { w, dir, ts, go, ran, heads } = await train('train-red', 4, '4', 'test -f 4.txt && { echo "4.txt is not wanted"; exit 1; }; ')

@@ -113,7 +113,8 @@ export function reviewRunLine(r: Reviewer): string {
  *
  * Checked against each CLI's installed `--help` where it is installed (codex is not on this host, so its flag is from
  * its docs, unverified here):
- * - claude: `--permission-mode plan` plus Edit/Write/NotebookEdit refused; trustWorktree answers "Trust this folder?"
+ * - claude: `--permission-mode plan` plus Edit/Write/NotebookEdit refused; trustWorktree answers "Trust this folder?"; the
+ *   task's temp folder (where the earlier round's findings are) is readable with --add-dir
  * - codex: `--sandbox read-only` (documented, unverified); effort is a `-c` setting, as in the headless line
  * - pi: no permission system: the read tools (bash only to run git) are an allowlist and the prompt forbids changes;
  *   `--approve` answers the worktree-trust screen (SHE-134), `--no-mcp` keeps an extension from starting one
@@ -124,7 +125,7 @@ export function reviewRunLine(r: Reviewer): string {
  *   fail a permission check, and `--settings` trusts this worktree for the session only and denies writes in it plus
  *   URL and MCP tools (the mode itself does not block writes; see agyReviewSettings in agy.ts)
  */
-export function reviewerPaneArgs(r: Reviewer, o: { sessionId?: string; session?: string; cwd?: string; modelId?: string } = {}): string[] {
+export function reviewerPaneArgs(r: Reviewer, o: { sessionId?: string; session?: string; cwd?: string; modelId?: string; readDir?: string } = {}): string[] {
   const model = r.model && r.model !== 'default' ? r.model : undefined
   const effort = r.effort && r.effort !== 'default' ? r.effort : undefined
   const agyId = o.modelId ?? model
@@ -134,6 +135,9 @@ export function reviewerPaneArgs(r: Reviewer, o: { sessionId?: string; session?:
       // later — but --model/--effort after it would be swallowed as tool names, as the headless line's `--` shows)
       return [
         ...(o.sessionId ? ['--session-id', o.sessionId] : []),
+        // a later round reads the earlier round's findings file in the task's temp folder, outside the worktree: plan mode
+        // would stop at a permission card for it. --add-dir is variadic, so it comes before the next flag
+        ...(o.readDir ? ['--add-dir', o.readDir] : []),
         '--permission-mode',
         'plan',
         ...(model ? ['--model', model] : []),
@@ -189,7 +193,7 @@ export function reviewerWords(r: Reviewer) {
  *  next round */
 export function reviewerLine(r: Reviewer, backup: Reviewer | Reviewer[] | undefined, id: string) {
   const all = backup === undefined ? [] : Array.isArray(backup) ? backup : [backup]
-  const ask = `Each round, run \`shepherdr review ${id}\` first: it counts the round, writes your reviewer's prompt into this task's temp folder and names the file (a later round's prompt names what changed since the last reviewed commit, with the whole change for context). Pass that file to \`shepherdr review ${id} --run <that-file>\`: it opens this round's reviewer in a herdr pane beside you, waits for its findings and closes the pane (it releases the reviewer itself). Pass the same file to a headless run or a subagent; write no prompt of your own. If a pane could not open, use the headless line it prints instead and run \`shepherdr review ${id} --done\` when that review has finished: it records the commit this round reviewed, which your final commit must be before ready or merge. A reviewer that errored, was cut off or wrote nothing reviewed nothing: run \`shepherdr review ${id} --done --failed\` instead (a pane round does it itself), which records nothing and gives the round back (it is not counted against Review rounds, up to 2 times for one task), then run \`shepherdr review ${id}\` again.`
+  const ask = `Each round, run \`shepherdr review ${id}\` first: it counts the round, writes your reviewer's prompt into this task's temp folder and names the file (a later round's prompt names the last round's findings to check the fixes against and what changed since the last reviewed commit, with the whole change for context only). Pass that file to \`shepherdr review ${id} --run <that-file>\`: it opens this round's reviewer in a herdr pane beside you, waits for its findings and closes the pane (it releases the reviewer itself). Pass the same file to a headless run or a subagent; write no prompt of your own. If a pane could not open, use the headless line it prints instead and run \`shepherdr review ${id} --done --findings <out>\` (the file the reviewer's output went to) when that review has finished: it records the commit this round reviewed, which your final commit must be before ready or merge while rounds are left, and keeps its findings, which the next round's reviewer checks your fixes against. A reviewer that errored, was cut off or wrote nothing reviewed nothing: run \`shepherdr review ${id} --done --failed\` instead (a pane round does it itself), which records nothing and gives the round back (it is not counted against Review rounds, up to 2 times for one task), then run \`shepherdr review ${id}\` again.`
   if (!all.length) return `Reviewer: ${reviewerWords(r)}. ${ask}`
   // a chain of them: each in turn, where the one before it cannot run either
   const rest = all.length > 1 ? `; where that one cannot run either, the next of, in turn: ${all.slice(1).map(reviewerWords).join('; ')}` : ''
@@ -304,6 +308,15 @@ export function briefReview(desc: string): boolean | undefined {
   const lines = desc.slice(i).split('\n')
   const line = lines.slice(1, blockEnd(lines)).find((l) => l.startsWith('- Review: '))
   return line === undefined ? undefined : line.startsWith('- Review: on.')
+}
+
+/** the Must fix level a brief's Settings block says ("Must fix: major. …"); undefined when it has none */
+export function briefMustFix(desc: string): string | undefined {
+  const i = blockAt(desc)
+  if (i < 0) return undefined
+  const lines = desc.slice(i).split('\n')
+  const level = /^- Must fix: (\w+)\./.exec(lines.slice(1, blockEnd(lines)).find((l) => l.startsWith('- Must fix: ')) ?? '')?.[1]
+  return level && SEVERITIES.includes(level) ? level : undefined
 }
 
 /** the line a waiting task's agent hears with its go when its reviewer changed while it waited: its brief was read

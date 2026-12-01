@@ -74,11 +74,20 @@
   a normal round, and dropped work is named and must come back first. The match is per file: one conflict there opens it
   for every line the resolution replaced in that file, but words must come from the base line each one pairs with and
   numbers must stay on their own line unless the base moved one beside them. A merge train's riders are held to it too: a
-  rider whose head is unreviewed stays out and its own turn refuses it.
+  rider whose head is unreviewed stays out and its own turn refuses it, while it has rounds left; one out of rounds rides with
+  its last fix, and its merge commit carries the same line in its Facts.
   Tasks from before these records have none, and are left as they were; so is a task whose agent never counted a round
   (the rule starts with its first). A round after
-  the first gets the change since the last reviewed commit as its focus, with the whole diff still read for context: both
-  ranges are named in the reviewer prompt and in the round's answer. Out of rounds, the final commit is taken as the last
+  the first checks the fixes (upstream's #1557 and #1116): its prompt names the last recorded round's findings, which
+  Shepherdr kept in the task's temp folder (`reviewer-<id>-<round>-findings.md`; a pane round writes the file itself, a
+  headless one with `shepherdr review <id> --done --findings <file>`), by reference and never pasted, and what changed
+  since the last reviewed commit (`git diff <it>..HEAD`). The reviewer says for each earlier finding at or above Must fix
+  whether it is fixed, not fixed, or the fix broke something it touches; the whole change is context only, and a new
+  problem in code an earlier round already passed is a follow-up, below Must fix, never a must-fix (no fresh hunt). With
+  no findings file (an older task, a headless round without `--findings`) the prompt says the earlier findings are not at
+  hand. Every reviewer is also told to report only what could plausibly go wrong in the repo as its own people, tools and
+  machines use it, most important first: something that needs tampering, a hostile setup or contrived timing is minor at
+  most. Both ranges are named in the reviewer prompt and in the round's answer. Out of rounds, the final commit is taken as the last
   fix, unreviewed and said so (above); only the human adds a round. A pane review that errored, or was cut short with
   nothing written, frees its reviewer, records no commit and is given back: it reviewed nothing, so it does not count
   against the Review rounds (`task show` says "1 given back"), and the agent runs `shepherdr review <id>` again. At most

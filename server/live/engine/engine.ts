@@ -64,6 +64,7 @@ import {
   settingsBlock,
   queuedLine,
   rebriefReviewer,
+  briefMustFix,
   briefReview,
   reviewerChangedLine,
   reviewerLine,
@@ -73,7 +74,7 @@ import {
   reviewerWords,
   reviewRunLine,
 } from '../prompts.ts'
-import { focusWords, lastReviewedOf, reviewerPromptPath, writeReviewerPrompt } from '../reviewer-prompt.ts'
+import { earlierRound, focusWords, lastReviewedOf, reviewerPromptPath, writeReviewerPrompt } from '../reviewer-prompt.ts'
 import { inMins, type Retry } from '../retry.ts'
 import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
@@ -3831,6 +3832,9 @@ export class Engine extends Emitter<Events> {
       worktree: t.worktree ?? '',
       // a later round reads what changed since the last reviewed commit first, with the whole change for context
       since: lastReviewedOf(t.reviewed, t.worktree ?? '')?.commit,
+      // a later round checks the fixes of the last recorded round's findings, when Shepherdr kept them
+      earlier: earlierRound(t.id, t.reviewed),
+      mustFix: this.mustFixOf(t),
       rebase: rebase || undefined,
       delta: rebase ? t.reviewDelta : undefined,
       privacy: privatePrompt('', this.settings.instructions('reviewer', this.nameOf(t) ?? '')),
@@ -3949,6 +3953,12 @@ export class Engine extends Emitter<Events> {
       default:
         return `No review round of ${id} is counted yet: nothing to give back.`
     }
+  }
+
+  /** the Must fix level its brief names, else its --set and Settings': the bar between a finding its agent fixes and one it
+   *  leaves as a follow-up (a later round's reviewer is told it) */
+  private mustFixOf(t: TaskRec) {
+    return briefMustFix(t.desc ?? '') ?? this.settings.ways(this.nameOf(t), t.set).mustFix
   }
 
   /** whether this task's brief still asks for a review: its own Review line wins, then its --set, then Settings */
@@ -4388,10 +4398,11 @@ export class Engine extends Emitter<Events> {
     const t = this.task(id)
     const since = lastReviewedOf(t?.reviewed, t?.worktree ?? '')?.commit
     const label = a.rebase ? `Short rebase review ${a.round} (not counted against your ${a.rounds} Review rounds)` : `Round ${a.round} of ${a.rounds}`
+    const earlier = a.rebase ? undefined : earlierRound(id, t?.reviewed)
     const focus = a.rebase
       ? ` It names the ${t?.reviewDelta?.length ?? 0} lines of your own diff the base moved, with the whole change for context.`
-      : ` It names both the whole change against the base and ${since ? `this round's change since ${since.slice(0, 7)} (git diff ${since.slice(0, 7)}..HEAD)` : 'what changed since the base'}.`
-    return `${label} counted for ${id}. Review with ${reviewerWords(a.reviewer)} this round${why}. ${focusWords(since, a.round, a.rebase, t?.reviewDelta)} Shepherdr wrote this round's reviewer prompt to ${prompt}: pass that file and write no prompt of your own.${focus} Run \`shepherdr review ${id} --run ${prompt}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(a.reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done\`, which records the commit this round reviewed.`
+      : ` It names both the whole change against the base and ${since ? `this round's change since ${since.slice(0, 7)} (git diff ${since.slice(0, 7)}..HEAD)` : 'what changed since the base'}${earlier?.file ? `, and round ${earlier.round}'s findings to check the fixes against` : ''}.`
+    return `${label} counted for ${id}. Review with ${reviewerWords(a.reviewer)} this round${why}. ${focusWords(since, a.round, a.rebase, t?.reviewDelta, earlier, t ? this.mustFixOf(t) : undefined)} Shepherdr wrote this round's reviewer prompt to ${prompt}: pass that file and write no prompt of your own.${focus} Run \`shepherdr review ${id} --run ${prompt}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(a.reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done --findings <out>\`, which records the commit this round reviewed and keeps the reviewer's findings for the next round to check your fixes against. A reviewer that errored or wrote nothing reviewed nothing: \`shepherdr review ${id} --done --failed\` gives the round back instead.`
   }
 
   /** the answer to a round every reviewer of which is full or out: it ends its turn, and is woken with the reviewer */

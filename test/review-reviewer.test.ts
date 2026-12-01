@@ -20,7 +20,7 @@ const { ASK, CODEX_WORDS, reviewerLineFor } = await import('./reviewer-line.ts')
 /** the round answer's prompt-file words, for the exact expectations below */
 const runWords = (id: string, round: number, reviewer: { kind: string; model?: string; effort?: string }) => {
   const p = reviewerPromptPath(id, round)
-  return `First round: review the whole change above. Shepherdr wrote this round's reviewer prompt to ${p}: pass that file and write no prompt of your own. It names both the whole change against the base and what changed since the base. Run \`shepherdr review ${id} --run ${p}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done\`, which records the commit this round reviewed.`
+  return `First round: review the whole change above. Shepherdr wrote this round's reviewer prompt to ${p}: pass that file and write no prompt of your own. It names both the whole change against the base and what changed since the base. Run \`shepherdr review ${id} --run ${p}\` to open the reviewer in a herdr pane, wait and close it (it frees the reviewer itself). If it says a pane could not open, run \`${reviewRunLine(reviewer)}\` (fill in <out>; <prompt> is that file) and then \`shepherdr review ${id} --done --findings <out>\`, which records the commit this round reviewed and keeps the reviewer's findings for the next round to check your fixes against. A reviewer that errored or wrote nothing reviewed nothing: \`shepherdr review ${id} --done --failed\` gives the round back instead.`
 }
 
 const REPO = 'git init -q -b main && git config user.email t@t && git config user.name T && echo hi > README.md && git add -A && git commit -qm init'
@@ -186,7 +186,7 @@ describe('shepherdr review: the caps choose the reviewer of each round', () => {
     const text = sent[0]!.text
     expect(text).toContain('A reviewer is free now. Round 1 of 3 counted for ' + t.id + '. Review with a headless pi or a pi subagent (its default model and effort) this round')
     expect(text).toContain(`Run \`shepherdr review ${t.id} --run ${reviewerPromptPath(t.id, 1)}\``)
-    expect(text).toContain(`\`shepherdr review ${t.id} --done\``)
+    expect(text).toContain(`\`shepherdr review ${t.id} --done --findings <out>\``)
     expect(t.reviews).toBe(1)
     expect(t.reviewWait).toBeUndefined()
     expect(reviewLeases()).toEqual([expect.objectContaining({ key: 'pi/unknown' })])
@@ -467,7 +467,8 @@ describe('the brief and the skill say how a round asks its reviewer', () => {
     expect(ASK('RV-9')).toContain('`shepherdr review RV-9` first')
     expect(ASK('RV-9')).toContain('`shepherdr review RV-9 --run <that-file>`')
     expect(ASK('RV-9')).toContain('write no prompt of your own')
-    expect(ASK('RV-9')).toContain('`shepherdr review RV-9 --done`')
+    expect(ASK('RV-9')).toContain('`shepherdr review RV-9 --done --findings <out>`')
+    expect(ASK('RV-9')).toContain('`shepherdr review RV-9 --done --failed`')
   })
 
   test("the task agent's skill tells it to ask the command for each round and to --done it", async () => {
