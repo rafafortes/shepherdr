@@ -145,9 +145,11 @@ describe('the last fix, taken unreviewed once the rounds are used', () => {
     writeFileSync(join(t.worktree!, 'hello.txt'), 'hello\n')
     sh('git add -A && git commit -qm "add hello"', t.worktree!)
     t.rounds = 1
-    // its one round was counted, but nothing recorded a commit on it
+    // its one round was counted, but its lease ran out and nothing recorded a commit on it (a reviewer that reviewed nothing
+    // would have given the round back; one that only timed out keeps it counted)
     await w.engine.reviewRound(t.id)
-    w.engine.reviewDone(t.id, undefined, false)
+    w.engine.release(Date.now() + 60 * 60_000)
+    expect(t.reviewed).toBeUndefined()
     expect(await w.engine.reviewGate(t)).toBeUndefined()
     expect(t.unreviewed!.text).toBe(`review: all 1 review round used; the final commit ${head(t).slice(0, 7)} was not reviewed (no round was recorded on it)`)
   })

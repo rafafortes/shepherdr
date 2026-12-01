@@ -80,7 +80,11 @@
   the first gets the change since the last reviewed commit as its focus, with the whole diff still read for context: both
   ranges are named in the reviewer prompt and in the round's answer. Out of rounds, the final commit is taken as the last
   fix, unreviewed and said so (above); only the human adds a round. A pane review that errored, or was cut short with
-  nothing written, frees its reviewer and records no commit: it reviewed nothing. A reviewer's error ends the round only when
+  nothing written, frees its reviewer, records no commit and is given back: it reviewed nothing, so it does not count
+  against the Review rounds (`task show` says "1 given back"), and the agent runs `shepherdr review <id>` again. At most
+  2 rounds of one task are given back, then such a round counts, so a reviewer that always fails cannot keep a task
+  reviewing for ever. A headless round says the same with `shepherdr review <id> --done --failed`. A lease that only
+  timed out stays counted, as does a round whose reviewer wrote partial findings. A reviewer's error ends the round only when
   nothing of the reviewer's own work (a new turn, its words, a step) follows it within 45 s: a CLI retries a failed request
   by itself (agy's longest wait between tries was 22 s), and each new error starts the 45 s again. A failed tool call is
   never an error.

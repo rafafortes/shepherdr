@@ -93,10 +93,16 @@ build, check and review the work is your own judgment.
    documented flags; a figure that could not be verified is marked unverified. It streams the reviewer's output there as it is written.
    Replace `<prompt>` with the prompt file Shepherdr named and `<out>` with the file to stream into. After a timeout, read the file first and use any findings there instead
    of starting over; then run `shepherdr review <id> --done`: it frees the reviewer, counts nothing and records the commit
-   it reviewed. Wait in this turn
+   it reviewed. A reviewer that errored or wrote nothing reviewed nothing: run `shepherdr review <id> --done --failed`
+   instead; it frees the reviewer, records no commit and gives the round back. Wait in this turn
    throughout: never in the background, never end your turn while a review runs, and if it times out, wait for the
    fallback subagent in this same turn too; do not end the turn and expect to be woken when it reports.
-   A pane round cut by its timeout prints its partial findings marked as cut short: use them for this round, then fall
+   A pane round whose reviewer gave an error, was cut off or wrote no findings at all reviewed nothing: the command gives
+   the round back itself (it is not counted against Review rounds, and no commit is recorded), says so, and you run
+   `shepherdr review <id>` again, with the backup your Reviewer line names where that reviewer cannot run at all. At most 2
+   rounds of one task are given back: after that such a round counts, so a reviewer that always fails cannot keep a task
+   reviewing for ever. A round that only timed out while its reviewer was still working stays counted. A pane round cut by
+   its timeout prints its partial findings marked as cut short: use them for this round, then fall
    back to one subagent review. Timed out or failed with nothing usable: one subagent review instead, the same round. pi has no enforced read-only
    mode: its reviewer needs `bash` to run git, and the prompt forbids changes. Give the reviewer the authoritative
    command from your launch prompt and `SHEPHERDR_CHAT=<task-id>/Reviewer` (never an inherited other task), never your

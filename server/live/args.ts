@@ -27,6 +27,7 @@ const FLAGS = new Set([
   'apply-waiting',
   'limits',
   'check',
+  'failed',
 ])
 
 export function parseArgs(args: string[]): Parsed {
@@ -277,6 +278,10 @@ export const TOPIC = {
                                                   (--commit <rev> names another commit of the branch when the round read
                                                   an earlier one); ready and merge refuse an unreviewed final commit (a
                                                   --run pane already released its reviewer)
+  shepherdr review <id> --done --failed          the round's reviewer errored, was cut off or wrote nothing: its reviewer
+                                                  is free again, no commit is recorded, and the round is given back (not
+                                                  counted against Review rounds; at most 2 of a task's rounds, then it
+                                                  counts). A --run pane round that wrote nothing is given back the same way
   shepherdr ready <id> --summary "<what changed>" [--facts "<PR · commit · checks · review · not proven>"] [--pr N]
                                                  the summary at most ${SUMMARY_MAX} characters, in plain words for the
                                                  human (longer is refused); the facts go in the PR,

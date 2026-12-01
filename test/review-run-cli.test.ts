@@ -26,6 +26,7 @@ process.env.HERDR_SOCKET_PATH = join(process.env.SHEPHERDR_HOME, 'no-herdr.sock'
 delete process.env.SHEPHERDR_MAIN
 const { LiveSource } = await import('../server/live/source.ts')
 const { placeId } = await import('../server/live/places.ts')
+const { HELP } = await import('../server/live/args.ts')
 
 let src: InstanceType<typeof LiveSource>
 let n = 0
@@ -124,6 +125,7 @@ describe('shepherdr review --run', () => {
     expect(r.code).toBe(0)
     expect(r.out).toContain('it wrote no findings before the error')
     expect(r.out).toContain('not recorded as a review')
+    expect(r.out).toContain('not counted against your')
     expect(second.t.reviewed).toBeUndefined()
     expect(src.engine.runs().filter((x) => x.role === 'reviewer')).toHaveLength(0)
   })
@@ -235,4 +237,127 @@ describe('shepherdr review --run', () => {
       expect(prompt).toContain('LAST plain message')
     })
   }
+})
+
+/** each reviewer CLI's own provider error, as its reader reports it with nothing written before it */
+const ERRORS: Record<string, string> = {
+  claude: '402 Insufficient funds',
+  codex: "You've hit your usage limit. Try again later.",
+  pi: '429 Rate limit exceeded: too many requests',
+  opencode: 'ProviderAuthError: the provider needs you to sign in again',
+  agy: 'RESOURCE_EXHAUSTED (code 429): Individual quota reached.',
+}
+
+describe('a round that reviewed nothing is given back, not counted', () => {
+  const run = (t: { id: string }, ...args: string[]) => src.cli(['review', t.id, ...args], { chat: `${t.id}/Agent` })
+
+  for (const [kind, error] of Object.entries(ERRORS)) {
+    test(`${kind}: its error with no findings gives the round back, frees the reviewer and records nothing`, async () => {
+      const t = task()
+      t.reviewer = { kind }
+      next = { findings: '', error, cutShort: true }
+      const r = await run(t, '--run')
+      expect(r.code).toBe(0)
+      expect(calls.opts).toMatchObject({ reviewer: { kind } })
+      expect(r.out).toContain(`The reviewer gave an error (${error}); it wrote no findings before the error.`)
+      expect(r.out).toContain('Round 1 reviewed nothing (its reviewer gave no review), so it is not counted against your 3 Review rounds')
+      expect(r.out).toContain(`Run \`shepherdr review ${t.id}\` again`)
+      expect(r.out).toContain('the backup your Reviewer line names')
+      // the round number was used, the round was not: it is not one of the brief's
+      expect(t.reviews).toBe(1)
+      expect(t.lostReviews).toBe(1)
+      expect(src.engine.normalReviews(t)).toBe(0)
+      expect(t.reviewed).toBeUndefined()
+      expect(src.engine.runs().filter((x) => x.role === 'reviewer')).toHaveLength(0)
+      expect((await src.cli(['task', 'show', t.id], {})).out).toContain('Review rounds: 0 of 3 used, 1 given back (its reviewer gave no review)')
+    })
+  }
+
+  test('a round cut at the timeout with nothing written, or a turn that ended with no words, is given back too', async () => {
+    const t = task()
+    next = { findings: '', cutShort: true }
+    const r = await run(t, '--run')
+    expect(r.out).toContain('The reviewer wrote no findings before its turn ended.')
+    expect(r.out).toContain('is not counted against your 3 Review rounds')
+    expect(src.engine.normalReviews(t)).toBe(0)
+    next = { findings: '' }
+    expect((await run(t, '--run')).out).toContain('Round 2 reviewed nothing')
+    expect(t.lostReviews).toBe(2)
+  })
+
+  test('at most two rounds of a task are given back: the third such round counts, and says so', async () => {
+    const t = task()
+    t.rounds = 3
+    next = { findings: '', error: ERRORS.claude, cutShort: true }
+    expect((await run(t, '--run')).out).toContain('1 of the at most 2 such rounds given back')
+    expect((await run(t, '--run')).out).toContain('2 of the at most 2 such rounds given back')
+    const third = await run(t, '--run')
+    expect(third.out).toContain('Round 3 reviewed nothing, but 2 rounds of')
+    expect(third.out).toContain('were given back already, the most one task gets, so this one counts (1 of 3 used)')
+    expect(t.reviews).toBe(3)
+    expect(t.lostReviews).toBe(2)
+    expect(src.engine.normalReviews(t)).toBe(1)
+    expect((await src.cli(['task', 'show', t.id], {})).out).toContain('Review rounds: 1 of 3 used, 2 given back')
+  })
+
+  test('partial findings from a round the reviewer cut short are a review, so the round counts and records its commit', async () => {
+    const wt = tmp('runcli-partial')
+    mkdirSync(wt, { recursive: true })
+    execSync('git init -q -b main && git config user.email t@t && git config user.name T && echo hi > a.txt && git add -A && git commit -qm init', { cwd: wt, shell: '/bin/sh' })
+    const t = task()
+    t.worktree = wt
+    next = { findings: 'Let me read the diff', error: ERRORS.claude, cutShort: true }
+    const r = await run(t, '--run')
+    expect(r.out).toContain('these are its partial findings')
+    expect(r.out).not.toContain('reviewed nothing')
+    expect(t.lostReviews).toBeUndefined()
+    expect(src.engine.normalReviews(t)).toBe(1)
+    expect(t.reviewed).toHaveLength(1)
+  })
+
+  test('a pane that could not open is no round given back: the round stays counted for its headless review', async () => {
+    const t = task()
+    next = { findings: '', failed: 'no herdr space for the task' }
+    const r = await run(t, '--run')
+    expect(r.out).toContain('fell back to headless')
+    expect(r.out).not.toContain('reviewed nothing')
+    expect(t.lostReviews).toBeUndefined()
+    expect(src.engine.normalReviews(t)).toBe(1)
+    // the headless review runs, and --done records it as ever
+    expect((await run(t, '--done')).out).toContain('Review of')
+  })
+
+  test('--done --failed: the headless reviewer errored or wrote nothing, so no commit is recorded and the round is given back', async () => {
+    const t = task()
+    expect((await run(t)).code).toBe(0)
+    expect(src.engine.runs().filter((x) => x.role === 'reviewer')).toHaveLength(1)
+    const r = await run(t, '--done', '--failed')
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`Review of ${t.id} is over: its reviewer is free again, and no commit is recorded.`)
+    expect(r.out).toContain('Round 1 reviewed nothing')
+    expect(r.out).toContain('not counted against your 3 Review rounds')
+    expect(t.lostReviews).toBe(1)
+    expect(t.reviewed).toBeUndefined()
+    expect(src.engine.runs().filter((x) => x.role === 'reviewer')).toHaveLength(0)
+    // asked again, the round is given back once: there is nothing more to release
+    const again = await run(t, '--done', '--failed')
+    expect(again.out).toContain('No review of')
+    expect(again.out).toContain('was given back already')
+    expect(t.lostReviews).toBe(1)
+    // a round with no review behind it has nothing to give back
+    const none = task()
+    expect((await run(none, '--done', '--failed')).out).toContain('No review round of')
+    // only the task's own agent does it
+    expect((await src.cli(['review', t.id, '--done', '--failed'], {})).code).toBe(1)
+  })
+
+  test('the help and the brief name --done --failed, and say a round given back is not counted', async () => {
+    expect(HELP).toContain('shepherdr review <id> --done --failed')
+    expect(HELP).toContain('given back (not')
+    const t = task()
+    const { reviewerLine } = await import('../server/live/prompts.ts')
+    const line = reviewerLine({ kind: 'claude' }, undefined, t.id)
+    expect(line).toContain(`run \`shepherdr review ${t.id} --done --failed\` instead (a pane round does it itself)`)
+    expect(line).toContain('gives the round back (it is not counted against Review rounds, up to 2 times for one task)')
+  })
 })

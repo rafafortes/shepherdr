@@ -208,6 +208,9 @@ export interface TaskRec {
   reviews?: number
   /** of the rounds above, how many were short reviews of a rebase delta: not counted against the brief's rounds */
   rebaseReviews?: number
+  /** of the rounds above, how many were given back because their reviewer reviewed nothing (it errored, was cut off or
+   *  wrote nothing): not counted against the brief's rounds either, at most LOST_ROUNDS_MAX per task (reviewFailed) */
+  lostReviews?: number
   /** the own-diff lines a rebase review is about, kept so a round that waited for a reviewer keeps its focus */
   reviewDelta?: string[]
   /** its agent asked for a round while every reviewer of its chain was full or out, and was told to end its turn: the
@@ -226,7 +229,7 @@ export interface TaskRec {
   /** the newest round counted, kept past its lease (a restart, or REVIEW_TIMEOUT): `--done` still records the commit it
    *  reviewed, so a whole round of a task's own allowance is never lost to a lease ending first. Its commit is the
    *  branch's HEAD when the round was counted: what the reviewer was sent to read, not what came after it */
-  reviewLast?: { round: number; reviewer: Harness; since: number; commit?: string; rebase?: true }
+  reviewLast?: { round: number; reviewer: Harness; since: number; commit?: string; rebase?: true; lost?: true }
   /** what its agent last said of its own progress (shepherdr status): kept while it works or waits on you */
   report?: Reported
   /** its backup agent took over once its agent couldn't go on (retry.ts): from which CLI, to which, and why */
@@ -669,6 +672,20 @@ export interface Round {
   why?: Blocked<ReviewStep>
   /** a short review of only what a rebase or merge of the base changed, outside the brief's rounds */
   rebase?: true
+}
+
+/** most rounds of one task a reviewer that reviewed nothing gives back (reviewFailed): past it such a round counts */
+export const LOST_ROUNDS_MAX = 2
+
+/** what became of a round whose reviewer reviewed nothing: given back, or why not (it counts, it never counted, it was
+ *  recorded after all, it was given back already, or there is no round) */
+export interface Lost {
+  why: 'given' | 'bound' | 'rebase' | 'recorded' | 'again' | 'none'
+  round?: number
+  /** rounds of this task given back so far, this one included when it was */
+  lost: number
+  /** a lease was held and is released */
+  freed?: true
 }
 
 /** a round finished and recorded on the commit it reviewed, so what merges was seen by fresh eyes */
@@ -3721,9 +3738,10 @@ export class Engine extends Emitter<Events> {
     return (t.rounds ?? this.settings.ways(this.places.space(t.project)?.name).rounds) + (t.reviewsAdded ?? 0)
   }
 
-  /** rounds counted against the brief's cap: rebase reviews are kept out of this number everywhere they show */
+  /** rounds counted against the brief's cap: rebase reviews and rounds given back (their reviewer reviewed nothing) are
+   *  kept out of this number everywhere they show */
   normalReviews(t: TaskRec) {
-    return (t.reviews ?? 0) - (t.rebaseReviews ?? 0)
+    return (t.reviews ?? 0) - (t.rebaseReviews ?? 0) - (t.lostReviews ?? 0)
   }
 
   /** the review rounds it has left, as its agent counted them (shepherdr review). Rebase reviews are kept out:
@@ -3846,10 +3864,9 @@ export class Engine extends Emitter<Events> {
   /** `shepherdr review <id> --done`: the round's review has finished, so its reviewer is free again (no round is counted),
    *  and the commit it reviewed is recorded on the task: round, commit and reviewer. That is the branch's HEAD when the
    *  round was counted, which is what its reviewer was sent to read, never a fix committed after it; `--commit` names
-   *  another commit when the round read an earlier one. `record: false` frees the reviewer and records nothing (a round
-   *  that gave no findings because it errored reviewed nothing). A round that waits for a reviewer is counted when one
-   *  frees, as before */
-  reviewDone(id: string, commit?: string, record = true): boolean {
+   *  another commit when the round read an earlier one. A round that reviewed nothing is reviewFailed's, not this. A round
+   *  that waits for a reviewer is counted when one frees, as before */
+  reviewDone(id: string, commit?: string): boolean {
     const t = this.req(id)
     const open = this.reviewing.get(t.id)
     const had = !!open
@@ -3864,8 +3881,13 @@ export class Engine extends Emitter<Events> {
     if (named && done?.commit && named !== done.commit && !G.isAncestor(t.worktree ?? '', named, done.commit))
       throw new Error(`--commit ${commit} is not the commit ${t.id}'s round reviewed (${done.commit.slice(0, 7)}) or one before it`)
     const at = named ?? done?.commit
-    if (record && at && done && !(t.reviewed ?? []).some((r) => r.round === done.round)) {
+    if (at && done && !(t.reviewed ?? []).some((r) => r.round === done.round)) {
       ;(t.reviewed ??= []).push({ round: done.round, commit: at, reviewer: done.reviewer, at: done.since, ...(done.rebase ? { rebase: true } : {}) })
+      // a round given back that was recorded after all reviewed something: it counts again
+      if (t.reviewLast?.round === done.round && t.reviewLast.lost) {
+        t.reviewLast.lost = undefined
+        t.lostReviews = Math.max(0, (t.lostReviews ?? 0) - 1)
+      }
       // the fix Shepherdr said was not reviewed again is reviewed now, when this round's commit is it or comes after it
       if (t.unreviewed && (at === t.unreviewed.head || G.isAncestor(t.worktree ?? '', t.unreviewed.head, at))) t.unreviewed = undefined
     }
@@ -3873,6 +3895,60 @@ export class Engine extends Emitter<Events> {
     this.saveNow()
     if (had) this.retryReviews()
     return had
+  }
+
+  /**
+   * The round's reviewer reviewed nothing: it gave an error, was cut off or wrote no findings (`shepherdr review <id>
+   * --run` ends so by itself, `--done --failed` says it for a headless round). Its reviewer is free again and no commit is
+   * recorded, and the round is given back: it does not count against the brief's Review rounds, so a reviewer that fails
+   * does not use up the rounds a task has (a round in 20 of the recent ones did). At most LOST_ROUNDS_MAX rounds of one task
+   * are given back, so a reviewer that always fails cannot keep a task reviewing for ever; past that it counts. A lease
+   * that merely timed out (sweepReviews) stays counted, as a short rebase review never was, and a round already
+   * recorded or given back is not given back twice.
+   */
+  reviewFailed(id: string): Lost {
+    const t = this.req(id)
+    const had = this.reviewing.has(t.id)
+    this.endReview(t.id)
+    const last = t.reviewLast
+    const lost = t.lostReviews ?? 0
+    const freed = had ? ({ freed: true } as const) : {}
+    let verdict: Lost
+    if (!last) verdict = { why: 'none', lost, ...freed }
+    else if ((t.reviewed ?? []).some((r) => r.round === last.round)) verdict = { why: 'recorded', round: last.round, lost, ...freed }
+    else if (last.lost) verdict = { why: 'again', round: last.round, lost, ...freed }
+    else if (last.rebase) verdict = { why: 'rebase', round: last.round, lost, ...freed }
+    else if (lost >= LOST_ROUNDS_MAX) verdict = { why: 'bound', round: last.round, lost, ...freed }
+    else {
+      t.lostReviews = lost + 1
+      last.lost = true
+      verdict = { why: 'given', round: last.round, lost: lost + 1, ...freed }
+    }
+    t.reviewDelta = undefined
+    this.saveNow()
+    if (had) this.retryReviews()
+    return verdict
+  }
+
+  /** what a task's agent is told after a round whose reviewer reviewed nothing: whether it counted, and what to do next */
+  lostWords(id: string, r: Lost) {
+    const t = this.req(id)
+    const rounds = this.roundsOf(t)
+    const again = `Run \`shepherdr review ${id}\` again; where that reviewer cannot run at all (out of allowance, signed out, its model is gone), review with the backup your Reviewer line names.`
+    switch (r.why) {
+      case 'given':
+        return `Round ${r.round} reviewed nothing (its reviewer gave no review), so it is not counted against your ${rounds} Review rounds (${this.normalReviews(t)} of ${rounds} used; ${r.lost} of the at most ${LOST_ROUNDS_MAX} such rounds given back). ${again}`
+      case 'bound':
+        return `Round ${r.round} reviewed nothing, but ${r.lost} rounds of ${id} were given back already, the most one task gets, so this one counts (${this.normalReviews(t)} of ${rounds} used). ${this.reviewsLeft(t) > 0 ? again : this.roundsUsed(t)}`
+      case 'rebase':
+        return `This short rebase review reviewed nothing; it was never counted against your Review rounds. ${again}`
+      case 'recorded':
+        return `Round ${r.round} is recorded on a commit already: it reviewed something, so nothing is given back.`
+      case 'again':
+        return `Round ${r.round} was given back already. ${again}`
+      default:
+        return `No review round of ${id} is counted yet: nothing to give back.`
+    }
   }
 
   /** whether this task's brief still asks for a review: its own Review line wins, then its --set, then Settings */

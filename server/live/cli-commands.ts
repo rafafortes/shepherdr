@@ -498,15 +498,17 @@ export class CliCommands {
       return `Round ${round} of ${r.rounds} counted for ${t.id}. Its reviewer pane could not open (${got.failed}), so this round fell back to headless. Review with ${reviewerWords(reviewer)}: run \`${reviewRunLine(reviewer)}\` (fill in <out>; <prompt> is ${file}), then \`shepherdr review ${t.id} --done\` when the round's review has finished.`
     }
     // an answer, even "no findings", is the round's review of its commit; a round that errored or was cut with nothing
-    // written reviewed nothing, so it frees the reviewer and records no commit
-    this.engine.reviewDone(t.id, undefined, !!got.findings)
+    // written reviewed nothing, so it frees the reviewer, records no commit and is given back (not counted, up to the
+    // bound reviewFailed keeps)
+    const lost = got.findings ? undefined : this.engine.reviewFailed(t.id)
+    if (!lost) this.engine.reviewDone(t.id)
     // a provider error is not a timeout: say which it was, and never call an empty cut-short answer "partial findings"
     const cut = got.error
       ? `The reviewer gave an error (${got.error}); ${got.findings ? 'these are its partial findings' : 'it wrote no findings before the error'}.\n\n`
       : got.cutShort
         ? `Cut short at the 900 s timeout; these are its partial findings.\n\n`
         : ''
-    const unrecorded = got.findings ? '' : `\n\nThis round is not recorded as a review of ${t.id}'s commit: \`shepherdr ready\` asks for one this commit was reviewed on.`
+    const unrecorded = lost ? `\n\nThis round is not recorded as a review of ${t.id}'s commit. ${this.engine.lostWords(t.id, lost)}` : ''
     return `Review round ${round} of ${r.rounds} for ${t.id} ran in a herdr pane (${reviewer.kind}); its pane is closed and its reviewer is free. Prompt: ${file}.\n\n${cut}${got.findings || 'The reviewer wrote no findings before its turn ended.'}${unrecorded}`
   }
 
@@ -640,6 +642,11 @@ export class CliCommands {
           throw new Error(
             `${t.id}'s own agent counts its review rounds, not ${ctx.chat ? 'this chat' : 'you at the command'}; the human adds one through its coordinator (shepherdr task review-more ${t.id})`,
           )
+        // --done --failed: the round's reviewer errored or wrote nothing, so no commit is recorded and the round is given back
+        if (p.flags.has('done') && p.flags.has('failed')) {
+          const lost = this.engine.reviewFailed(t.id)
+          return `${lost.freed ? `Review of ${t.id} is over: its reviewer is free again, and no commit is recorded.` : `No review of ${t.id} is running: nothing to release.`} ${this.engine.lostWords(t.id, lost)}`
+        }
         if (p.flags.has('done')) {
           const before = t.reviewed?.length ?? 0
           const had = this.engine.reviewDone(t.id, one(p, 'commit'))
@@ -1419,7 +1426,7 @@ export class CliCommands {
         const rounds =
           t.reviews === undefined
             ? undefined
-            : `Review rounds: ${this.engine.normalReviews(t)} of ${this.engine.roundsOf(t)} used${t.reviewsAdded ? ', one added by its coordinator' : ''}${t.rebaseReviews ? `, plus ${t.rebaseReviews} rebase review${t.rebaseReviews === 1 ? '' : 's'}` : ''}`
+            : `Review rounds: ${this.engine.normalReviews(t)} of ${this.engine.roundsOf(t)} used${t.reviewsAdded ? ', one added by its coordinator' : ''}${t.rebaseReviews ? `, plus ${t.rebaseReviews} rebase review${t.rebaseReviews === 1 ? '' : 's'}` : ''}${t.lostReviews ? `, ${t.lostReviews} given back (its reviewer gave no review)` : ''}`
         const last = t.reviewed?.at(-1)
         const reviewed = last ? `Reviewed: round ${last.round} on ${last.commit.slice(0, 7)} (${last.reviewer.kind}${last.reviewer.model ? `/${last.reviewer.model}` : ''})` : undefined
         // every round used and the final commit taken unreviewed: the line Shepherdr put in its Facts
