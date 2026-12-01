@@ -64,8 +64,8 @@ How to do the work inside a task is its agent's judgment, not yours.
    `--set reviewer=claude`, `--set reviewer.fallback=pi`): the block then says the coordinator set it. Plain words in the brief win over the block
    too. `--pr 42` takes a pull request that is already open instead of opening a second one: its worktree starts on that branch and ready, pr and merge follow it; only an open, non-fork pull request in this repo, on the task's base and not held by another task, is accepted, and `--pr ""` lets go. Leave `--pr` out for an ordinary task (polylog-bridge's `task add` does).
     A review is only words in the brief; its agent decides how to do it, and asks `shepherdr review
-   <id>` for each round: that counts the round and names the reviewer the caps leave for it, so a task that has used them all
-   asks you for one more (step 4).
+   <id>` for each round: that counts the round and names the reviewer the caps leave for it. A task that has used them all
+   fixes the last findings and says ready, never asking you for one more (step 4).
 2. **First in line**: a fix of a red main or a red merge gate goes ahead of everything else: add it with `--priority`
    (or `shepherdr task priority <id>` on one there already). It then starts at the next free slot, past the machine's
    load and pressure, but never past its space's own cap (Settings → Space, when one is set); it still waits for what it is `--after`. Only the human starts one now (`shepherdr task start`). This marks one task, for a red main or a red merge gate: the order between spaces (`space.priority`, Settings → Limits → Spaces) is the human's setting and you never change it, not even on Autopilot. A space ordered first starts its tasks ahead of the others; its own Max tasks cap is what leaves them room.
@@ -91,9 +91,12 @@ How to do the work inside a task is its agent's judgment, not yours.
    through you; never file it outside yourself.
    Stalled news (a working task quiet for 20m, or far past its own time left) is only time and liveness: look at its
    chat, then nudge it (`shepherdr task tell`), stop it, or tell the human.
-   A task out of Review rounds with its final commit unreviewed: `shepherdr task review-more <id>` gives it exactly one
-   more round and its agent is told to run it. Only you, its own space's coordinator, can: only once it has used them
-   all, and its agent never adds one itself.
+   A task out of Review rounds does not wait for you: it fixes the last round's findings and says ready, and Shepherdr
+   itself writes `review: all N rounds used; the last fix (…) was not reviewed again` first in its Facts, on its card and
+   in the merge. Add a round only when the human asks for one, never on your own, Autopilot included: `shepherdr task
+   review-more <id>` gives the task exactly one more round and its agent is told to run it. Only you, its own space's
+   coordinator, can: only once it has used them all, and its agent never adds one itself. An agent still waiting for a
+   round on an older brief gets `shepherdr task tell <id> "<fix what is left and say ready: no round will come>"`.
 5. **Merge and close**: a task merges itself when its brief says so; on the human's word (or a standing request) you
    run `shepherdr merge <id>`. A task whose work is over with nothing to merge: `shepherdr task close <id>`.
    **A merge made by hand** (yours with the human's OK, or theirs): a commit that goes into the base outside Shepherdr moves

@@ -305,7 +305,9 @@ train, above, are this section's other controls, and the Reviewer rows name the 
 - **Must fix** (`review.mustFix`, major): the least severity a reviewer's finding must have for the agent to fix it and
   review again — critical, major, minor or trivial.
 - **Review rounds** (`review.rounds`, 3, from 1 to 10): how many rounds an agent runs at most, each counted when it calls
-  `shepherdr review`, plus one its coordinator may add.
+  `shepherdr review`: the number you asked for, never more. Once they are used the agent fixes what the last round found
+  at or above Must fix and says ready; Shepherdr notes in the task's Facts and on its card that the last fix was not
+  reviewed again. Only you add a round, through the task's coordinator (`shepherdr task review-more`, one at most).
 - **Merge** (`brief.merge`, on its own): when its agent merges — on its own once its quick checks pass, waiting only
   for the checks its base branch requires (a red or running optional check does not hold it; GitHub still enforces
   approvals and its merge queue), after all of GitHub's checks, or ask me first. `shepherdr checks` always waits for

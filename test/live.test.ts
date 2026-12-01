@@ -13,7 +13,7 @@ const T = await import('../server/live/trigger.ts')
 const { CATALOG, Settings, agentRow, backupModelOf, effortFor, fallbackKinds, setForTask } = await import('../server/live/settings.ts')
 const { readBrief } = await import('../shared/brief.ts')
 const { Heartbeats, heartbeatFile, Wakes, pilotLine, wakeOf, wakeProblem } = await import('../server/live/heartbeat.ts')
-const { coordinatorPrompt, reviewerLine, settingsBlock, splitBrief, taskPrompt } = await import('../server/live/prompts.ts')
+const { coordinatorPrompt, reviewerLine, roundsLine, settingsBlock, splitBrief, taskPrompt } = await import('../server/live/prompts.ts')
 const { ASK, CODEX_WORDS, reviewerLineFor } = await import('./reviewer-line.ts')
 const { pastTimes, span } = await import('../server/live/estimates.ts')
 const { readJson, writeJson } = await import('../server/store.ts')
@@ -1128,12 +1128,12 @@ describe('settings', () => {
     // only words in prompts: What agents are told, each row with the line it adds
     expect(section().told).toBe(true)
     expect(s.sections([], [], null).find((x) => x.name === 'Agents')!.told).toBeUndefined()
-    expect(section().rows.find((r) => r.key === 'review.rounds')!.line).toBe('Review rounds: 3. Stop when a round finds none to fix, at most 3 rounds.')
+    expect(section().rows.find((r) => r.key === 'review.rounds')!.line).toBe(roundsLine(3))
     s.set('review.mustFix', 'minor')
     s.set('review.rounds', '1')
     expect(note()).toContain('- Must fix: minor. Findings are tagged critical/major/minor/trivial; fix critical, major and minor. (your setting for every machine)')
-    expect(note()).toContain('- Review rounds: 1. One round, no review again. (your setting for every machine)')
-    expect(section().rows.find((r) => r.key === 'review.rounds')!.line).toBe('Review rounds: 1. One round, no review again. (your setting for every machine)')
+    expect(note()).toContain(`- ${roundsLine(1)} (your setting for every machine)`)
+    expect(section().rows.find((r) => r.key === 'review.rounds')!.line).toBe(`${roundsLine(1)} (your setting for every machine)`)
     for (const k of ['review.mustFix', 'review.rounds']) s.set(k, null)
     s.set('brief.review', 'off')
     expect(note()).toContain("- Review: off. No review; the lines on reviewing below don't apply. (your setting for every machine)")
@@ -1227,7 +1227,7 @@ describe("the brief's default way of working", () => {
 - Review: on. Have your change reviewed by fresh eyes before it merges.
 ${reviewerLineFor(CODEX_WORDS, 'X-1')}
 - Must fix: major. Findings are tagged critical/major/minor/trivial; fix critical and major, then review again.
-- Review rounds: 3. Stop when a round finds none to fix, at most 3 rounds.
+- ${roundsLine(3)}
 - Merge: on its own. Merge it yourself once it works (shepherdr merge X-1). Wait only for checks your base branch requires; shepherdr checks X-1 waits for all of them.`)
   })
   test("a brief splits into the coordinator's words and the Settings block, written today or before", () => {
@@ -1249,11 +1249,18 @@ ${reviewerLineFor(CODEX_WORDS, 'X-1')}
     const off = settingsBlock('X-1', { ways: { ...ways, review: false, rounds: 1 }, reviewer: { kind: 'codex' }, by: { review: 'task', rounds: 'task' } })
     expect(off).toContain("- Review: off. No review; the lines on reviewing below don't apply. (set by coordinator for this task)")
     expect(off).toContain('- Reviewer: a headless Codex')
-    expect(off).toContain('- Review rounds: 1. One round, no review again. (set by coordinator for this task)')
+    expect(off).toContain(`- ${roundsLine(1)} (set by coordinator for this task)`)
     expect(settingsBlock('X-1', { ways: { ...ways, mustFix: 'critical', rounds: 5 } })).toContain(
-      '- Must fix: critical. Findings are tagged critical/major/minor/trivial; fix critical, then review again.\n- Review rounds: 5. Stop when a round finds none to fix, at most 5 rounds.',
+      `- Must fix: critical. Findings are tagged critical/major/minor/trivial; fix critical, then review again.\n- ${roundsLine(5)}`,
     )
     expect(settingsBlock('X-1', { ways: { ...ways, mustFix: 'trivial' } })).toContain('fix all of them, then review again')
+  })
+  test('the Review rounds line says what to do once they are used: fix, say ready, never wait on another round', () => {
+    const once =
+      'fix what the last round found at or above Must fix, commit, run the checks and say ready without another round: Shepherdr notes in the Facts that the last fix was not reviewed again. Never ask for or wait on another round: only the human adds one.'
+    expect(roundsLine(3)).toBe(`Review rounds: 3. Stop when a round finds none to fix, at most 3 rounds, the number the human asked for. Once all 3 are used, ${once}`)
+    expect(roundsLine(1)).toBe(`Review rounds: 1. One round, no review again. Once it is used, ${once}`)
+    expect(settingsBlock('X-1', { ways: { ...ways, rounds: 2 } })).toContain(`- ${roundsLine(2)}\n- Merge:`)
   })
   test('the Reviewer line names the reviewer, its model and effort; the Agent line what it runs on, only so it knows', () => {
     expect(settingsBlock('X-1', { ways, reviewer: { kind: 'claude', model: 'opus', effort: 'high' } })).toContain(
@@ -1283,7 +1290,7 @@ ${reviewerLineFor(CODEX_WORDS, 'X-1')}
   })
   test('a line that differs from the default says who changed it, and the screen reads it back', () => {
     const block = settingsBlock('X-1', { ways: { ...ways, rounds: 1, merge: 'ask me first' }, by: { rounds: 'task', merge: 'space' } })
-    expect(block).toContain('- Review rounds: 1. One round, no review again. (set by coordinator for this task)')
+    expect(block).toContain(`- ${roundsLine(1)} (set by coordinator for this task)`)
     expect(block).toContain("- Merge: ask me first. Ask the human first, and merge (shepherdr merge X-1) once they say yes. (this space's setting)")
     const read = readBrief(`Fix it.\n\n${block}\n\nQueued: wait.`)!
     expect(read.before).toBe('Fix it.')

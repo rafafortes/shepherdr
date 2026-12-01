@@ -224,6 +224,16 @@ function onWords(r: Reviewer) {
   return `${name} (${[r.model ? `model ${r.model}` : 'its default model', r.effort ? `${r.effort} effort` : 'its default effort', flags].filter(Boolean).join(', ')})`
 }
 
+/** what the Review rounds line says: the rounds are the number the human asked for, never more. Once they are used the
+ *  agent fixes the last round's findings and says ready; Shepherdr notes in the Facts that the last fix was not reviewed
+ *  again, and only the human adds a round (upstream's #1557: ready used to refuse that fix and make it cost a round) */
+export const roundsLine = (rounds: number) => {
+  const once = `fix what the last round found at or above Must fix, commit, run the checks and say ready without another round: Shepherdr notes in the Facts that the last fix was not reviewed again. Never ask for or wait on another round: only the human adds one.`
+  return rounds > 1
+    ? `Review rounds: ${rounds}. Stop when a round finds none to fix, at most ${rounds} rounds, the number the human asked for. Once all ${rounds} are used, ${once}`
+    : `Review rounds: 1. One round, no review again. Once it is used, ${once}`
+}
+
 /** the Settings block's lines, each with what it comes from: plain words, each with its value first */
 export function settingsLines(id: string, t: Told): { said: Said; text: string }[] {
   const w = t.ways
@@ -242,7 +252,7 @@ export function settingsLines(id: string, t: Told): { said: Said; text: string }
       said: 'mustFix',
       text: `Must fix: ${w.mustFix}. Findings are tagged ${SEVERITIES.join('/')}; fix ${fix.length === SEVERITIES.length ? 'all of them' : plural(fix)}${w.rounds > 1 ? ', then review again' : ''}.`,
     },
-    { said: 'rounds', text: w.rounds > 1 ? `Review rounds: ${w.rounds}. Stop when a round finds none to fix, at most ${w.rounds} rounds.` : 'Review rounds: 1. One round, no review again.' },
+    { said: 'rounds', text: roundsLine(w.rounds) },
   ]
   lines.push({ said: 'merge', text: `Merge: ${merge}` })
   if (t.agent) lines.push({ said: 'agent', text: `Agent: ${onWords(t.agent)}. Only so you know what you run on.` })

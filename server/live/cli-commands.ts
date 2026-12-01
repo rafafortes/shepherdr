@@ -637,7 +637,9 @@ export class CliCommands {
         const t = this.engine.task(a1 ?? '')
         if (!t) throw new Error(`No task ${a1 ?? ''}; shepherdr review <id>`)
         if (ctx.chat !== `${t.id}/Agent`)
-          throw new Error(`${t.id}'s own agent counts its review rounds, not ${ctx.chat ? 'this chat' : 'you at the command'}; a coordinator adds one with shepherdr task review-more ${t.id}`)
+          throw new Error(
+            `${t.id}'s own agent counts its review rounds, not ${ctx.chat ? 'this chat' : 'you at the command'}; the human adds one through its coordinator (shepherdr task review-more ${t.id})`,
+          )
         if (p.flags.has('done')) {
           const before = t.reviewed?.length ?? 0
           const had = this.engine.reviewDone(t.id, one(p, 'commit'))
@@ -663,7 +665,8 @@ export class CliCommands {
           return `Noted: ${r.note}, so ${t.id} is Done (merged): there is nothing to merge, and no pull request to open.${ctx.chat === `${t.id}/Agent` ? ' Your worktree, branch and herdr space close once this turn ends: do nothing more in them.' : ''}`
         if (r.state === 'closed')
           return `Noted: ${t.branch} has no changes, so there is nothing to merge: ${t.id} is Done.${ctx.chat === `${t.id}/Agent` ? ' Your worktree, branch and herdr space close once this turn ends: do nothing more in them.' : ''}`
-        return `Noted: ${t.id} shows as Ready to merge (not merged yet). Merge only when your brief or the human says so (shepherdr merge ${t.id}).`
+        const unreviewed = r.note ? ` Shepherdr put this in the Facts, and on the card: ${r.note}.` : ''
+        return `Noted: ${t.id} shows as Ready to merge (not merged yet).${unreviewed} Merge only when your brief or the human says so (shepherdr merge ${t.id}).`
       }
       case 'todo': {
         const t = this.engine.task(a1 ?? '')
@@ -1419,6 +1422,8 @@ export class CliCommands {
             : `Review rounds: ${this.engine.normalReviews(t)} of ${this.engine.roundsOf(t)} used${t.reviewsAdded ? ', one added by its coordinator' : ''}${t.rebaseReviews ? `, plus ${t.rebaseReviews} rebase review${t.rebaseReviews === 1 ? '' : 's'}` : ''}`
         const last = t.reviewed?.at(-1)
         const reviewed = last ? `Reviewed: round ${last.round} on ${last.commit.slice(0, 7)} (${last.reviewer.kind}${last.reviewer.model ? `/${last.reviewer.model}` : ''})` : undefined
+        // every round used and the final commit taken unreviewed: the line Shepherdr put in its Facts
+        const unreviewed = t.unreviewed ? `Not reviewed: ${t.unreviewed.text}` : undefined
         return [
           `${v.id} ${v.name}`,
           `State: ${v.state}${statusLine(v) ? ` · ${statusLine(v)}` : ''}${v.pinned ? ' · pinned' : ''}`,
@@ -1427,6 +1432,7 @@ export class CliCommands {
           v.base ? `Merges into: ${v.base}` : '',
           rounds,
           reviewed,
+          unreviewed,
           v.desc ? `\n${v.desc}` : '',
         ]
           .filter(Boolean)

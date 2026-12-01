@@ -16,7 +16,7 @@ import { prNewsLine, splitBrief } from '../prompts.ts'
 import { placeId, type Places, type Space } from '../places.ts'
 import { CLI_NAME, type Settings } from '../settings.ts'
 import type { Chats } from '../chats.ts'
-import { ended, type Engine, type Landing, type TaskRec } from './engine.ts'
+import { ended, type Engine, factsOf, type Landing, type TaskRec } from './engine.ts'
 import * as G from './git.ts'
 import { clockOf, type Hold, LineHolds } from './line-hold.ts'
 
@@ -252,7 +252,7 @@ export class MergeRunner {
     const inner = [
       `Task: ${t.id}`,
       `## Summary\n\n${t.said || 'Work in progress: the summary comes when the task is done.'}`,
-      ...(t.facts ? [`## Proof\n\n${t.facts}`] : []),
+      ...(factsOf(t) ? [`## Proof\n\n${factsOf(t)}`] : []),
       `**Brief** (what was asked)\n\n${gist
         .split('\n')
         .map((l) => `> ${l}`.trimEnd())
@@ -305,7 +305,7 @@ export class MergeRunner {
   }
   /** a merge commit's words: the task and its title, what its agent said it did, its facts, then the lines after */
   mergeMessage(t: TaskRec, ...after: (string | undefined)[]) {
-    return [`${t.id}: ${t.title}`, t.said, t.facts && `Facts: ${t.facts}`, ...after].filter(Boolean).join('\n\n')
+    return [`${t.id}: ${t.title}`, t.said, factsOf(t) && `Facts: ${factsOf(t)}`, ...after].filter(Boolean).join('\n\n')
   }
 
   /** a GitHub remote gh can't use (not logged in): main is pushed as it is here, and the note says how that went */
@@ -1209,7 +1209,7 @@ export class MergeRunner {
         }
       }
     }
-    const m = await G.mergePr(g, wt, n, head, `${t.id}: ${t.title} (#${n})`, [t.said, t.facts && `Facts: ${t.facts}`, gate?.line].filter(Boolean).join('\n\n'))
+    const m = await G.mergePr(g, wt, n, head, `${t.id}: ${t.title} (#${n})`, [t.said, factsOf(t) && `Facts: ${factsOf(t)}`, gate?.line].filter(Boolean).join('\n\n'))
     if ((await G.viewPr(g, wt, n))?.state !== 'MERGED') {
       const said = (m.err || m.out || 'it did not say why').split('\n')[0]
       // main moved on GitHub since it was fetched: merging again brings it in if it now conflicts (Merging meanwhile)

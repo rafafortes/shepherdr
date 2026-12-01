@@ -27,6 +27,7 @@ const { taskTmpDir } = await import('../server/live/task-tmp.ts')
 const { ROOT: APP_ROOT } = await import('../server/root.ts')
 const { ADVISOR_AT_ONCE } = await import('../shared/apply-waiting.ts')
 const { HELP } = await import('../server/live/args.ts')
+const { roundsLine } = await import('../server/live/prompts.ts')
 
 const src = new LiveSource()
 // this file is not about the spacing between starts: with machine.startEvery's 2 minutes, the shared machine of these
@@ -781,7 +782,7 @@ describe("a task's CLI, model and effort", () => {
     // shepherdr merge waits for GitHub's checks, as the brief says, whatever Settings say later
     expect(t.waitChecks).toBe(true)
     expect(t.reviewer?.kind).toBe('claude')
-    expect(t.desc).toContain('- Review rounds: 1. One round, no review again. (set by coordinator for this task)')
+    expect(t.desc).toContain(`- ${roundsLine(1)} (set by coordinator for this task)`)
     expect(t.desc).toContain("- Merge: after GitHub checks. Merge it yourself once it works and all of GitHub's checks pass (shepherdr checks " + t.id)
     expect(t.desc).toContain(reviewerLineFor('a headless Claude Code or a Claude Code subagent (its default model and effort).', t.id, '', '(set by coordinator for this task)'))
     // the rest stays Settings', unmarked
@@ -941,6 +942,25 @@ describe('review rounds from the command', () => {
     expect(more.out).toContain(`may now use ${rounds + 1} review rounds`)
     expect((await src.cli(['task', 'show', t.id], {})).out).toContain(`Review rounds: ${rounds} of ${rounds + 1} used, one added by its coordinator`)
     expect((await src.cli(['task', 'review-more', t.id], { chat: place })).out).toContain('already added its one more review round')
+  })
+
+  test('ready once every round is used takes the last fix and says what Shepherdr put in the Facts; task show carries it', async () => {
+    const { t } = await workedTask('review-last-fix')
+    const agent = { chat: `${t.id}/Agent` }
+    t.rounds = 1
+    expect((await src.cli(['review', t.id], agent)).code).toBe(0)
+    expect((await src.cli(['review', t.id, '--done'], agent)).code).toBe(0)
+    const wt = t.worktree
+    if (!wt) throw new Error(`${t.id} got no worktree`)
+    const reviewed = run('git rev-parse HEAD', wt).trim()
+    run('echo y > y.txt && git add -A && git commit -qm fix', wt)
+    // no round to run: the answer says to fix what the last round found and say ready, never to wait on another
+    const none = await src.cli(['review', t.id], agent)
+    expect(none.out).toContain(`say ready (shepherdr ready ${t.id}) without another round`)
+    const ready = await src.cli(['ready', t.id, '--summary', 'Worked', '--facts', 'checks passed'], agent)
+    const line = `review: all 1 review round used; the last fix (${reviewed.slice(0, 7)}..${run('git rev-parse HEAD', wt).trim().slice(0, 7)}, 1 file, +1 -0) was not reviewed again`
+    expect(ready.out).toContain(`Shepherdr put this in the Facts, and on the card: ${line}.`)
+    expect((await src.cli(['task', 'show', t.id], {})).out).toContain(`Not reviewed: ${line}`)
   })
 
   test('review --done records the commit it reviewed, and task show names it', async () => {

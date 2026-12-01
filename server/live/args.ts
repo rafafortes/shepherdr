@@ -179,10 +179,10 @@ export const TOPIC = {
                                                  from an agent's own shell, the message says which agent sent it (its
                                                  chat, pane and space or task), and the chat shows it as that agent's,
                                                  never as the human's words
-  shepherdr task review-more <id>                only from the task's own coordinator, and only once it has used all
-                                                 its Review rounds: exactly one more round, ever, and its agent is
-                                                 told to run it. Only its coordinator adds one; a task's agent asks
-                                                 in its chat
+  shepherdr task review-more <id>                only from the task's own coordinator, when the human asks for it, and
+                                                 only once the task has used all its Review rounds: exactly one more
+                                                 round, ever, and its agent is told to run it. A task's agent never asks
+                                                 for one: out of rounds it fixes the last findings and says ready
   shepherdr task stop <id>                       close its agent and herdr space; its work stays (a worktree with
                                                  unsaved or unmerged work is kept); writing to it starts it again
   shepherdr task close <id> [--summary "..."]    a task with nothing to merge: stop its agent, close its herdr space,
@@ -264,8 +264,9 @@ export const TOPIC = {
   shepherdr review <id>                          count the review round you are starting (its brief's Review rounds
                                                  at most) and get the reviewer to use this round, the caps choosing
                                                  it from your Reviewer line; when every reviewer is full or out it
-                                                 waits, then has you end your turn (only your coordinator adds a
-                                                 round: task review-more)
+                                                 waits, then has you end your turn. Out of rounds it refuses: fix the
+                                                 last round's findings and say ready (the human adds a round through
+                                                 your coordinator: task review-more)
   shepherdr review <id> --run <prompt-file>      count the round, run its reviewer interactive and read-only in a herdr
                                                   pane beside your agent, wait up to 900 s, print its findings and close
                                                   the pane (one verb for every task CLI; it frees the reviewer too). The

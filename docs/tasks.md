@@ -9,7 +9,8 @@
   say go", "skip the review", "ask me before merging"), and Shepherdr ends every brief with its Settings block,
   one plain line per setting that shapes how the agent works, the source it follows: whether it is reviewed and by whom (the reviewer tags each finding critical, major, minor or trivial; the agent fixes
   those at or above Must fix, `review.mustFix`, major by default, and reviews again, at most Review rounds,
-  `review.rounds`, 3 by default), and whether it merges on its own (by default once its own quick checks pass,
+  `review.rounds`, 3 by default; once they are used it fixes the last findings and says ready, and Shepherdr notes in the Facts that
+  the last fix was not reviewed again), and whether it merges on its own (by default once its own quick checks pass,
   waiting only for checks GitHub says its base requires), on its own after all of GitHub's checks, or asks you first,
   and the agent, model
   and effort it runs on (only so it knows). A line that differs from Shepherdr's default says who changed it: this
@@ -39,12 +40,20 @@
   every CLI, so either answer is a launch change. OpenCode is the exception to a one-line switch: its permissions are
   written when its session is created, so a resumed session keeps the rules it started with. See
   [the CLI settings](settings.md).
-- Review rounds are a limit, so no agent reviews for ever, and raising it is its coordinator's alone: its agent counts each round
-  (`shepherdr review <id>`) and stops at the brief's Review rounds. The same command picks the round's reviewer by the caps
-  (the backup reviewer below): the round's reviewer holds a slot of the caps until `shepherdr review <id> --done`. A task that has used them all with its final
-  commit still unreviewed says so in its chat; its coordinator gives it exactly one more with `shepherdr task
-  review-more <id>`, once, only once they are all used, and its agent is woken with the round to run. `task show`
-  records it.
+- Review rounds are the number the human asked for, so no agent reviews for ever, and raising it is the human's alone
+  (through the task's coordinator): its agent counts each round (`shepherdr review <id>`) and stops at the brief's Review
+  rounds. The same command picks the round's reviewer by the caps (the backup reviewer below): the round's reviewer holds
+  a slot of the caps until `shepherdr review <id> --done`. A task that has used them all does not wait for anybody: it
+  fixes what the last round found at or above Must fix and says ready, and `shepherdr ready` and `shepherdr merge` take
+  that last fix unreviewed (upstream's #1557: ready used to refuse it, which cost a round per fix and left the task in
+  Needs you until someone added one). It is never taken silently: Shepherdr puts `review: all 5 rounds used; the last
+  fix (abc1234..def5678, 2 files, +3 -1) was not reviewed again` first in the task's Facts (so in the pull request's
+  Proof, the merge commit and the ready news, whichever of ready and merge comes first, once), says it on the task's chat
+  as a card, and `task show` repeats it as "Not reviewed". Only when the human asks for one does the coordinator give the
+  task exactly one more with `shepherdr task review-more <id>`, once, only once they are all used; its agent is woken
+  with the round to run, the line goes once that round reviewed the fix, and `task show` records the added round. A
+  rebase review and a final commit whose rebase dropped work of its own are not this: they are judged as before, at the
+  cap too.
 - A review belongs to the commit it reviewed. `shepherdr review <id> --done` records the commit the round was counted
   on — the branch's HEAD then, which is what its reviewer was sent to read, never a fix committed after it — with the round
   and the reviewer, on the task. `--commit <rev>` names another commit of the branch instead (resolved to its full sha);
@@ -69,8 +78,8 @@
   Tasks from before these records have none, and are left as they were; so is a task whose agent never counted a round
   (the rule starts with its first). A round after
   the first gets the change since the last reviewed commit as its focus, with the whole diff still read for context: both
-  ranges are named in the reviewer prompt and in the round's answer. Out of rounds with the final commit unreviewed, the
-  agent says why in its chat and stops; only its coordinator adds one. A pane review that errored, or was cut short with
+  ranges are named in the reviewer prompt and in the round's answer. Out of rounds, the final commit is taken as the last
+  fix, unreviewed and said so (above); only the human adds a round. A pane review that errored, or was cut short with
   nothing written, frees its reviewer and records no commit: it reviewed nothing. A reviewer's error ends the round only when
   nothing of the reviewer's own work (a new turn, its words, a step) follows it within 45 s: a CLI retries a failed request
   by itself (agy's longest wait between tries was 22 s), and each new error starts the 45 s again. A failed tool call is
