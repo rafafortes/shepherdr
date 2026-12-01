@@ -1139,13 +1139,14 @@ describe('settings', () => {
     expect(note()).toContain("- Review: off. No review; the lines on reviewing below don't apply. (your setting for every machine)")
     s.set('brief.review', null)
     const n = (group: string, times: number) => Array<string>(times).fill(group)
+    // the Tasks group: its three rows, a flags row per CLI (5), the instruction files and host rules rows (2), then its chain
     // each role's chain sits under its own rows, in its Backups sub-block; the way back is a group of its own, last
     expect(
       s
         .sections([], [], null)
         .find((x) => x.name === 'Agents')!
         .rows.map((r) => r.group),
-    ).toEqual([...n('Tasks', 3 + 5 + 15), ...n('Coordinators', 3 + 15), ...n('Advisor', 3 + 15 + 1), ...n('Back to the primary', 1)])
+    ).toEqual([...n('Tasks', 3 + 5 + 2 + 15), ...n('Coordinators', 3 + 15), ...n('Advisor', 3 + 15 + 1), ...n('Back to the primary', 1)])
     expect(
       s
         .sections([], [], null)

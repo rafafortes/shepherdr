@@ -33,6 +33,8 @@ import { capture, end as endProcesses, endDeps, readTree, systemSource, type Sou
 import { taskWorktreeKey } from './trust.ts'
 import { startInPane } from './pane-agent.ts'
 import { flagWords } from './flags.ts'
+import { claudeConfigDir, claudeExcludes, piAgentDir, piContext } from './context-files.ts'
+import type { ContextFiles } from './settings.ts'
 
 /** a log's name (its session id), wherever it lies: one named both by its mirrored path and by its own is one log */
 const logName = (f: string) => f.slice(f.lastIndexOf('/') + 1)
@@ -140,6 +142,9 @@ export interface AgentRecord {
   flags?: string[]
   /** instructions appended to the CLI's system prompt (or sent first, hidden, where it has no such option) */
   system?: string
+  /** which instruction files a task's agent reads, as Settings said when it started (tasks.contextFiles): `worktree`
+   *  keeps it to its worktree's own, Claude Code and pi only (`narrowed`); a coordinator has none */
+  contextFiles?: ContextFiles
   /** log files, oldest first: one per session */
   logs: string[]
   /** the CLI's own session id (claude, pi), for resuming */
@@ -1487,6 +1492,7 @@ export class Agents extends Emitter<Events> {
       effort: spec.effort ?? r.effort,
       flags: spec.flags ?? (switched ? [] : r.flags),
       system: spec.system ?? r.system,
+      contextFiles: spec.contextFiles ?? r.contextFiles,
       set: spec.set ?? r.set,
       finished: false,
       parked: undefined,
@@ -1641,7 +1647,12 @@ export class Agents extends Emitter<Events> {
       // its hooks tell Shepherdr what it does (readers/hooks.ts), from a settings file of its own: yours stay untouched.
       // The same file lets it run its own shepherdr command without a prompt (readers/own-commands.ts), by the exact
       // path Shepherdr puts on its PATH and its own chat identity
-      const h = hookSettings(HOOKS_DIR, r.name, { command: agentEnv(r.key, ROOT).SHEPHERDR_COMMAND, chat: r.key })
+      // a task agent kept to its worktree's instruction files is told which ones above it to leave out, and keeps its user memory
+      const h = hookSettings(HOOKS_DIR, r.name, {
+        command: agentEnv(r.key, ROOT).SHEPHERDR_COMMAND,
+        chat: r.key,
+        ...(this.narrowed(r) ? { excludes: claudeExcludes(r.cwd, claudeConfigDir(r.env)) } : {}),
+      })
       r.hooks = h.events
       a.push('--settings', h.settings)
       if (r.system) a.push('--append-system-prompt-file', this.promptFile(r))
@@ -1655,8 +1666,11 @@ export class Agents extends Emitter<Events> {
       // pi's own trust.json (as with agy's --settings below). A coordinator on a space the human picked keeps pi's
       // first-run prompt. opencode has no trust dialog: its session carries permissions instead.
       if (taskWorktreeKey(r.key)) a.push('--approve')
+      // kept to its worktree's instruction files: pi reads none (its agent directory's included), and the prompt file it
+      // appends carries the ones it keeps (instructionsOf). A flag of the human's own that already says so is theirs.
+      if (this.narrowed(r) && !this.noContext(r)) a.push('--no-context-files')
       if (r.sessionId) a.push('--session-id', r.sessionId)
-      if (r.system) a.push('--append-system-prompt', this.promptFile(r))
+      if (r.system || this.keeps(r)) a.push('--append-system-prompt', this.promptFile(r))
       if (model) a.push('--model', model)
       if (effort) a.push('--thinking', effort)
     } else if (r.kind === 'codex') {
@@ -1708,15 +1722,44 @@ export class Agents extends Emitter<Events> {
   private promptFile(r: AgentRecord) {
     const f = promptPath(r.name)
     task.mkdirSync(dirname(f), { recursive: true })
-    task.writeFileSync(f, r.system ?? '')
+    task.writeFileSync(f, this.instructionsOf(r))
     return f
+  }
+
+  /**
+   * Whether this agent reads only its worktree's own instruction files, besides its CLI's user-level ones and Shepherdr's
+   * (tasks.contextFiles = worktree): a task agent, never a coordinator, on a CLI that can be kept to them. Claude Code
+   * (`claudeMdExcludes`) and pi (`--no-context-files`) can. Codex reads from its project root (the folder with a .git: a
+   * worktree's) down and Antigravity from where it starts to the repository root, so neither reads above a worktree and
+   * they have nothing to switch off. OpenCode reads every folder up to the home folder and has no flag, setting or
+   * environment variable of its own for it, so it still does (its undocumented OPENCODE_TEST_HOME moves that boundary, and
+   * is no switch to build a feature on).
+   */
+  private narrowed(r: AgentRecord) {
+    return r.contextFiles === 'worktree' && taskWorktreeKey(r.key) && (r.kind === 'claude' || r.kind === 'pi')
+  }
+
+  /** pi started with --no-context-files by the human's own flag reads none, and keeps none */
+  private noContext(r: AgentRecord) {
+    return !!r.flags?.some((f) => f === '--no-context-files' || f === '-nc')
+  }
+
+  /** whether pi's appended prompt carries the instruction files it keeps: it reads none itself, so those it would have read
+   *  in the worktree and its agent directory go in there */
+  private keeps(r: AgentRecord) {
+    return r.kind === 'pi' && this.narrowed(r) && !this.noContext(r)
+  }
+
+  /** what an instructions file holds: Shepherdr's instructions and, for pi kept to its worktree, the instruction files it keeps */
+  private instructionsOf(r: AgentRecord) {
+    return [r.system, this.keeps(r) ? piContext(r.cwd, piAgentDir(r.env)) : ''].filter(Boolean).join('\n\n')
   }
 
   /** the files Shepherdr starts its CLI with now, by flag: its hooks' settings and its instructions. One started with
    *  others (herdr restored an older command after it restarted) runs without them */
   filesOf(r: AgentRecord): Record<string, string> {
     if (r.kind === 'claude') return { '--settings': join(HOOKS_DIR, `${r.name}.settings.json`), ...(r.system ? { '--append-system-prompt-file': promptPath(r.name) } : {}) }
-    if (r.kind === 'pi' && r.system) return { '--append-system-prompt': promptPath(r.name) }
+    if (r.kind === 'pi' && (r.system || this.keeps(r))) return { '--append-system-prompt': promptPath(r.name) }
     return {}
   }
 
