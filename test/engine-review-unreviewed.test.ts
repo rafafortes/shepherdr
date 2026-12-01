@@ -93,6 +93,17 @@ describe('the last fix, taken unreviewed once the rounds are used', () => {
     expect(cards(w).map((c) => c.id)).toEqual([`unreviewed:${t.id}:${first.slice(0, 7)}`, `unreviewed:${t.id}:${head(t).slice(0, 7)}`])
   })
 
+  test('a fix taken back (the branch back on its reviewed commit) takes the line away from its Facts', async () => {
+    const w = world()
+    const { t, reviewed } = await lastFix(w, 'fix-taken-back')
+    await w.engine.done(t.id, 'Changed hello', 'checks passed')
+    expect(t.unreviewed).toBeDefined()
+    sh(`git reset -q --hard ${reviewed}`, t.worktree!)
+    expect(await w.engine.reviewGate(t)).toBeUndefined()
+    expect(t.unreviewed).toBeUndefined()
+    expect(w.engine.view(t).facts).toBe('checks passed')
+  })
+
   test('while a round is left the fix is refused as always, and nothing is said', async () => {
     const w = world()
     const { t } = await lastFix(w, 'round-left', 2)

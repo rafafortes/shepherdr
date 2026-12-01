@@ -472,6 +472,8 @@ export class CliCommands {
     const round = r.round
     const reviewer = r.reviewer
     const env = { ...agentEnv(`${t.id}/Reviewer`, ROOT) }
+    // the earlier round's findings are in the task's temp folder, outside the worktree: an OpenCode reviewer reads it without asking
+    const read = taskTmpDir(t.id)
     const step = (words: string) => {
       onStep?.(words)
       // the human watches the task's chat too: the round shows there while its pane is open
@@ -489,9 +491,7 @@ export class CliCommands {
       onStep: step,
       trust: trustWorktree,
       prepare: async (kind, _chat, rev) => {
-        // the earlier round's findings are in the task's temp folder, outside the worktree: the session reads it without asking
-        if (kind === 'opencode')
-          return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'], read: taskTmpDir(t.id) }) }
+        if (kind === 'opencode') return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'], read }) }
         if (kind === 'codex')
           // codex gives its tools the environment its own policy names, not the pane's shell environment (agents.ts)
           return {
