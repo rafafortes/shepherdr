@@ -44,8 +44,9 @@ export interface EarlierRound {
   round: number
   file?: string
 }
-export function earlierRound(id: string, reviewed: { round: number }[] | undefined): EarlierRound | undefined {
-  const r = reviewed?.at(-1)
+export function earlierRound(id: string, reviewed: { round: number; rebase?: true }[] | undefined): EarlierRound | undefined {
+  // a short rebase review judged only what the base moved: the fixes to check are those of the last normal round
+  const r = [...(reviewed ?? [])].reverse().find((x) => !x.rebase)
   if (!r) return undefined
   const file = reviewerFindingsPath(id, r.round)
   return { round: r.round, ...(existsSync(file) ? { file } : {}) }

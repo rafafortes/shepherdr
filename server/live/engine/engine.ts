@@ -3982,6 +3982,8 @@ export class Engine extends Emitter<Events> {
   async reviewGate(t: TaskRec): Promise<string | undefined> {
     const verdict = await this.reviewVerdict(t)
     if (typeof verdict === 'string') return verdict
+    // a task that went in (or whose worktree is gone) keeps the line its merge carried: the gate has nothing left to judge
+    if (!verdict && (ended(t) || !t.worktree || !existsSync(t.worktree))) return
     this.settleUnreviewed(t, verdict)
   }
 

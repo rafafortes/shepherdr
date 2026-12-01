@@ -119,7 +119,8 @@ export function reviewRunLine(r: Reviewer): string {
  * - pi: no permission system: the read tools (bash only to run git) are an allowlist and the prompt forbids changes;
  *   `--approve` answers the worktree-trust screen (SHE-134), `--no-mcp` keeps an extension from starting one
  * - opencode: its TUI has no model/agent flag; the session prepared for this round carries the model, effort and
- *   permissions that deny edit (its one write permission), and `--session` opens it; `--standalone` keeps it in the pane's
+ *   permissions that deny edit (its one write permission) and let it read the task's temp folder (the earlier round's
+ *   findings) without asking, and `--session` opens it; `--standalone` keeps it in the pane's
  *   process tree
  * - agy: `--mode plan` is its planning prefix, `--dangerously-skip-permissions` answers the read-only commands that
  *   fail a permission check, and `--settings` trusts this worktree for the session only and denies writes in it plus

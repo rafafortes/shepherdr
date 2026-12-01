@@ -51,6 +51,7 @@ import { parseFlags } from './flags.ts'
 import { reviewRunLine, reviewerWords, settingsBlock } from './prompts.ts'
 import { readPromptFile, runReviewInPane } from './review-pane.ts'
 import { FINDINGS_MAX, keepFindings, reviewerPromptFile, reviewerPromptPath } from './reviewer-prompt.ts'
+import { taskTmpDir } from './task-tmp.ts'
 import { trustWorktree } from './trust.ts'
 import type { RequestedNewsMailbox } from './requested-news.ts'
 import { type Resources, lines as resourceLines } from './resources.ts'
@@ -488,7 +489,9 @@ export class CliCommands {
       onStep: step,
       trust: trustWorktree,
       prepare: async (kind, _chat, rev) => {
-        if (kind === 'opencode') return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'] }) }
+        // the earlier round's findings are in the task's temp folder, outside the worktree: the session reads it without asking
+        if (kind === 'opencode')
+          return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'], read: taskTmpDir(t.id) }) }
         if (kind === 'codex')
           // codex gives its tools the environment its own policy names, not the pane's shell environment (agents.ts)
           return {

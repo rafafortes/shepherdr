@@ -203,6 +203,10 @@ describe('merge takes the last fix too, and the line reaches the merge commit on
     expect(message).toContain(`Facts: ${line} · checks passed`)
     expect(message.split(line)).toHaveLength(2)
     expect(cards(w)).toHaveLength(1)
+    // once it went in, the gate has nothing left to judge: the line its merge carried stays in its Facts
+    expect(await w.engine.reviewGate(t)).toBeUndefined()
+    expect(t.unreviewed?.text).toBe(line)
+    expect(w.engine.view(t).facts).toBe(`${line} · checks passed`)
   })
 
   test('a merge while a round is left is refused, and carries no line', async () => {

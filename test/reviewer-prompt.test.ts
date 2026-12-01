@@ -137,6 +137,9 @@ describe('the template Shepherdr owns', () => {
     expect(earlierRound(id, [])).toBeUndefined()
     expect(earlierRound(id, [{ round: 1 }])).toEqual({ round: 1, file })
     expect(earlierRound(id, [{ round: 1 }, { round: 2 }])).toEqual({ round: 2 })
+    // a short rebase review after it is not the round whose fixes are checked: the last normal round is
+    expect(earlierRound(id, [{ round: 1 }, { round: 2, rebase: true }])).toEqual({ round: 1, file })
+    expect(earlierRound(id, [{ round: 1, rebase: true }])).toBeUndefined()
   })
 
   test('with no rule files it says so, and an unfilled placeholder is a loud failure', () => {
