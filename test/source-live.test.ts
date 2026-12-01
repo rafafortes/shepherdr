@@ -1,6 +1,6 @@
 // The live source itself: a turn the provider cut off, machine health, unread, startup menus, a dismissed card, the
 // live switch, launch controls, Settings → Models and the chat rebuild shortcuts.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, setSystemTime, test } from 'bun:test'
 import { execSync } from 'node:child_process'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -247,6 +247,56 @@ describe('a turn the provider cut off, end to end', () => {
       expect((src as unknown as { lateCuts: Map<string, number> }).lateCuts.has(key)).toBe(false)
     } finally {
       delete src.agents.records[key]
+    }
+  })
+
+  test('an agy error that agy may still retry by itself is no cut-off until it has stood its settle time; one its retry went on from never is', async () => {
+    const dir = join(String(process.env.SHEPHERDR_HOME), 'agy')
+    mkdirSync(dir, { recursive: true })
+    const late = (src as unknown as { lateCuts: Map<string, number> }).lateCuts
+    const look = (src as unknown as { lookForLateCut: () => void }).lookForLateCut.bind(src)
+    /** an agy chat whose mirror holds a user line and a provider quota error that stands `ago` ms old */
+    const chat = (n: string, ago: number) => {
+      const key = `AGY-${n}/Agent`
+      const f = join(dir, `conv-settle-${n}.jsonl`)
+      const row = (o: object) => appendFileSync(f, `${JSON.stringify(o)}\n`)
+      const t0 = Date.now()
+      row({ idx: 0, at: t0 - 60_000, kind: 'user', text: 'go on' })
+      row({ idx: 1, at: t0 - ago, kind: 'error', text: 'RESOURCE_EXHAUSTED (code 429): Individual quota reached.', status: 429, settleMs: 30_000 })
+      src.agents.records[key] = { key, name: `shep-agy-${n}-test`, kind: 'agy', cwd: `/w/agy-${n}`, workspace: 'web', logs: [f], started: 0 }
+      return { key, row }
+    }
+    Object.assign(src.retries, { waits: [30, 30, 30, 30] })
+    const keys: string[] = []
+    try {
+      // a status change finds an error 2 s old: agy retries a failed request by itself, so it is not a cut-off yet, and its
+      // log is looked at again each second while its window lasts
+      const young = chat('1', 2_000)
+      keys.push(young.key)
+      src.agents.emit('status', young.key, 'idle')
+      expect(src.retries.get(young.key)).toBeUndefined()
+      expect(late.has(young.key)).toBe(true)
+      // agy's retry lands (the model answers): a new turn began after the error, and it is never a cut-off
+      young.row({ idx: 2, at: Date.now(), kind: 'agent', text: 'carrying on' })
+      look()
+      expect(src.retries.get(young.key)).toBeUndefined()
+      // an error that has stood its settle time with nothing after it is a cut-off, taken by the late watch: a quota goes to
+      // its backup or the human at once
+      const old = chat('2', 25_000)
+      keys.push(old.key)
+      src.agents.emit('status', old.key, 'idle')
+      expect(src.retries.get(old.key)).toBeUndefined()
+      // the clock moves past its settle time without a real wait: a loaded machine must not decide this test
+      setSystemTime(new Date(Date.now() + 10_000))
+      look()
+      expect(src.retries.get(old.key)).toMatchObject({ over: true, lasting: true })
+      expect(late.has(old.key)).toBe(false)
+    } finally {
+      setSystemTime()
+      for (const k of keys) {
+        delete src.agents.records[k]
+        late.delete(k)
+      }
     }
   })
 

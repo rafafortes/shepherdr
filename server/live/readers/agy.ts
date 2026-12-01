@@ -1,7 +1,8 @@
 // The Antigravity CLI (agy) log reader, on the mirrored lines of server/live/agy.ts: one JSON line per final step of its
-// conversation, {idx, at, kind, text?, tool?, args?, output?, model?, tokensIn?, tokensOut?, status?}. The chat reads the human's
-// and the agent's text, the model and the tokens of each model response, its shell commands and other tool calls (each
-// one a step, over once it is logged), and the errors. The CLI's own notices and the steps of unknown kinds stay out.
+// conversation, {idx, at, kind, text?, tool?, args?, output?, error?, model?, tokensIn?, tokensOut?, status?}. The chat reads
+// the human's and the agent's text, the model and the tokens of each model response, its shell commands and other tool
+// calls (each one a step, over once it is logged; one that failed is a failed step, never a provider error), and the
+// provider's errors. The CLI's own notices and the steps of unknown kinds stay out.
 import { basename } from 'node:path'
 import { testResult, words } from '../../../shared/activity.ts'
 import { runStep, type Said } from './steps.ts'
@@ -29,6 +30,10 @@ export function agyStep(tool: string, args: string | undefined): Said {
   if (tool === 'run_command') return runStep(a.CommandLine, a.toolSummary)
   return { step: 'other', ...words(`Use ${tool.replace(/_/g, ' ')}`) }
 }
+
+/** how long agy may still go on by itself after a provider error: it retries a failed request itself, and the longest gap
+ *  between two of its tries was 22 s in a real store (11.7, 15.4, 19.0, 21.8 s between four in a row, then the model answered) */
+export const AGY_RETRY_SETTLE_MS = 30_000
 
 export class AgyReader implements Reader {
   cli = 'agy'
@@ -104,7 +109,9 @@ export class AgyReader implements Reader {
     if (body) this.end(out, file, id, at)
   }
 
-  /** a tool call that is over: one step, its output kept in the log (read from this line when the human opens it) */
+  /** a tool call that is over: one step, its output (or, for a call that failed, its error) kept in the log (read from
+   *  this line when the human opens it). A failed call is a failed step: the model reads its error and goes on, so it ends
+   *  no turn and is no provider error */
   private tool(out: LogEvent[], file: string, l: Json, id: string, offset: number, at: number) {
     if (this.ended.has(file)) this.start(out, file, id, at)
     const tool = String(l.tool ?? '')
@@ -116,7 +123,7 @@ export class AgyReader implements Reader {
       at,
       tool,
       end: at,
-      failed: code ? true : undefined,
+      failed: code || typeof l.error === 'string' ? true : undefined,
       result: said.test && l.output ? testResult(l.output) : undefined,
       out: { file, offset },
       ...said,
@@ -124,9 +131,10 @@ export class AgyReader implements Reader {
   }
 
   /** the model's provider cut the reply off: the error with its HTTP status where it has one, and the turn ends with it.
-   *  agy has no separate refusal signal: a safety block arrives here as an error with the provider's own words */
+   *  agy has no separate refusal signal: a safety block arrives here as an error with the provider's own words. agy retries
+   *  a failed request itself, so the error says how long it may still go on (settleMs) before it is a cut-off */
   private error(out: LogEvent[], file: string, id: string, at: number, text: unknown, status: unknown) {
-    out.push({ kind: 'error', id: `error-${id}`, at, text: String(text ?? 'the step failed'), ...(typeof status === 'number' ? { status } : {}) })
+    out.push({ kind: 'error', id: `error-${id}`, at, text: String(text ?? 'the step failed'), ...(typeof status === 'number' ? { status } : {}), settleMs: AGY_RETRY_SETTLE_MS })
     this.end(out, file, id, at)
   }
 }

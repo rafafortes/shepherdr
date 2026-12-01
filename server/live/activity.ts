@@ -217,8 +217,11 @@ export function outputAt(where: OutputAt, id: string): string | undefined {
   } catch {
     return undefined
   }
-  // agy: the output of a tool call the mirror (agy.ts) wrote on its line
-  if (l?.kind === 'tool') return typeof l.output === 'string' ? l.output : undefined
+  // agy: the output of a tool call the mirror (agy.ts) wrote on its line, and for a call that failed, why it failed first
+  if (l?.kind === 'tool') {
+    const said = [l.error, l.output].filter((x): x is string => typeof x === 'string' && x !== '')
+    return said.length ? said.join('\n\n') : undefined
+  }
   // OpenCode: the tool part of an assistant row copied from its session database; the step id ends in the part's index
   if (l?.type === 'assistant' && Array.isArray(l.data?.content)) {
     const part = l.data.content[Number(/-(\d+)$/.exec(id)?.[1])]
