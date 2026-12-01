@@ -1,5 +1,6 @@
 import { TaskIds } from '../task-ids.ts'
 import { trustWorktree } from '../trust.ts'
+import { hostRulesPrompt, hostRulesText } from '../context-files.ts'
 import { cleanFlags, flagWords } from '../flags.ts'
 import { dropped, missing, retrying, startDelays } from '../herdr.ts'
 // The tasks engine. A task is added by a coordinator and at once gets one agent, in its own git worktree and branch
@@ -3034,6 +3035,12 @@ export class Engine extends Emitter<Events> {
         `shepherdr: ${t.id} switched its agent from ${rec.kind} to ${own.kind}: its extra flags (${flagWords(rec.flags)}) were for ${rec.kind} and were dropped. Set flags for ${own.kind} in Settings or on the task.`,
       )
     trustWorktree(t.worktree!, own.kind, env)
+    // which instruction files its agent reads (tasks.contextFiles): kept to its worktree's own, the digest of the host's rules
+    // goes into its instructions in place of the folders above it (context-files.ts). Only where something was taken out:
+    // Claude Code and pi. Codex and Antigravity never read above the repository (Antigravity has its own global rules),
+    // and OpenCode still reads every folder up to the home folder, so the digest would only repeat what it already has.
+    const contextFiles = this.settings.contextFiles(this.nameOf(t))
+    const rules = contextFiles === 'worktree' && (own.kind === 'claude' || own.kind === 'pi') ? hostRulesPrompt(hostRulesText(this.settings.hostRules(this.nameOf(t)))) : ''
     const spec: Spec = {
       access: 'full',
       key,
@@ -3050,7 +3057,9 @@ export class Engine extends Emitter<Events> {
       system:
         taskPrompt({ id: t.id, branch: t.branch!, base: t.base!, pr: t.pr }, pastTimes(this.data.tasks, t)) +
         '\n\n' +
-        privatePrompt(this.settings.instructions('task', this.nameOf(t)), this.settings.instructions('reviewer', this.nameOf(t))),
+        privatePrompt(this.settings.instructions('task', this.nameOf(t)), this.settings.instructions('reviewer', this.nameOf(t))) +
+        (rules ? `\n\n${rules}` : ''),
+      contextFiles,
       env,
       first,
       pane: this.paneOf(t, made, env),

@@ -54,6 +54,8 @@ describe.skipIf(!browser)('backups under their role on Settings → Agents', () 
         'pi flags',
         'OpenCode flags',
         'Antigravity (agy) flags',
+        'Instruction files',
+        'Host rules file',
         'Backup',
         'Backup model',
         'Backup effort',

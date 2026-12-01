@@ -152,9 +152,9 @@ function writeScript(dir: string, name: string, text: string): string {
 }
 
 /** the settings file that makes one Claude Code record its hooks to `events`, and run its own shepherdr command without
- *  a prompt (`command`, this launch's; see own-commands.ts); returns its path. Starting over: what an earlier run
- *  recorded is gone. */
-export function hookSettings(dir: string, name: string, o: { command?: string; chat?: string; runtime?: string } = {}): { settings: string; events: string } {
+ *  a prompt (`command`, this launch's; see own-commands.ts); returns its path. `excludes`: instruction files it must not
+ *  load (its `claudeMdExcludes`, context-files.ts). Starting over: what an earlier run recorded is gone. */
+export function hookSettings(dir: string, name: string, o: { command?: string; chat?: string; runtime?: string; excludes?: string[] } = {}): { settings: string; events: string } {
   const runtime = o.runtime ?? process.execPath
   task.mkdirSync(dir, { recursive: true })
   const events = join(dir, `${name}.jsonl`)
@@ -178,7 +178,7 @@ export function hookSettings(dir: string, name: string, o: { command?: string; c
     hooks.PreToolUse = [...one, { matcher: 'Bash', hooks: [{ type: 'command', command: decider, timeout: 10 }] }]
   }
   const settings = join(dir, `${name}.settings.json`)
-  task.writeFileSync(settings, JSON.stringify({ hooks }, null, 2))
+  task.writeFileSync(settings, JSON.stringify({ hooks, ...(o.excludes?.length ? { claudeMdExcludes: o.excludes } : {}) }, null, 2))
   return { settings, events }
 }
 

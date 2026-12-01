@@ -98,6 +98,11 @@ export const EFFORTS = ['default', ...LEVELS]
 
 export { effortFor }
 
+/** which instruction files a task's agent reads (tasks.contextFiles): every one its CLI finds, or only the worktree's own and the
+ *  CLI's user-level ones (context-files.ts) */
+export const CONTEXT_FILES = ['all', 'worktree'] as const
+export type ContextFiles = (typeof CONTEXT_FILES)[number]
+
 /** the CLIs a brief's Review line may suggest for a task's review */
 export const REVIEWERS = ['Codex', 'Claude Code', 'pi', 'OpenCode', 'Antigravity']
 
@@ -447,6 +452,24 @@ export const CATALOG: Section[] = [
         text: true,
         hint: `Extra flags for ${FLAG_NAMES[kind]} when it runs a task, as you'd type them (e.g. ${kind === 'claude' ? '--advisor opus' : '--search'}): only flags that CLI really has, none Shepherdr sets itself. A task can set its own. Empty: the level above's; "none": no extra flags.`,
       })),
+      // which instruction files (AGENTS.md, CLAUDE.md) a task's agent reads, and the digest of the host's rules that may
+      // stand in for the folders above its worktree (context-files.ts, agents.ts)
+      {
+        group: 'Tasks',
+        label: 'Instruction files',
+        key: 'tasks.contextFiles',
+        value: 'all',
+        options: [...CONTEXT_FILES],
+        hint: "Which AGENTS.md and CLAUDE.md files a task's agent reads. All: every one its CLI finds, the worktree's own and those of the folders above it (your home folder's included). Worktree: the worktree's own, its CLI's user-level instructions and Shepherdr's task instructions, and nothing from the folders above. Claude Code and pi only: Codex and Antigravity never read above the repository, and OpenCode reads up to your home folder and has no way to stop it. Used at the next start or restart.",
+      },
+      {
+        group: 'Tasks',
+        label: 'Host rules file',
+        key: 'tasks.hostRules',
+        value: '',
+        text: true,
+        hint: 'With Worktree: the absolute path of a text file, read at each start, whose text is added to the instructions of a task agent on Claude Code or pi: a short digest of your own rules to stand in for the folders above its worktree. Empty or "none": nothing is added. A file that is missing or can\'t be read is logged and skipped.',
+      },
       // a backup takes over where a task's or a coordinator's agent can't go on (engine.ts cantGoOn, source.ts
       // cannotGoOn): the same CLI again on the backup's model and effort, keeping its session, or another CLI taking over
       // each takes over in turn: the 2nd where the 1st can't go on either, and so on
@@ -1405,6 +1428,17 @@ export class Settings {
     return cleanFlagsLine(kind, v)
   }
 
+  /** which instruction files a task's agent reads, for a space (none: this machine): all, unless it says worktree */
+  contextFiles(space?: string): ContextFiles {
+    return this.pick('tasks.contextFiles', space ? { space } : 'machine').value === 'worktree' ? 'worktree' : 'all'
+  }
+
+  /** the path of the host rules file for a space's task agents (none: this machine's); empty for no file */
+  hostRules(space?: string): string {
+    const v = this.pick('tasks.hostRules', space ? { space } : 'machine').value.trim()
+    return /^(none|off|default)$/i.test(v) ? '' : v
+  }
+
   /** the backup reviewer's CLI, model and effort, for a space (none: this machine), with what the coordinator set for one
    *  task on top (task add --set); nothing while it is off, so a brief's Reviewer line reads as it always has */
   reviewerBackup(space?: string, set: Values = {}): { kind: string; model?: string; effort?: string } | undefined {
@@ -1774,6 +1808,11 @@ export function refuse(key: string, value: string): string | undefined {
         return (e as Error).message
       }
     }
+  }
+  // the host rules file: an absolute path (or none), read where the agent runs, so no ~ or relative path means anything
+  if (key === 'tasks.hostRules') {
+    const v = value.trim()
+    if (v && !/^(none|off|default)$/i.test(v) && (!v.startsWith('/') || v.length > 4096 || v.includes('\0'))) return 'Write the absolute path of a text file (/home/you/host-rules.md), or none.'
   }
   if (key === 'opencode.models') {
     try {
