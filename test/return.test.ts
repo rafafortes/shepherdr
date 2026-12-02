@@ -50,6 +50,9 @@ beforeEach(() => {
   for (const o of src.returns.list()) src.returns.forget(o.role, o.space)
   src.engine.tasks.length = 0
   for (const k of Object.keys(src.agents.records)) delete src.agents.records[k]
+  // run-outs recorded by an earlier test do not leak into the next one's outNow() check
+  const runOuts = (src.usage as unknown as { data: { runOuts: unknown[] } }).data.runOuts
+  runOuts.length = 0
   src.engine.installed = () => true
   src.alert = ((a: { title: string; body: string }) => alerts.push(a)) as never
   src.returns.probe = async (h: { kind: string; model?: string }) => {
@@ -1854,6 +1857,220 @@ describe('every CLI Shepherdr can ask, as the primary that comes back', () => {
       }
     } finally {
       s.src.settings.set('task.agent', null, { space: s.p.name })
+      s.done()
+    }
+  })
+})
+
+describe('stale outage when Settings changes the primary model', () => {
+  test('switching OpenCode primary from blocked model A to model B clears stale allOut and lets a new cut-off on B recover without deadlocking on A', async () => {
+    const A = 'opencode/hy4-flash-free'
+    const B = 'opencode/iceman-free'
+    const { setModels, opencodeList } = await import('../server/live/models.ts')
+    setModels(
+      'opencode',
+      opencodeList(
+        [
+          { id: A, label: A, efforts: [] },
+          { id: B, label: B, efforts: [] },
+        ],
+        A,
+      ),
+    )
+    const s = await nightWorld('stale-opencode-ab', 4)
+    const out = (key: string) => (s.src as unknown as { outNow(k: string): { until?: string } | undefined }).outNow(key)
+    const status = s.src.agents.status
+    try {
+      expect(s.src.settings.set('task.agent', 'OpenCode', { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('task.model', A, { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('task.fallback', 'codex', { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('backup.watchReturn', 'go back', { space: s.p.name }).ok).toBe(true)
+
+      s.src.returns.note(
+        {
+          role: 'task',
+          space: s.p.name,
+          primary: { kind: 'opencode', model: A },
+          to: { kind: 'codex' },
+          why: 'out of allowance until tomorrow',
+          at: Date.now() - FIRST_WAIT * 2,
+        },
+        { allOut: true },
+      )
+      const next = task(s.p.name, 'opencode')
+      expect(s.src.engine.room(next.t)).toEqual({ why: 'models' })
+      expect(out('opencode.opencode/iceman-free')).toBeTruthy()
+
+      // switch directly in Settings (bypassing settingChanged) and block model A at 0
+      expect(s.src.settings.set('task.model', B, { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('models.maxAtOnce', 'opencode.opencode/hy4-flash-free=0', 'machine').ok).toBe(true)
+
+      // immediately, before watchReturns runs, the stale outage for A no longer blocks B or queued tasks
+      expect(s.src.engine.room(next.t)).toEqual({})
+      expect(out('opencode.opencode/iceman-free')).toBeUndefined()
+
+      // a task stuck on B alongside another task working cleanly on B
+      const stuck = s.cutOff('opencode', { agent: { kind: 'opencode', model: B } })
+      Object.assign(s.src.agents.records[stuck.key], { kind: 'opencode', model: B })
+      const busy = task(s.p.name, 'opencode')
+      Object.assign(busy.t, { worktree: s.p.path, branch: 'main', base: 'main', agent: { kind: 'opencode', model: B } })
+      Object.assign(s.src.agents.records[busy.key], { kind: 'opencode', model: B })
+      s.src.agents.status = ((k: string) => (k === busy.key ? 'working' : 'idle')) as never
+      expect(s.src.engine.noteStuck).toBeDefined()
+      s.src.engine.noteStuck?.(stuck.t, { kind: 'opencode', model: B }, 'connection dropped')
+
+      await s.src.watchReturns(later())
+      // stuck restarts on B (does not deadlock on blocked A), and no outage for A remains
+      expect(s.started.map((x) => [x.key, x.kind])).toEqual([[stuck.key, 'opencode']])
+      expect(s.src.agents.records[stuck.key]).toMatchObject({ kind: 'opencode', model: B })
+      const kept = s.src.returns.get('task', s.p.name)
+      expect(kept?.primary.model).not.toBe(A)
+      expect(kept).toMatchObject({ primary: { kind: 'opencode', model: B }, back: expect.any(Number) })
+    } finally {
+      s.src.agents.status = status
+      for (const k of ['task.agent', 'task.model', 'task.fallback', 'backup.watchReturn']) s.src.settings.set(k, null, { space: s.p.name })
+      s.src.settings.set('models.maxAtOnce', null, 'machine')
+      setModels('opencode', undefined)
+      s.done()
+    }
+  })
+
+  test('changing primary via setting or model-chain action forgets open outages immediately, and turning watchReturn off clears goingBack and held tasks', async () => {
+    const s = await nightWorld('stale-actions', 4)
+    try {
+      expect(s.src.settings.set('task.agent', 'claude', { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('coordinator.agent', 'claude', { space: s.p.name }).ok).toBe(true)
+
+      // setting action forgets task outage immediately (not marked back)
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'claude' }, to: { kind: 'codex' }, why: 'out of allowance', at: Date.now() })
+      expect(await s.src.act({ type: 'setting', place: s.key, key: 'task.agent', value: 'pi' })).toEqual({ ok: true })
+      expect(s.src.returns.get('task', s.p.name)).toBeUndefined()
+
+      // setting action forgets coordinator outage immediately (not marked back)
+      s.src.returns.note({ role: 'coordinator', space: s.p.name, primary: { kind: 'claude' }, to: { kind: 'codex' }, why: 'out of allowance', at: Date.now() })
+      expect(await s.src.act({ type: 'setting', place: s.key, key: 'coordinator.agent', value: 'pi' })).toEqual({ ok: true })
+      expect(s.src.returns.get('coordinator', s.p.name)).toBeUndefined()
+
+      // model-chain insert at 0 forgets open task outage immediately
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'pi' }, to: { kind: 'codex' }, why: 'out of allowance', at: Date.now() })
+      expect(await s.src.act({ type: 'model-chain', place: s.key, role: 'task', op: 'insert', at: 0, cli: 'claude' })).toEqual({ ok: true })
+      expect(s.src.returns.get('task', s.p.name)).toBeUndefined()
+
+      // backup.watchReturn = 'off' clears goingBack and releases held tasks
+      const stuck = s.cutOff('codex')
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'claude' }, to: { kind: 'codex' }, why: 'out of allowance', at: Date.now() }, { key: stuck.key, allOut: true })
+      ;(s.src as unknown as { refreshGoingBack(): void }).refreshGoingBack()
+      const next = task(s.p.name, 'claude')
+      expect(s.src.engine.goesBack?.(stuck.t)).toBe('model')
+      expect(s.src.engine.room(next.t)).toEqual({ why: 'models' })
+
+      expect(await s.src.act({ type: 'setting', place: s.key, key: 'backup.watchReturn', value: 'off' })).toEqual({ ok: true })
+      expect(s.src.engine.goesBack?.(stuck.t)).toBeUndefined()
+      expect(s.src.engine.room(next.t)).toEqual({})
+    } finally {
+      for (const k of [
+        'task.agent',
+        'task.model',
+        'task.effort',
+        'task.fallback',
+        'task.fallbackModel',
+        'task.fallbackEffort',
+        'task.fallback2',
+        'task.fallback2Model',
+        'task.fallback2Effort',
+        'coordinator.agent',
+        'backup.watchReturn',
+      ])
+        s.src.settings.set(k, null, { space: s.p.name })
+      s.done()
+    }
+  })
+
+  test('effort-only change keeps the outage and retargets primary.effort, while a different model replaces it cleanly', async () => {
+    const A = 'opencode/hy4-flash-free'
+    const B = 'opencode/iceman-free'
+    const { setModels, opencodeList } = await import('../server/live/models.ts')
+    setModels(
+      'opencode',
+      opencodeList(
+        [
+          { id: A, label: A, efforts: ['high', 'thinking'] },
+          { id: B, label: B, efforts: ['high', 'thinking'] },
+        ],
+        A,
+      ),
+    )
+    const s = await nightWorld('stale-effort', 4)
+    try {
+      expect(s.src.settings.set('task.agent', 'OpenCode', { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('task.model', A, { space: s.p.name }).ok).toBe(true)
+      expect(s.src.settings.set('task.effort', 'high', { space: s.p.name }).ok).toBe(true)
+
+      const t0 = Date.now() - 60_000
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'opencode', model: A, effort: 'high' }, to: { kind: 'codex' }, why: 'out of allowance', at: t0 }, { allOut: true })
+
+      // effort-only change via setting action keeps outage open and retargets primary.effort
+      expect(await s.src.act({ type: 'setting', place: s.key, key: 'task.effort', value: 'thinking' })).toEqual({ ok: true })
+      expect(s.src.returns.get('task', s.p.name)).toMatchObject({ primary: { kind: 'opencode', model: A, effort: 'thinking' }, allOut: true })
+
+      // direct settings.set of effort + noteStuck retargets primary.effort and updates lastCut
+      expect(s.src.settings.set('task.effort', 'high', { space: s.p.name }).ok).toBe(true)
+      const stuck = s.cutOff('opencode', { agent: { kind: 'opencode', model: A, effort: 'high' } })
+      Object.assign(s.src.agents.records[stuck.key], { kind: 'opencode', model: A, effort: 'high' })
+      expect(s.src.engine.noteStuck).toBeDefined()
+      s.src.engine.noteStuck?.(stuck.t, { kind: 'opencode', model: A, effort: 'high' }, 'connection dropped')
+      const afterCut = s.src.returns.get('task', s.p.name)
+      if (!afterCut?.lastCut) throw new Error('expected outage with lastCut')
+      expect(afterCut.primary).toEqual({ kind: 'opencode', model: A, effort: 'high' })
+      expect(afterCut.lastCut).toBeGreaterThan(t0)
+
+      // Returns.note() with same model + different effort merges into was with updated primary.effort
+      const t1 = afterCut.lastCut + 1_000
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'opencode', model: A, effort: 'thinking' }, to: { kind: 'codex' }, why: 'still out', at: t1 })
+      const merged = s.src.returns.get('task', s.p.name)
+      if (!merged) throw new Error('expected merged outage')
+      expect(merged).toMatchObject({ at: t0, lastCut: t1, allOut: true, primary: { kind: 'opencode', model: A, effort: 'thinking' } })
+
+      // Returns.note() with a different model replaces was cleanly without preserving stale primary or allOut
+      const t2 = t1 + 1_000
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'opencode', model: B, effort: 'high' }, to: { kind: 'codex' }, why: 'new model out', at: t2 })
+      const replaced = s.src.returns.get('task', s.p.name)
+      if (!replaced) throw new Error('expected replaced outage')
+      expect(replaced).toMatchObject({ at: t2, lastCut: t2, primary: { kind: 'opencode', model: B, effort: 'high' } })
+      expect(replaced.allOut).toBeUndefined()
+    } finally {
+      for (const k of ['task.agent', 'task.model', 'task.effort']) s.src.settings.set(k, null, { space: s.p.name })
+      setModels('opencode', undefined)
+      s.done()
+    }
+  })
+
+  test('each of the five supported CLIs clears room immediately and drops its stale outage when task.agent switches away', async () => {
+    const s = await space('stale-all-clis')
+    try {
+      const otherOf = (kind: string) => (kind === 'codex' ? 'claude' : 'codex')
+      for (const kind of ['claude', 'codex', 'pi', 'opencode', 'agy']) {
+        for (const o of s.src.returns.list()) s.src.returns.forget(o.role, o.space)
+        s.src.engine.tasks.length = 0
+        for (const k of Object.keys(s.src.agents.records)) delete s.src.agents.records[k]
+        asked.length = 0
+
+        const other = otherOf(kind)
+        expect(s.src.settings.set('task.agent', kind, { space: s.p.name }).ok).toBe(true)
+        expect(s.src.settings.set('task.fallback', other, { space: s.p.name }).ok).toBe(true)
+        s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind }, to: { kind: other }, why: 'out of allowance until 5pm', at: Date.now() - FIRST_WAIT * 2 }, { allOut: true })
+        const next = task(s.p.name, kind)
+        expect(s.src.engine.room(next.t)).toEqual({ why: 'models' })
+
+        // switching task.agent directly clears room immediately, and watchReturns drops the stale outage
+        expect(s.src.settings.set('task.agent', other, { space: s.p.name }).ok).toBe(true)
+        expect(s.src.engine.room(next.t)).toEqual({})
+        await s.src.watchReturns(later())
+        expect(s.src.returns.get('task', s.p.name)).toBeUndefined()
+        expect(asked).toEqual([])
+      }
+    } finally {
+      for (const k of ['task.agent', 'task.fallback']) s.src.settings.set(k, null, { space: s.p.name })
       s.done()
     }
   })

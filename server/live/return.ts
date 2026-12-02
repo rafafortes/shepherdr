@@ -11,10 +11,13 @@
 // asked once (source.ts returnPass).
 import { tmpdir } from 'node:os'
 import { readJson, writeJson } from '../store.ts'
-import { fitHarness, harnessWords, type Harness } from './restart.ts'
-import { CLI_NAME } from './settings.ts'
 import { agyHeadlessDir, agyModelId, headlessOutcome } from './agy.ts'
 import { agyIds } from './models.ts'
+import { fitHarness, type Harness, harnessWords, sameHarness } from './restart.ts'
+import { CLI_NAME } from './settings.ts'
+
+/** two harnesses name the same CLI and model (ignoring effort and extra flags) */
+export const sameModel = (a: Harness, b: Harness) => sameHarness({ kind: a.kind, model: a.model }, { kind: b.kind, model: b.model })
 
 /** the roles a backup takes over from: a task's agent, a space's coordinator, the reviewer a brief names (whose backup
  *  is the backup reviewer, reviewer.fallback) */
@@ -251,10 +254,14 @@ export class Returns {
     }
     // one more cut-off of an outage still open keeps its schedule: a night of cut-offs never puts its question off
     // again and again (one that answered or is over starts a new count). Its reset is the new takeover's own, given or
-    // not: the allowance it named is the one that came back, and a takeover of another kind has none
-    if (was && !was.back && !was.ok) {
+    // not: the allowance it named is the one that came back, and a takeover of another kind has none. Only an outage
+    // that is still about the model Settings name now: a change of primary model is a new count on the one that took
+    // over, and the stale one is forgotten (source.ts reconcileReturns)
+    if (was && !was.back && !was.ok && sameModel(was.primary, fresh.primary)) {
       this.data[keyOf(o.role, o.space)] = {
         ...was,
+        // only an effort or flags change may arrive here: keep the outage, on what Settings name now
+        primary: fresh.primary,
         to: fresh.to,
         why: o.why,
         lastCut: o.at,
