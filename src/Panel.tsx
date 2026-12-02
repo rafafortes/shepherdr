@@ -4,6 +4,7 @@
 import clsx from 'clsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from 'react'
 import {
+  act,
   agentChat,
   closeSheet,
   focusHere,
@@ -24,10 +25,30 @@ import {
   useUI,
   type PanelItem,
 } from './kernel.ts'
-import type { Task } from '@shared/types.ts'
+import type { RatingVote, Task } from '@shared/types.ts'
 import { tokens } from '../shared/quota-words.ts'
 import { Pushed } from './Stack.tsx'
-import { BackIcon, Head, ic, IconButton, Menu, MenuItem, MenuSeparator, MoreIcon, NarrowIcon, PanelIcon, PhoneTop, RoundButton, SidebarIcon, Small, SplitIcon, Who, WidenIcon, XIcon } from './ui.tsx'
+import {
+  BackIcon,
+  Head,
+  ic,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  MoreIcon,
+  NarrowIcon,
+  PanelIcon,
+  PhoneTop,
+  RoundButton,
+  SidebarIcon,
+  Small,
+  SplitIcon,
+  Tab,
+  Who,
+  WidenIcon,
+  XIcon,
+} from './ui.tsx'
 
 /** the item to show: the one picked, else the first */
 function itemOf(id: string | null): PanelItem | undefined {
@@ -116,9 +137,48 @@ export function TaskPanel({ task }: { task: Task }) {
             {task.usage.cost !== undefined ? ` · ≈ $${task.usage.cost.toFixed(2)} estimate` : ''}
           </Small>
         ) : null}
+        {task.status === 'done' ? <RateBar task={task} /> : null}
         <ItemBody key={item.id} item={item} task={task} chatKey={g.chat} />
       </div>
     </>
+  )
+}
+
+/** what a finished task's work was like, as the human sees it: the finest signal a model has (eval-ledger.ts) */
+const TAGS: [string, string][] = [
+  ['clean-code', 'Clean code'],
+  ['followed-brief', 'Followed brief'],
+  ['burned-rounds', 'Burned rounds'],
+  ['hallucinated', 'Hallucinated'],
+]
+
+/** a finished task's rating, under its model usage: Good or Bad, then the tags a vote can carry. A click on the vote it
+ *  already has clears it, and its tags with it; a tag toggles on the vote the task has */
+function RateBar({ task }: { task: Task }) {
+  const rating = task.rating
+  const send = (vote: RatingVote | null, tags = rating?.tags ?? []) => void act({ type: 'task-rate', id: task.id, vote, tags }).catch(() => undefined)
+  const vote = (v: RatingVote) => send(rating?.vote === v ? null : v)
+  const tag = (t: string) => {
+    const list = rating?.tags ?? []
+    send(rating?.vote ?? 'up', list.includes(t) ? list.filter((x) => x !== t) : [...list, t])
+  }
+  return (
+    <fieldset aria-label="Rate this task" className="m-0 flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0 px-3 pt-2">
+      <Small className="text-fg3">Rate it</Small>
+      <Tab on={rating?.vote === 'up'} aria-label="Good" onClick={() => vote('up')}>
+        Good
+      </Tab>
+      <Tab on={rating?.vote === 'down'} aria-label="Bad" onClick={() => vote('down')}>
+        Bad
+      </Tab>
+      {rating?.vote
+        ? TAGS.map(([t, words]) => (
+            <Tab key={t} on={rating.tags?.includes(t) ?? false} onClick={() => tag(t)}>
+              {words}
+            </Tab>
+          ))
+        : null}
+    </fieldset>
   )
 }
 

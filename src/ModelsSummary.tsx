@@ -177,7 +177,12 @@ export default function ModelsSummary({
   const now = useClock()
   return (
     <section aria-label="Summary" className="flex w-full flex-col gap-4 pt-2">
-      <h2 className="font-medium">Summary</h2>
+      <div className="flex items-center gap-2">
+        <h2 className="font-medium">Summary</h2>
+        <Ghost onClick={() => openPage('Ranking', 'all')} className="text-accent">
+          View ranking
+        </Ghost>
+      </div>
       <Warnings list={s.warnings} go={go} />
       {extra}
       {s.spaces?.length ? <SpaceUsage spaces={s.spaces} /> : null}

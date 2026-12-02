@@ -37,9 +37,10 @@ import {
   ic,
 } from './ui.tsx'
 
-/** the two heavy page bodies, brought in only when their page is opened */
+/** the three heavy page bodies, brought in only when their page is opened */
 export const ModelsPage = lazy(() => import('./ModelsPage.tsx'))
 export const LimitsPage = lazy(() => import('./LimitsPage.tsx'))
+export const RankingPage = lazy(() => import('./RankingPage.tsx'))
 
 /** a setting's word as the screen says it: "Off", "On its own", "2 rounds"; a name like claude-haiku-5-5 as it is */
 export const shown = (v: string) => (v === 'xhigh' ? 'Extra high' : /^[a-z][a-z ,]*$/.test(v) ? v.charAt(0).toUpperCase() + v.slice(1) : v)
@@ -596,6 +597,15 @@ export const LIMITS: Page = {
   View: LimitsPage,
 }
 
+/** Settings → Ranking: how the models that ran finished tasks rank (RankingPage.tsx), beside Models and Limits */
+export const RANKING: Page = {
+  name: 'Ranking',
+  about: 'Model evaluation and ranking from finished tasks, reviews, merge gates, reliability and usage. Click a header to sort, or expand a row for details.',
+  rows: [],
+  matrix: true,
+  View: RankingPage,
+}
+
 export const LOOKS: Record<Appearance, { label: string; hint?: string }> = {
   system: { label: 'System', hint: "Light or dark, as this device's own setting is" },
   light: { label: 'Light' },
@@ -621,6 +631,7 @@ export const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   Machines: MachineIcon,
   Models: ModelIcon,
   Limits: PlanIcon,
+  Ranking: ModelIcon,
   Secrets: KeyIcon,
 }
 
@@ -698,10 +709,10 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
           : x,
     )
   const own = registry.settingsPages.filter((x) => x.when(ui)).map(({ name, about, Icon, View }): Page => ({ name, about, Icon, View, device: true, rows: [] }))
-  // the Models table comes right after Agents, the settings it is the one table of
+  // the Models table comes right after Agents, the settings it is the one table of; Limits and Ranking follow it
   const running = scoped.filter((x) => !x.told)
   const agents = running.findIndex((x) => x.name === 'Agents')
-  const runs = agents < 0 ? [...running, MODELS, LIMITS] : [...running.slice(0, agents + 1), MODELS, LIMITS, ...running.slice(agents + 1)]
+  const runs = agents < 0 ? [...running, MODELS, LIMITS, RANKING] : [...running.slice(0, agents + 1), MODELS, LIMITS, RANKING, ...running.slice(agents + 1)]
   return [
     { name: 'What agents are told', pages: scoped.filter((x) => x.told) },
     // what is one for all (alerts and voice) runs Shepherdr too, whatever level is picked: its page says so
