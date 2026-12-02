@@ -2074,4 +2074,22 @@ describe('stale outage when Settings changes the primary model', () => {
       s.done()
     }
   })
+
+  test('goBack() restarts a cut-off task with stale held.takeover, clears t.held, and shows work when working', async () => {
+    const s = await nightWorld('goback-clears-held', 4)
+    try {
+      const a = s.cutOff('codex')
+      a.t.held = { why: 'model', since: Date.now() - 1000, takeover: { why: 'out of allowance', step: 0 } }
+      expect(s.src.engine.statusOf(a.t)).toBe('queued')
+      s.src.returns.note({ role: 'task', space: s.p.name, primary: { kind: 'claude' }, to: { kind: 'codex' }, why: 'out of allowance until tomorrow', at: Date.now() - FIRST_WAIT * 2 })
+
+      await s.src.watchReturns(later())
+      expect(s.started.map((x) => x.key)).toEqual([a.key])
+      expect(a.t.held).toBeUndefined()
+      s.src.agents.status = ((k: string) => (k === a.key ? 'working' : 'idle')) as never
+      expect(s.src.engine.statusOf(a.t)).toBe('work')
+    } finally {
+      s.done()
+    }
+  })
 })

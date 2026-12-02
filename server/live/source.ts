@@ -2743,6 +2743,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const changed = await switchLive(io, to.kind, from, to, names)
     // proof first, record second: nothing moves if the chat did not report the new model and effort
     this.agents.switched(key, changed)
+    if (x.t) this.engine.switched(x.t.id)
     const picked = changed.model ? findModel(to.kind, changed.model) : undefined
     if (picked) rememberModel(to.kind, picked.id)
     this.emit('snapshot')

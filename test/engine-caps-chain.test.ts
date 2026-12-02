@@ -3,7 +3,7 @@
 // first of them to free up. A cut-off's takeover skips full backups and waits for one with room. Leases count toward the
 // caps like runs, and a space's own sub-limit sits inside the machine's total.
 import { describe, expect, test } from 'bun:test'
-import { repo, until, world } from './engine-world.ts'
+import { Engine, fakeHerdr, placeId, repo, sh, until, world, writeJson } from './engine-world.ts'
 
 const SPARK = 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold'
 /** the key pi's model runs under */
@@ -234,5 +234,101 @@ describe("a space's own sub-limit sits inside the machine's total", () => {
     expect(b1.held?.why).toBe('model')
     expect(w.engine.subOf(b1)).toBe('Waiting: pi · spark 1/1')
     expect(a.t.id).toBeTruthy()
+  })
+})
+
+describe('stale t.held never leaves an active or ready task stuck queued', () => {
+  test('restart clears held.takeover and held.go across all five supported CLIs', async () => {
+    for (const kind of ['claude', 'codex', 'pi', 'opencode', 'agy'] as const) {
+      const w = fresh('codex=1')
+      const dir = repo()
+      const s1 = await running(w, dir, `restart-takeover-${kind}`, `Takeover ${kind}`)
+      const busy = add(w, s1.p, `Busy ${kind}`, 'gpt-5.5', undefined, 'codex')
+      await until(() => startedOn(w, busy.id))
+      await w.engine.cantGoOn(s1.t.id, 'out of allowance', false)
+      expect(s1.t.held?.takeover).toBeDefined()
+
+      expect(w.settings.set('models.maxAtOnce', 'off', 'all').ok).toBe(true)
+      await w.engine.restart(s1.t.id, { kind })
+      expect(s1.t.held).toBeUndefined()
+      w.agentIs(s1.key, 'working')
+      expect(w.engine.statusOf(s1.t)).toBe('work')
+
+      const s2 = await running(w, dir, `restart-go-${kind}`, `Go ${kind}`)
+      s2.t.held = { why: 'model', since: Date.now() - 1000, go: 'Go: blocker merged' }
+      await w.engine.restart(s2.t.id, { kind })
+      expect(s2.t.held).toBeUndefined()
+      w.agentIs(s2.key, 'working')
+      expect(w.engine.statusOf(s2.t)).toBe('work')
+    }
+  })
+
+  test('done() clears a stale t.held so statusOf becomes ready', async () => {
+    const w = fresh('off')
+    const dir = repo()
+    const s1 = await running(w, dir, 'ready-held', 'ReadyHeld')
+    if (s1.t.worktree) sh('echo x > x.txt && git add -A && git commit -qm change', s1.t.worktree)
+    s1.t.held = { why: 'model', since: Date.now() - 1000, takeover: { why: 'out', step: 0 } }
+    expect(w.engine.statusOf(s1.t)).toBe('queued')
+    await w.engine.done(s1.t.id, 'Done')
+    expect(s1.t.held).toBeUndefined()
+    w.agentIs(s1.key, 'idle')
+    expect(w.engine.statusOf(s1.t)).toBe('ready')
+  })
+
+  test('agentStatus() working clears stale held.takeover but preserves held.go', async () => {
+    const w = fresh('off')
+    const dir = repo()
+    const s1 = await running(w, dir, 'status-takeover', 'TakeoverStatus')
+    s1.t.held = { why: 'model', since: Date.now() - 1000, takeover: { why: 'out', step: 0 } }
+    w.agentIs(s1.key, 'working')
+    expect(s1.t.held).toBeUndefined()
+    expect(w.engine.statusOf(s1.t)).toBe('work')
+
+    const s2 = await running(w, dir, 'status-go', 'GoStatus')
+    w.settings.set('machine.maxTasks', '0', 'machine')
+    s2.t.held = { why: 'model', since: Date.now() - 1000, go: 'Go: blocker merged' }
+    w.agentIs(s2.key, 'working')
+    expect(s2.t.held?.go).toBe('Go: blocker merged')
+    expect(w.engine.statusOf(s2.t)).toBe('queued')
+  })
+
+  test('startup constructor heals stale t.held and preserves live holds', async () => {
+    const w = fresh('off')
+    const p = await w.places.add(repo(), 'startup-heal')
+    const now = Date.now()
+    const baseTask = {
+      project: placeId.space(p.name),
+      base: 'main',
+      desc: 'Test task',
+      by: 'test',
+      created: now - 10_000,
+      updated: now - 10_000,
+    }
+    writeJson('tasks.json', {
+      next: { [p.key]: 5 },
+      tasks: [
+        { ...baseTask, id: `${p.key}-1`, n: 1, title: 'Restarted', told: 'work', worktree: '/tmp/wt-1', held: { why: 'model', since: now - 5_000, takeover: { why: 'out', step: 0 } } },
+        { ...baseTask, id: `${p.key}-2`, n: 2, title: 'Reported', told: 'work', worktree: '/tmp/wt-2', reported: true, held: { why: 'model', since: now - 1_000, takeover: { why: 'out', step: 0 } } },
+        { ...baseTask, id: `${p.key}-3`, n: 3, title: 'Still held', told: 'work', worktree: '/tmp/wt-3', held: { why: 'model', since: now - 1_000, takeover: { why: 'out', step: 0 } } },
+        { ...baseTask, id: `${p.key}-4`, n: 4, title: 'Unstarted', told: 'queued', held: { why: 'slots', since: now - 5_000 } },
+      ],
+    })
+    const records: Record<string, { started: number }> = {
+      [`${p.key}-1/Agent`]: { started: now - 1_000 },
+      [`${p.key}-2/Agent`]: { started: now - 5_000 },
+      [`${p.key}-3/Agent`]: { started: now - 5_000 },
+    }
+    const stubAgents = { record: (k: string) => records[k], status: () => 'idle', waiting: () => [], prune: () => undefined }
+    const stubChats = { openCard: () => undefined, openQuestion: () => undefined, menu: () => undefined, startMenuUp: () => false, unseen: () => [] }
+    const e = new Engine(stubAgents as never, stubChats as never, w.places, w.settings, fakeHerdr().h as never)
+    try {
+      expect(e.task(`${p.key}-1`)?.held).toBeUndefined()
+      expect(e.task(`${p.key}-2`)?.held).toBeUndefined()
+      expect(e.task(`${p.key}-3`)?.held).toMatchObject({ why: 'model', takeover: { why: 'out', step: 0 } })
+      expect(e.task(`${p.key}-4`)?.held).toMatchObject({ why: 'slots' })
+    } finally {
+      e.stop()
+    }
   })
 })

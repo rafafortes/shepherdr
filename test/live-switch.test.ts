@@ -4,6 +4,9 @@ import { describe, expect, test } from 'bun:test'
 import { DemoWorld } from '../server/demo/world.ts'
 import { VM } from '../server/demo/data.ts'
 import { Agents } from '../server/live/agents.ts'
+import { LiveSource } from '../server/live/source.ts'
+import { placeId } from '../server/live/places.ts'
+import { tmp } from './tmp.ts'
 import {
   CLAUDE_SETTINGS,
   claudeRestore,
@@ -450,5 +453,65 @@ describe('a CLI with no switch', () => {
     const t = new FakeTerm()
     expect(await switchLive(t.io, 'claude', { kind: 'claude', model: 'x' }, { kind: 'claude', model: 'x' })).toEqual({})
     expect(t.sent).toEqual([])
+  })
+})
+
+describe('liveSwitch clears held.takeover on the task', () => {
+  test('a live model switch clears held.takeover via engine.switched(id) and leaves held.go untouched', async () => {
+    const src = new LiveSource()
+    try {
+      const dir = tmp('ls-held')
+      const { execSync } = await import('node:child_process')
+      execSync('git init -q -b main && git config user.email t@t && git config user.name T && echo hi > README.md && git add -A && git commit -qm init', { cwd: dir, shell: '/bin/sh' })
+      const p = await src.places.add(dir, 'ls-held')
+      src.engine.installed = () => true
+      const makeTask = (n: number, held: { why: 'model'; since: number; takeover?: { why: string; step: number }; go?: string }) => {
+        const id = `LS-${n}`
+        const key = `${id}/Agent`
+        src.engine.tasks.push({
+          id,
+          n,
+          project: placeId.space(p.name),
+          base: 'main',
+          title: `Task ${n}`,
+          desc: 'Desc',
+          by: 'test',
+          created: Date.now(),
+          updated: Date.now(),
+          told: 'work',
+          worktree: dir,
+          agent: { kind: 'claude', model: 'claude-opus-5-5', effort: 'high' },
+          held,
+        } as never)
+        src.agents.records[key] = { key, name: id, kind: 'claude', cwd: dir, workspace: p.name, logs: [], started: Date.now(), model: 'claude-opus-5-5', effort: 'high' } as never
+        return { id, key }
+      }
+      const statusBefore = src.agents.status
+      src.agents.status = (() => 'idle') as never
+      const liveSwitch = (key: string, pick: unknown, io: SwitchIO) => (src as unknown as { liveSwitch: (k: string, p: unknown, io?: SwitchIO) => Promise<unknown> }).liveSwitch(key, pick, io)
+      try {
+        const t1 = makeTask(1, { why: 'model', since: Date.now() - 1000, takeover: { why: 'out', step: 0 } })
+        const term1 = new FakeTerm()
+        term1.onSend = (text, t) => {
+          if (text.startsWith('/model')) t.chatState.model = 'claude-sonnet-5-5'
+          if (text.startsWith('/effort')) t.chatState.effort = 'low'
+        }
+        await liveSwitch(t1.key, { kind: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }, term1.io)
+        expect(src.engine.task(t1.id)?.held).toBeUndefined()
+
+        const t2 = makeTask(2, { why: 'model', since: Date.now() - 1000, go: 'Go: blocker merged' })
+        const term2 = new FakeTerm()
+        term2.onSend = (text, t) => {
+          if (text.startsWith('/model')) t.chatState.model = 'claude-sonnet-5-5'
+          if (text.startsWith('/effort')) t.chatState.effort = 'low'
+        }
+        await liveSwitch(t2.key, { kind: 'claude', model: 'claude-sonnet-5-5', effort: 'low' }, term2.io)
+        expect(src.engine.task(t2.id)?.held?.go).toBe('Go: blocker merged')
+      } finally {
+        src.agents.status = statusBefore
+      }
+    } finally {
+      src.stop()
+    }
   })
 })

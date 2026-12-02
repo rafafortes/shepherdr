@@ -1158,6 +1158,11 @@ export class Engine extends Emitter<Events> {
       if (typeof t.after === 'string') delete t.after
       // from when the Watcher put what a task asks in a few words
       delete (t as { gist?: unknown }).gist
+      // a hold older than the agent's latest launch (or on a task that already reported ready) is stale from before restart cleared held
+      if (t.held && !ended(t as TaskRec) && (t.reported || (this.agents.record(this.key(t as TaskRec))?.started ?? 0) > t.held.since)) {
+        t.held = undefined
+        snapped = true
+      }
     }
     if (snapped) this.save()
     queueMicrotask(() => {
@@ -3554,6 +3559,7 @@ export class Engine extends Emitter<Events> {
       }
       await this.launch(t, undefined, undefined, { ...h, model: h.model ?? '', effort: h.effort ?? '' }, first)
       // a pause or a stop is over: it carries on; and it is no start on a backup by the caps any more
+      t.held = undefined
       t.onBackup = undefined
       t.stopped = undefined
       t.paused = undefined
@@ -3571,6 +3577,15 @@ export class Engine extends Emitter<Events> {
       this.settle(t)
     }
     return words
+  }
+
+  /** a task switched model live: a backup takeover wait from the old model is over */
+  switched(id: string) {
+    const t = this.task(id)
+    if (!t?.held?.takeover) return
+    t.held = undefined
+    this.saveNow()
+    this.settle(t)
   }
 
   /** its agent works and its brief has gone in: it is at work on it, no longer To do */
@@ -4627,6 +4642,7 @@ export class Engine extends Emitter<Events> {
     if (facts) t.facts = facts
     t.reported = true
     t.reportedAt ??= Date.now()
+    t.held = undefined
     t.landing = undefined
     t.going = undefined
     // news on its pull request from now on is told to it
@@ -6218,6 +6234,10 @@ export class Engine extends Emitter<Events> {
     if (st === 'working') {
       this.started(key)
       if (t.going) t.going = undefined
+      if (t.held?.takeover && !this.handing.has(t.id)) {
+        t.held = undefined
+        this.saveSoon()
+      }
     }
     // paused, it stopped; at work again on its own after that, it isn't paused any more
     if (t.paused && st !== 'working') t.paused = 'idle'
