@@ -12,7 +12,8 @@ import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
 import { placeOrder } from '../../shared/space-order.ts'
-import { type Action, type Alert, doneNewestFirst, type Peer, type Place, type RestartInfo, ROW_MAX, STATUS_MAX } from '../../shared/types.ts'
+import { type Action, type Alert, doneNewestFirst, type ModelRanking, type Peer, type Place, type RankingQuery, type RestartInfo, ROW_MAX, STATUS_MAX, type TaskRating } from '../../shared/types.ts'
+import { took } from '../../shared/activity.ts'
 import { startsWords, whenFrom } from '../../shared/when.ts'
 import { parseHosts, refusedHosts } from '../hosts.ts'
 import { has } from '../plugins.ts'
@@ -43,6 +44,7 @@ import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
 import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf } from './models.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
+import { keyWords } from './models-summary.ts'
 import { asMode, HOST, NAME, type Places, placeId, type Space, shortId } from './places.ts'
 import { type ProfileSchedules, scheduleRows, scheduleWords } from './profile-schedule.ts'
 import { type Change, changeWords, PROFILES_ON_MAIN, type Profiles, previewWords, waitingPicks } from './profiles.ts'
@@ -92,6 +94,7 @@ export class CliCommands {
   declare keeperOf: (a: ArtifactRec) => string
   declare levelOf: (id: string) => Level
   declare matrixSpaces: () => { key: string; name: string }[]
+  declare modelRanking: (query?: RankingQuery) => ModelRanking
   declare onPeer: <T>(l: unknown, path: string, init?: RequestInit) => Promise<T>
   declare orphansFound: Finding[]
   declare peerOf: (p: FromAgent) => Peer
@@ -124,6 +127,34 @@ export class CliCommands {
       const t = key.includes('/') ? this.engine.task(key.split('/')[0]) : undefined
       return !t || !ended(t)
     }).length
+  }
+
+  /** the ranking a command asks for: its window, space, role, preset and sample floor, as the flags say */
+  private rankingQuery(p: Parsed): RankingQuery {
+    const numeric = (flag: string): number | undefined => {
+      const raw = one(p, flag)
+      if (raw === undefined) return undefined
+      const n = Number.parseFloat(raw)
+      if (!Number.isFinite(n) || n < 0) throw new Error(`--${flag} takes a positive number, not "${raw}".`)
+      return n
+    }
+    const role = one(p, 'role')
+    if (role !== undefined && role !== 'task' && role !== 'reviewer') throw new Error(`--role takes task or reviewer, not "${role}".`)
+    const preset = one(p, 'preset')
+    const presets = ['balanced', 'quality', 'reliability', 'efficiency', 'custom']
+    if (preset !== undefined && !presets.includes(preset)) throw new Error(`--preset takes ${presets.join(', ')}, not "${preset}".`)
+    const days = numeric('days')
+    const minSample = numeric('min')
+    const space = one(p, 'space')
+    return {
+      ...(days !== undefined ? { days } : {}),
+      ...(space ? { space } : {}),
+      ...(role === 'task' || role === 'reviewer' ? { role } : {}),
+      ...(preset ? { preset: preset as RankingQuery['preset'] } : {}),
+      ...(p.flags.has('all') ? { cleanOnly: false } : {}),
+      ...(p.flags.has('by-effort') ? { byEffort: true } : {}),
+      ...(minSample !== undefined ? { minSample } : {}),
+    }
   }
 
   /** the space a command runs for: --space, its coordinator's, its task's, or the one its folder is in */
@@ -820,6 +851,10 @@ export class CliCommands {
       case 'profile':
         return this.profileCommand(a1, rest, p)
       case 'models': {
+        if (a1 === 'rank') {
+          const ranking = this.modelRanking(this.rankingQuery(p))
+          return p.flags.has('json') ? JSON.stringify(ranking, null, 2) : rankingTable(ranking)
+        }
         if (p.flags.has('check')) {
           const { warnings, compared } = checkModelTable()
           if (!compared.length)
@@ -1308,6 +1343,23 @@ export class CliCommands {
   }
 
   private async taskCommand(sub: string | undefined, rest: string[], p: Parsed, ctx: { chat?: string; cwd?: string; local?: boolean }) {
+    // what the human says of a finished task's work: the rating Settings → Models → Ranking weighs
+    if (sub === 'rate') {
+      const [id, said] = rest
+      if (!id || !said) throw new Error('shepherdr task rate <id> <up|down|clear> [--tag TAG] [--note TEXT]')
+      const vote = said === 'clear' ? null : said === 'up' || said === 'down' ? said : undefined
+      if (vote === undefined) throw new Error(`Rate a task up or down, or clear its rating: not "${said}".`)
+      // --tag may repeat, and each one may name several tags at once
+      const tags = (p.opts.tag ?? [])
+        .flatMap((t) => t.split(','))
+        .map((t) => t.trim())
+        .filter(Boolean)
+      const note = one(p, 'note')
+      const r = (await this.act({ type: 'task-rate', id, vote, ...(tags.length ? { tags } : {}), ...(note ? { note } : {}) })) as { ok?: boolean; error?: string; rating?: TaskRating }
+      if (r.ok === false) throw new Error(r.error ?? `Could not rate ${id}.`)
+      const what = vote === null ? 'is cleared' : `is rated ${vote}`
+      return `${id}'s rating ${what}.${tags.length ? ` Tags: ${tags.join(', ')}.` : ''}`
+    }
     if (sub === 'add') {
       if (!rest[0]?.trim()) throw new Error('shepherdr task add "<title>" --desc "<the whole brief>"')
       if (p.flags.has('after')) throw new Error('--after needs the tasks it waits for: --after SHE-12,SHE-13')
@@ -1817,6 +1869,42 @@ async function mainCli(args: string[]): Promise<{ out: string; code: number }> {
 }
 
 /** Preserve all task options when a helper asks for a task on another machine. */
+/** a row's number in words, or an en dash when nothing recorded can say it */
+const numberCell = (n: number | null, render: (n: number) => string) => (n === null ? '–' : render(n))
+/** a share as a whole percent */
+const shareCell = (share: number | null) => numberCell(share, (n) => `${Math.round(n * 100)}%`)
+/** tokens in thousands, at most one decimal: 180000 is "180k" */
+const tokensCell = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
+
+/**
+ * `shepherdr models rank`: one line a model, its rank, its score and the numbers behind it. A row with too few tasks keeps
+ * its numbers and loses its rank, which is the last column's word (low-sample).
+ */
+function rankingTable(ranking: ModelRanking): string {
+  const columns = ['#', 'Model', 'Score', 'N', 'Merge', 'Review', 'Gate', 'Stab', 'Time', 'Tokens', 'Signal']
+  const rows = ranking.rows.map((r) => [
+    r.rank === null ? '–' : String(r.rank),
+    keyWords(r.key) + (r.effort ? ` · ${r.effort}` : ''),
+    numberCell(r.score, (n) => n.toFixed(1)),
+    String(r.tasks),
+    shareCell(r.mergeRate),
+    numberCell(r.avgRounds, (n) => n.toFixed(1)),
+    shareCell(r.gatePassRate),
+    numberCell(r.subScores.stability, (n) => String(Math.round(n))),
+    numberCell(r.medianActiveMs, (n) => took(n, false)),
+    numberCell(r.medianTokens, tokensCell),
+    r.signal,
+  ])
+  const widths = columns.map((c, i) => Math.max(c.length, ...rows.map((row) => row[i]?.length ?? 0)))
+  const line = (cells: string[]) => cells.map((c, i) => (i === 1 ? c.padEnd(widths[i] ?? 0) : c.padStart(widths[i] ?? 0))).join('  ')
+  const roles = `${ranking.query.role === 'reviewer' ? 'reviewers' : 'tasks'}, ${ranking.query.preset}, ${ranking.query.days === null ? 'all time' : `${ranking.query.days} days`}${ranking.query.space ? `, ${ranking.query.space}` : ''}${ranking.query.cleanOnly ? ', clean only' : ''}`
+  const head = `${ranking.rows.length} model${ranking.rows.length === 1 ? '' : 's'} of ${ranking.totalTasks} finished ${ranking.totalTasks === 1 ? 'task' : 'tasks'} (${roles}):`
+  return `${[head, line(columns), ...rows.map((row) => line(row)), ''].join('\n')}weights: ${WEIGHT_WORDS(ranking)}`
+}
+
+/** the weights a ranking used, as the last line of its table says them */
+const WEIGHT_WORDS = (ranking: ModelRanking) => (['delivery', 'quality', 'gate', 'stability', 'efficiency'] as const).map((k) => `${k} ${ranking.weights[k]}`).join(', ')
+
 function taskAddArgs(rest: string[], p: Parsed, space?: string): string[] {
   return [
     'task',

@@ -1167,8 +1167,8 @@ describe('--json on the list and show commands', () => {
 
   test('help documents --json exactly on the verbs that take it', () => {
     const lines = HELP.split('\n').filter((l) => l.includes('--json'))
-    expect(lines.length).toBe(8)
-    for (const verb of ['task list', 'task show', 'space list', 'automation list', 'artifact list', 'profile list', 'models', 'status'])
+    expect(lines.length).toBe(9)
+    for (const verb of ['task list', 'task show', 'space list', 'automation list', 'artifact list', 'profile list', 'models', 'models rank', 'status'])
       expect(lines.some((l) => l.includes(`shepherdr ${verb}`))).toBe(true)
     expect(lines.some((l) => l.includes('doctor'))).toBe(false)
   })

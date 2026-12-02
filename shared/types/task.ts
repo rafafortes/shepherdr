@@ -1,6 +1,6 @@
 // The task view model: a task, its agent, what that agent runs on and what it last reported. shared/types.ts re-exports
 // these, and stays the one file every module imports the view model from (audit 2026-11-18, MAINT-04).
-import type { Status, UsageTotals } from '../types.ts'
+import type { Status, TaskRating, UsageTotals } from '../types.ts'
 
 /** What a task's agent last reported of its job (shepherdr status): a status line, how far through it is, the minutes left. */
 export interface Report {
@@ -101,4 +101,6 @@ export interface Task {
   pinned?: number
   /** the shared browser (the browser plugin), for a task not merged: whether it works on its machine, and if not why */
   browser?: { ready: boolean; hint?: string }
+  /** what the human said of its work, once it was merged or closed: Settings → Models → Ranking weighs it (eval-ledger.ts) */
+  rating?: TaskRating
 }

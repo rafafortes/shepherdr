@@ -20,6 +20,8 @@ import {
   type LimitsQueue,
   type Machine,
   type Message,
+  type ModelRanking,
+  type RankingQuery,
   type Need,
   type Place,
   type Snapshot,
@@ -61,6 +63,8 @@ import { modelsMatrix } from '../live/models-matrix.ts'
 import { keyOf, modelsSummary, type LiveAgent, type TaskFact } from '../live/models-summary.ts'
 import { entryPatterns, knownOf, limitsView, type HeldFact } from '../live/limits-view.ts'
 import { providerOf } from '../live/usage-ledger.ts'
+import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
+import { computeModelRanking } from '../live/model-ranking.ts'
 import { demoQuota, demoUsage } from './usage.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { Profiles, ProfileStore, type Site } from '../live/profiles.ts'
@@ -93,6 +97,95 @@ function demoPath(path: string) {
 // as live: other CLIs change model and effort only in their own pickers
 const OTHER_CONTROLS = () => ({ models: [], model: 0, efforts: [], effort: 0 })
 
+const DAY = 86_400_000
+const HOUR = 3_600_000
+
+/**
+ * The demo's finished tasks, as the evaluation ledger keeps them: the five CLIs on two or more spaces each, with the
+ * takeovers, stalls, gate refusals and lost review rounds a ranking is for, and the human's ratings of a few of them.
+ * The ids of two of them are the demo's own done tasks (GTM-12, GTM-9), so a rating given in Settings → Models → Ranking
+ * shows on their rows too.
+ */
+function demoEvalRecords(now: number): EvalTaskRecord[] {
+  const out: EvalTaskRecord[] = []
+  const models: { key: string; spaces: [string, string]; n: number; effort?: string; cost?: number; tokens: number; turns: number }[] = [
+    { key: 'claude/claude-opus-5-5', spaces: ['gtm', 'herdr-projects'], n: 9, effort: 'high', tokens: 180_000, turns: 1 },
+    { key: 'codex/gpt-6-sol', spaces: ['herdr-projects', 'gtm'], n: 7, effort: 'medium', tokens: 120_000, turns: 2 },
+    { key: 'pi.spark/qwen3.8-flash-next', spaces: ['lilla-varlden', 'gtm'], n: 6, effort: 'low', cost: 0.02, tokens: 90_000, turns: 3 },
+    { key: 'opencode.opencode-go/deepseek-v4.1-flash', spaces: ['herdr-projects', 'lilla-varlden'], n: 5, effort: 'medium', cost: 0.01, tokens: 70_000, turns: 2 },
+    { key: 'agy/gemini-3.8-flash', spaces: ['gtm', 'lilla-varlden'], n: 5, tokens: 60_000, turns: 4 },
+  ]
+  const reviewers = models.map((m) => m.key)
+  let n = 0
+  for (const m of models) {
+    for (let i = 0; i < m.n; i++) {
+      const merged = i % 4 !== 3
+      const reviews = merged ? 1 + (i % 3) : 0
+      const doneAt = now - (i + 1) * DAY - (n % 7) * HOUR
+      const space = m.spaces[i % 2] ?? m.spaces[0] ?? 'gtm'
+      const reviewer = reviewers[(models.indexOf(m) + 1 + i) % reviewers.length] ?? m.key
+      const rating = i % 3 === 0 ? { vote: 'up' as const, ...(i === 0 ? { tags: ['tests'] } : {}) } : i % 5 === 4 ? { vote: 'down' as const, tags: ['scope'] } : undefined
+      const switched = i % 5 === 0
+      const id = m.key.startsWith('claude') && i === 0 ? 'GTM-12' : m.key.startsWith('agy') && i === 0 ? 'GTM-9' : `DEMO-${n + 30}`
+      out.push({
+        id,
+        title: i % 2 ? 'Fix the webhook retry' : 'Document the skills folder',
+        space,
+        created: doneAt - 3 * HOUR,
+        started: doneAt - 2 * HOUR,
+        reportedAt: doneAt - 30 * 60_000,
+        doneAt,
+        outcome: merged ? 'merged' : 'closed',
+        primaryKey: m.key,
+        ...(m.effort ? { primaryEffort: m.effort } : {}),
+        models: [
+          {
+            key: switched ? reviewer : m.key,
+            ...(m.effort ? { effort: m.effort } : {}),
+            tokens: m.tokens + i * 10_000,
+            calls: 20 + i * 3,
+            ...(m.cost !== undefined ? { cost: m.cost + i * 0.002 } : {}),
+            activeMs: (30 + i * 5) * 60_000,
+            errors: i % 4 === 0 ? 1 : 0,
+            firstAt: doneAt - 2 * HOUR,
+            lastAt: doneAt - 30 * 60_000,
+          },
+        ],
+        switched,
+        ...(switched ? { tookOverFrom: m.key, tookOverWhy: 'Out of allowance' } : {}),
+        onBackup: false,
+        reviews,
+        rebaseReviews: 0,
+        lostReviews: i % 6 === 5 ? 1 : 0,
+        reviewsAdded: i === 2 ? 1 : 0,
+        unreviewed: false,
+        stalled: i % 4 === 0,
+        trouble: i % 9 === 0,
+        gatePassed: merged ? 2 : 1,
+        gateRefused: i % 5 === 0 ? 1 : 0,
+        preflightPassed: merged ? 1 : 0,
+        preflightRefused: i % 7 === 3 ? 1 : 0,
+        advisorCalls: i % 2,
+        humanTurns: m.turns + (i % 3),
+        activeMs: (30 + i * 5) * 60_000,
+        wallMs: (45 + i * 6) * 60_000,
+        tokens: m.tokens + i * 10_000,
+        calls: 20 + i * 3,
+        ...(m.cost !== undefined ? { cost: m.cost + i * 0.002 } : {}),
+        reviewerRuns: [
+          ...(reviews ? [{ key: reviewer, round: 1, at: doneAt - 90 * 60_000 }] : []),
+          ...(reviews > 1 ? [{ key: reviewer, round: 2, at: doneAt - 60 * 60_000 }] : []),
+          ...(reviews > 2 ? [{ key: reviewer, round: 3, at: doneAt - 40 * 60_000 }] : []),
+          ...(i % 6 === 5 ? [{ key: reviewer, round: Math.max(1, reviews), at: doneAt, lost: true }] : []),
+        ],
+        ...(rating ? { rating: { ...rating, at: doneAt + HOUR } } : {}),
+      })
+      n++
+    }
+  }
+  return out
+}
+
 export class DemoWorld extends Emitter<SourceEvents> implements Source {
   readonly kind = 'demo' as const
   /** the screen's proof of its own writes (SEC-04), a fixed value here so a browser test can see it on a setting write */
@@ -111,6 +204,13 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   read: Record<string, number> = { '*': Date.now() + 1000 }
   // every brief ends with its Settings block, as a live one does: HP-204's with two lines changed, one by its
   // coordinator and one by its space
+  /** Settings → Models → Ranking in the demo: the fictional finished tasks, in memory only */
+  evals = (() => {
+    const ledger = new EvalLedger(undefined, true)
+    const now = Date.now()
+    for (const rec of demoEvalRecords(now)) ledger.recordTask(rec)
+    return ledger
+  })()
   tasks: Task[] = D.tasks().map((t) => ({
     base: 'main',
     ...(DEMO_PRS[t.id] ? { ...t, pr: DEMO_PRS[t.id] } : t),
@@ -326,11 +426,13 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         this.groups,
       ),
       tasks: this.tasks.map((t) => {
-        if (t.status === 'done') return t
+        const rating = this.evals.ratingOf(t.id)
+        if (t.status === 'done') return rating ? { ...t, rating } : t
         const usage = this.usage.chatUsage(`${t.id}/Agent`)
         return {
           ...t,
           ...(usage.calls ? { usage } : {}),
+          ...(rating ? { rating } : {}),
           browser: this.browsers?.status() ?? { ready: false, hint: 'The demo has no browser: start it with SHEPHERDR_DEMO_BROWSER=1.' },
         }
       }),
@@ -601,6 +703,23 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   /** this machine's levels, as the live one reads them: its Everywhere, machine and spaces (home included) */
   private matrixSpaces() {
     return this.places.filter((p) => p.machine === D.DEMO_HOST).map((p) => ({ key: p.id.split(':')[2]!, name: p.name }))
+  }
+
+  /** Settings → Models → Ranking as the live source reads it, over the demo's own finished tasks: no external benchmark,
+   *  since a file of the host's has no place in a fictional world */
+  private modelRanking(query: RankingQuery = {}): ModelRanking {
+    const settings = this.stores[D.DEMO_HOST]
+    if (!settings) throw new Error('The demo has no settings for its own machine.')
+    return computeModelRanking({
+      now: Date.now(),
+      query,
+      tasks: this.evals.allTasks(),
+      customWeights: this.evals.customWeights(),
+      runOuts: this.usage.runOuts(() => true),
+      settings,
+      host: D.DEMO_HOST,
+      spaces: this.matrixSpaces(),
+    })
   }
 
   /** the summary as the live source reads it, over the demo's own tasks: the working ones are its live agents, and what
@@ -970,6 +1089,19 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
             this.matrixSpaces().map((x) => x.key),
           ).map(providerOf),
         )
+      case 'model-ranking':
+        return this.modelRanking(a)
+      case 'ranking-weights': {
+        const weights = this.evals.setCustomWeights(a.weights)
+        this.emit('snapshot')
+        return { ok: true, weights }
+      }
+      case 'task-rate': {
+        if (!this.tasks.some((t) => t.id === a.id) && !this.evals.taskOf(a.id)) return { ok: false, error: 'No such task.' }
+        const rating = this.evals.rateTask(a.id, a.vote ? { vote: a.vote, ...(a.tags?.length ? { tags: a.tags } : {}), ...(a.note ? { note: a.note } : {}), at: Date.now() } : null)
+        this.emit('snapshot')
+        return { ok: true, rating }
+      }
       case 'limits-view':
         return this.limitsNow()
       case 'quota-refresh':

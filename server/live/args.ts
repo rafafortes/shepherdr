@@ -173,6 +173,10 @@ export const TOPIC = {
                                                  a task that has not started yet can be scheduled
   shepherdr task list [--space NAME] [--json] [--archived]
                                                  archived tasks are left out; --archived lists only them
+  shepherdr task rate <id> <up|down|clear> [--tag TAG] [--note TEXT]
+                                                 what you say of a finished task's work: its rating of the model that
+                                                 did it, with tags naming what went well or badly; --tag may repeat
+                                                 or name several at once. Settings → Models → Ranking weighs it
   shepherdr task show <id> [--json]
   shepherdr task tell <id> "<text>"            from a coordinator, a go to a task that waits (To do, Queued,
                                                  Scheduled) waits too while the machine has no room (Settings → the
@@ -369,6 +373,12 @@ export const TOPIC = {
                                                   --check on its own warns where the hand-kept fallback table drifts
                                                   from the last stored CLI read (a warning only; nothing for pi,
                                                   opencode or agy)
+  shepherdr models rank [--role task|reviewer] [--days N] [--space NAME] [--preset PRESET] [--all] [--by-effort] [--min N] [--json]
+                                                 Settings → Models → Ranking: what the finished tasks say of each model,
+                                                 with the numbers behind its score; --all leaves no mixed task out,
+                                                 --by-effort ranks one row a model and effort, --min N is the sample
+                                                 floor, and PRESET is balanced, quality, reliability, efficiency or
+                                                 custom
   shepherdr profile list [--json]                the saved profiles (named settings of this machine, see Models), which one is in
                                                  force, and the undo point
   shepherdr profile save <name> [--limits] [--force]

@@ -30,8 +30,10 @@ import {
   type Folders,
   type LimitsView,
   type Machine,
+  type ModelRanking,
   type ModelsSummary,
   type Need,
+  type RankingQuery,
   type Place,
   type Section,
   type Snapshot,
@@ -42,7 +44,7 @@ import {
 import { Emitter, type Overview, type Source, type SourceEvents } from '../source.ts'
 import { chatDir } from './inbox.ts'
 import { parseHosts } from '../hosts.ts'
-import { HOME, readJson, writeJson } from '../store.ts'
+import { HOME, home, readJson, writeJson } from '../store.ts'
 import { ROOT } from '../root.ts'
 import { wrapPage } from '../frame.ts'
 import { Agents, hidden, type AgentRecord, type Spec } from './agents.ts'
@@ -120,6 +122,8 @@ import { StallWatch } from './stall.ts'
 import { carryOn, momentOf, Retries, resetOf, runOutOf, type Cut, type LoopState, type Retry } from './retry.ts'
 import { opencodeRetry, screenRetry } from './retry-loop.ts'
 import { modelsSummary, keyOf, patternName, providerWords, roleOfChat, type LiveAgent, type SummaryInput, type TaskFact } from './models-summary.ts'
+import { EvalLedger, type BackfillAgent, type BackfillGate, type BackfillTask } from './eval-ledger.ts'
+import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { entryPatterns, knownOf, limitsView, type HeldFact } from './limits-view.ts'
 import { readClaude, type Reading } from './plan-limits.ts'
 import { readCommandCode as readCommandCodeQuota, SECRET as COMMANDCODE_KEY } from './command-code-quota.ts'
@@ -189,7 +193,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** what each model call of Shepherdr's agents used, by the hour, and each provider's run-outs (usage-ledger.ts), read
    *  from the agents' logs (usage-feed.ts); also the per-chat totals a task's row joins */
   usage = new UsageLedger()
-  engine = new Engine(this.agents, this.chats, this.places, this.settings, undefined, this.usage)
+  /** Settings → Models → Ranking: what the logs, the tasks and the human's ratings say of each model (eval-ledger.ts) */
+  evalLedger = new EvalLedger()
+  engine = new Engine(this.agents, this.chats, this.places, this.settings, undefined, this.usage, this.evalLedger)
   automations = new Automations()
   heartbeats = new Heartbeats()
   /** Autopilot's Run now: the wake a tap waits for, and the one its turn runs */
@@ -227,7 +233,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private looping = false
   /** a test puts its own reader here so no CLI or herdr is reached; by default OpenCode's API first, then the screen */
   loopReader: (key: string, rec: AgentRecord, now: number) => Promise<LoopState | undefined> = (key, rec, now) => this.readLoop(key, rec, now)
-  usageFeed = new UsageFeed(this.usage, () => this.agents.records)
+  usageFeed = new UsageFeed(this.usage, () => this.agents.records, this.evalLedger)
   /** Settings → Models → Quotas (quotas.ts): Claude Code's /usage, Command Code's account (its key from Secrets), and the
    *  alerts of every window at the warning share. A test puts its own Claude read and Command Code's fetch here, so no
    *  real CLI or API is called from one */
@@ -536,6 +542,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.timers.push(setInterval(() => this.stall.run('chatMemory', () => this.chats.sweep()), 600_000))
     // a ledger from before the harness keys: its run-outs take the keys of their chats' CLIs (usage-ledger.ts), then the feed reads on
     this.usage.migrateRunOuts((chat) => this.agents.records[chat]?.kind)
+    // what the advisor was asked counts in a model's row, and a task finished before this ledger existed gets its record now
+    this.engine.adviceCount = (chat) => this.advices.countOf(chat)
+    this.backfillEvals()
     if (process.env.NODE_ENV !== 'test') this.usageFeed.start()
     // a reply in a turn that goes on (or one only background work follows) changes no status: looked for here
     this.timers.push(setInterval(() => this.stall.run('fresh', () => Object.keys(this.agents.records).forEach((k) => this.agents.status(k) !== 'gone' && this.fresh(k))), 5000))
@@ -738,6 +747,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.retries.stop()
     this.usageFeed.stop()
     this.usage.stop()
+    this.evalLedger.stop()
   }
 
   /** a provider ran out in a chat's turn (retry.ts): kept in the ledger, and alerted once per run of run-outs, the first
@@ -781,6 +791,55 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     } catch (e) {
       return { reason: (e as Error).message }
     }
+  }
+
+  /** Settings → Models → Ranking: the rows a query ranks (model-ranking.ts), over what this machine recorded. The external
+   *  benchmark, when the human keeps one at <home>/benchmark-ranking.csv, is only shown beside those numbers */
+  modelRanking(query: RankingQuery = {}): ModelRanking {
+    const externalBench = readExternalBenchmark(join(home(), 'benchmark-ranking.csv'))
+    return computeModelRanking({
+      now: Date.now(),
+      query,
+      tasks: this.evalLedger.allTasks(),
+      customWeights: this.evalLedger.customWeights(),
+      runOuts: this.usage.runOuts(() => true),
+      settings: this.settings,
+      host: HOST,
+      spaces: this.matrixSpaces(),
+      ...(externalBench.size ? { externalBench } : {}),
+    })
+  }
+
+  /** turns the tasks that finished before the evaluation ledger existed into its records, once per start: the engine's
+   *  records, the gate ledger and the usage ledger hold everything a row needs */
+  private backfillEvals() {
+    const gates: BackfillGate[] = this.evalLedger.readGateLedger(join(home(), 'gates'))
+    const agents: Record<string, BackfillAgent> = {}
+    for (const [chat, r] of Object.entries(this.agents.records))
+      agents[chat] = { kind: r.kind, ...(r.model ? { model: r.model } : {}), ...(r.effort ? { effort: r.effort } : {}), ...(r.started !== undefined ? { started: r.started } : {}) }
+    const tasks: BackfillTask[] = this.engine.tasks.map((t) => ({
+      id: t.id,
+      title: t.title,
+      space: t.project.split(':')[2] ?? '~',
+      created: t.created,
+      ...(t.doneAt !== undefined ? { doneAt: t.doneAt } : {}),
+      ...(t.reportedAt !== undefined ? { reportedAt: t.reportedAt } : {}),
+      ...(t.merged !== undefined ? { merged: t.merged } : {}),
+      ...(t.closed !== undefined ? { closed: t.closed } : {}),
+      reviews: t.reviews ?? 0,
+      rebaseReviews: t.rebaseReviews ?? 0,
+      lostReviews: t.lostReviews ?? 0,
+      reviewsAdded: t.reviewsAdded ?? 0,
+      ...(t.reviewed ? { reviewed: t.reviewed.map((r) => ({ round: r.round, at: r.at, reviewer: { kind: r.reviewer.kind, model: r.reviewer.model, effort: r.reviewer.effort } })) } : {}),
+      ...(t.reviewer ? { reviewer: t.reviewer } : {}),
+      ...(t.unreviewed ? { unreviewed: true } : {}),
+      ...(t.stalled ? { stalled: true } : {}),
+      ...(t.trouble ? { trouble: t.trouble } : {}),
+      ...(t.tookOver ? { tookOver: { from: t.tookOver.from, why: t.tookOver.why } } : {}),
+      ...(t.onBackup ? { onBackup: true } : {}),
+      ...(t.agent ? { agent: t.agent } : {}),
+    }))
+    this.evalLedger.backfill({ tasks, agents, gates, chatUsage: (chat) => this.usage.chatUsage(chat), adviceChats: this.advices.counts() })
   }
 
   /** Settings → Models → Summary and Settings → Limits: the providers and models, what runs and waits, the usage and
@@ -4227,6 +4286,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces())
       case 'models-summary':
         return this.summaryNow()
+      case 'model-ranking':
+        return this.modelRanking(a)
+      case 'ranking-weights': {
+        const weights = this.evalLedger.setCustomWeights(a.weights)
+        this.emit('snapshot')
+        return { ok: true, weights }
+      }
+      case 'task-rate': {
+        if (!this.engine.task(a.id) && !this.evalLedger.taskOf(a.id)) return { ok: false, error: 'No such task.' }
+        const rating = this.evalLedger.rateTask(a.id, a.vote ? { vote: a.vote, ...(a.tags?.length ? { tags: a.tags } : {}), ...(a.note ? { note: a.note } : {}), at: Date.now() } : null)
+        this.emit('snapshot')
+        return { ok: true, rating }
+      }
       case 'limits-view':
         return this.limitsNow()
       case 'quota-refresh':

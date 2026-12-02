@@ -6,8 +6,9 @@ import { describe, expect, test } from 'bun:test'
 import { appendFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AgentRecord } from '../server/live/agents.ts'
-import { UsageLedger, HOUR } from '../server/live/usage-ledger.ts'
+import { EvalLedger } from '../server/live/eval-ledger.ts'
 import { UsageFeed } from '../server/live/usage-feed.ts'
+import { HOUR, UsageLedger } from '../server/live/usage-ledger.ts'
 import { tmp } from './tmp.ts'
 
 const NOW = Date.now()
@@ -183,5 +184,30 @@ describe('the feed reads the logs of the records it is given, once each', () => 
     expect(ledger.backfilled).toBeGreaterThan(0)
     feed.stop()
     expect(ledger.byKey(0).get('pi.opencode-go/deepseek-v4.1-flash')!.calls).toBe(1)
+  })
+
+  test("the same pass also fills the eval ledger: a turn's time, the human's message, and a chat that goes away", () => {
+    const dir = tmp('feed-eval')
+    const log = join(dir, 'T-10.jsonl')
+    const start = NOW - 60_000
+    const user = { type: 'message', id: 'q1', timestamp: new Date(start).toISOString(), message: { role: 'user', content: [{ type: 'text', text: 'fix it' }] } }
+    writeFileSync(log, `${JSON.stringify(user)}\n${reply('a1', 0, 100, 'opencode-go', 'deepseek-v4.1-flash')}`)
+    const ledger = new UsageLedger(dir, true)
+    const evalLedger = new EvalLedger(dir)
+    let records = rec('T-10/Agent', [log])
+    const feed = new UsageFeed(ledger, () => records, evalLedger)
+    feed.pass(NOW)
+    const a = evalLedger.chatActivity('T-10/Agent')
+    expect(a?.models.map((m) => m.key)).toEqual(['pi.opencode-go/deepseek-v4.1-flash'])
+    expect(a?.tokens).toBe(100)
+    // the brief is not a human turn: one message of the human's is none after it
+    expect(a?.humanTurns).toBe(0)
+    expect(a?.activeMs).toBeGreaterThan(0)
+    // the chat's accumulator goes with its record, while the usage ledger keeps its hourly buckets
+    records = {}
+    feed.pass(NOW)
+    expect(evalLedger.chatActivity('T-10/Agent')).toBeUndefined()
+    feed.stop()
+    expect(ledger.byKey(0).size).toBeGreaterThan(0)
   })
 })

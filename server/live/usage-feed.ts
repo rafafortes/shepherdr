@@ -6,6 +6,7 @@
 // minute.
 import { existsSync } from 'node:fs'
 import type { AgentRecord } from './agents.ts'
+import type { EvalLedger } from './eval-ledger.ts'
 import { logKind } from './readers/find.ts'
 import { LogTail, readerFor } from './readers/index.ts'
 import { modelKey, type UsageLedger } from './usage-ledger.ts'
@@ -23,6 +24,7 @@ export class UsageFeed {
   constructor(
     private ledger: UsageLedger,
     private records: () => Record<string, AgentRecord>,
+    private evalLedger?: EvalLedger,
   ) {}
 
   /** one pass: each log of each record read on from the ledger's position, up to `budget` bytes. true when some log is
@@ -56,6 +58,8 @@ export class UsageFeed {
         left -= Math.max(0, t.done - was)
         for (const e of events) {
           if (e.kind === 'usage') this.ledger.count(chat, modelKey(t.reader.cli, e.model), e, now)
+          // the evaluation ledger reads every event of every chat: a turn's time, the human's messages, an error
+          this.evalLedger?.observe(chat, t.reader.cli, e)
         }
         if (t.done !== was || events.length) this.ledger.setPosition(f, t.position)
         if (t.behind) behind = true
@@ -65,6 +69,7 @@ export class UsageFeed {
     // buckets, but the chat's small rolling total goes with its record, so a deleted task leaves no row behind
     this.ledger.keepFiles(files)
     this.ledger.keepChats(new Set(Object.keys(records)))
+    this.evalLedger?.dropChats(new Set(Object.keys(records)))
     for (const f of this.tails.keys()) if (!files.has(f)) this.tails.delete(f)
     return behind
   }
@@ -79,6 +84,7 @@ export class UsageFeed {
   stop() {
     clearInterval(this.timer)
     this.ledger.flush()
+    this.evalLedger?.flush()
   }
 
   private run() {

@@ -1383,6 +1383,217 @@ export interface Snapshot {
   sections?: Section[]
 }
 
+/**
+ * Settings → Models → Ranking: the evaluation and ranking of the models that ran finished tasks, per role. Three things feed
+ * a row: the task records and the logs of Shepherdr's agents (server/live/eval-ledger.ts), the merge gates' ledger, and the
+ * human's rating of the work (TaskRating). Everything here is a number something recorded; null is "not known", and the
+ * ranking weighs it as neither good nor bad.
+ */
+
+/** which role's model a ranking weighs: a task's own agent, or the reviewer its rounds ran on */
+export type RankingRole = 'task' | 'reviewer'
+
+/** a named way of weighing the five subscores; custom is the human's own, kept in model-eval.json */
+export type RankingPreset = 'balanced' | 'quality' | 'reliability' | 'efficiency' | 'custom'
+
+/** how much each of a model's five subscores counts in its rank, in points (0 keeps that part out of the score) */
+export interface RankingWeights {
+  /** a task delivered: merged, or closed with nothing to merge */
+  delivery: number
+  /** the reviews and the human's ratings: rounds a task needed, first-pass work, what the human said of it */
+  quality: number
+  /** the merge gate and the pre-flight on its work: its change passed what checks a space requires */
+  gate: number
+  /** no stalls, takeovers, troubles, run-outs or reviews given back */
+  stability: number
+  /** time at work, human turns, tokens and cost */
+  efficiency: number
+}
+
+/** what a ranking is asked for: its window, a space, a role, how to weigh it, and its sample floor */
+export interface RankingQuery {
+  /** the window, in days, whose finished tasks count; none: every task kept */
+  days?: number
+  /** one space's tasks only (its key); none: every space */
+  space?: string
+  role?: RankingRole
+  preset?: RankingPreset
+  /** the preset's weights, overridden part by part: what the screen's own sliders say */
+  weights?: Partial<RankingWeights>
+  /** leave out the tasks whose evidence is mixed: one that switched model, or had a review round given back */
+  cleanOnly?: boolean
+  /** one row per model and effort, instead of one row per model */
+  byEffort?: boolean
+  /** fewer tasks than this is a low sample: the row keeps its numbers and loses its rank */
+  minSample?: number
+}
+
+/** what the human said of a finished task's work: the finest signal a model has */
+export type RatingVote = 'up' | 'down'
+
+/** one finished task's rating: the vote, at most 8 lower-case tags, a short note, and when it was given */
+export interface TaskRating {
+  vote: RatingVote
+  /** what went well or badly (tests, scope, docs, rework), lower case and at most 8 */
+  tags?: string[]
+  /** in the human's words, at most 280 characters */
+  note?: string
+  /** when it was given (ms) */
+  at: number
+}
+
+/** what a row suggests: keep what Settings name for the role, watch a model whose numbers moved, review one that is
+ *  behaving badly, and leave alone a model with too few tasks to say anything */
+export type RankingSignal = 'keep' | 'watch' | 'review' | 'low-sample'
+
+/** each part of a row's score on its own, 0-100, or null when nothing the model recorded can say it */
+export interface RankingSubScores {
+  delivery: number | null
+  quality: number | null
+  gate: number | null
+  stability: number | null
+  efficiency: number | null
+}
+
+/** one space's share of a model's tasks, as the row's breakdown shows it */
+export interface RankingSpaceBreakdown {
+  space: string
+  spaceName: string
+  tasks: number
+  merged: number
+  avgRounds: number | null
+  firstPassRate: number | null
+  gatePassRate: number | null
+  medianActiveMs: number | null
+}
+
+/** one of a row's newest finished tasks: the evidence behind its signal, with the human's rating when they gave one */
+export interface RankingRecentTask {
+  id: string
+  title: string
+  space: string
+  spaceName: string
+  outcome: 'merged' | 'closed'
+  /** when it was merged or closed (ms) */
+  at: number
+  rounds: number
+  activeMs: number | null
+  /** it ran on another model after a takeover or a backup start */
+  switched: boolean
+  rating?: TaskRating
+}
+
+/** one model's row in Settings → Models → Ranking: its identity, its score, the numbers behind it, and the tasks that
+ *  made them */
+export interface RankingRow {
+  /** its place among the rows that can be ranked, 1 first; null for a row with too few tasks (lowSample) or no score */
+  rank: number | null
+  /** the model key as usage-ledger.ts names it (claude/claude-opus-5-5, pi.spark/qwen…, opencode.opencode-go/…) */
+  key: string
+  /** the provider's part of the key, and its name as the screen shows it */
+  provider: string
+  providerName: string
+  /** the CLI that ran it, and its name (Claude Code, Codex, pi, OpenCode, Antigravity) */
+  harness: string
+  harnessName: string
+  /** the model as a row reads it, with the effort when the row is one model and effort */
+  label: string
+  effort?: string
+  /** a model that runs on this machine or a local server, not on a provider's plan */
+  local: boolean
+  /** where Settings put it for this role: the chain's primary, one of its backups, or nowhere */
+  configured: 'primary' | 'backup' | 'inactive'
+  /** the weighted score, 0-100, over the subscores it has; null when none of them can be said */
+  score: number | null
+  /** each part on its own, 0-100, or null */
+  subScores: RankingSubScores
+  /** fewer tasks than the query's minSample: its numbers stand, its rank does not */
+  lowSample: boolean
+  /** the finished tasks it ran on in the window */
+  tasks: number
+  merged: number
+  closed: number
+  /** merged or closed on a final commit taken without a review round */
+  unreviewed: number
+  /** merged ÷ tasks: a closed task delivered nothing, yet it is not a refusal either */
+  mergeRate: number | null
+  /** the tasks that had review rounds: the base of the review figures below */
+  reviewedTasks: number
+  /** the average rounds those tasks needed */
+  avgRounds: number | null
+  /** the share of them a single round was enough for */
+  firstPassRate: number | null
+  /** the share of them that needed more than one round: the rework a model causes */
+  extraRoundsRate: number | null
+  /** how many of them used 1, 2, 3 and 4 or more rounds */
+  roundDist: [number, number, number, number]
+  /** its gate runs that passed and that refused its work, and the pass rate over both */
+  gatePassed: number
+  gateRefused: number
+  gatePassRate: number | null
+  /** the same for the cheap pre-flight before a merge (merge.preflight) */
+  preflightPassed: number
+  preflightRefused: number
+  preflightPassRate: number | null
+  /** turns its agents were stalled (shepherdr stall), and the rate over its tasks */
+  stalls: number
+  stallRate: number | null
+  /** a backup took a task over after its model could not go on, and the rate over its tasks */
+  takeovers: number
+  takeoverRate: number | null
+  /** starting it went wrong */
+  troubles: number
+  /** its provider ran out (retry.ts), and how many per 10 tasks */
+  runOuts: number
+  runOutsPer10: number | null
+  /** how often the advisor was asked about its tasks' questions, and the rate over its tasks */
+  advisorCalls: number
+  advisorRate: number | null
+  /** how many times the human wrote to its tasks' agents, a median: many is an agent that asks instead of doing */
+  medianHumanTurns: number | null
+  /** how long its tasks were at work, a median: active time when the logs could say it, wall time otherwise */
+  medianActiveMs: number | null
+  /** which of the two that median is of; none when not even the wall time is known */
+  timeSource: 'active' | 'wall' | 'none'
+  medianTokens: number | null
+  medianCalls: number | null
+  /** pi's own cost estimate, a median: an estimate, never a bill */
+  medianCost: number | null
+  /** the human's ratings of its tasks: up, down, and how often each tag was named */
+  ratingsUp: number
+  ratingsDown: number
+  ratingTags: Record<string, number>
+  /** an external benchmark's number for it, when one was read (never invented here) */
+  externalScore?: number
+  externalVerdict?: string
+  signal: RankingSignal
+  /** in words, the numbers a decision would rest on: why the row was flagged, and what it has no sample for */
+  reasons: string[]
+  /** its tasks by space, biggest first: where the numbers came from */
+  spaces: RankingSpaceBreakdown[]
+  /** the newest finished tasks behind its recent behaviour, newest first */
+  recent: RankingRecentTask[]
+  /** with byEffort none: the slot whose effort picker opens the row, and the row a click on it edits */
+  editTarget?: { row: string; slot: string }
+}
+
+/** the answer to a model-ranking action: what it was asked, what it weighed, and the rows it ranked */
+export interface ModelRanking {
+  at: number
+  /** the query it answered, with every default filled in (days: null is every task kept) */
+  query: Required<Pick<RankingQuery, 'role' | 'preset' | 'cleanOnly' | 'byEffort' | 'minSample'>> & { days: number | null; space: string | null }
+  /** the weights the score used, and the human's own preset (the custom one), kept in model-eval.json */
+  weights: RankingWeights
+  customWeights: RankingWeights
+  /** every space with tasks in the window, its key and name, for the filter */
+  spaces: { key: string; name: string }[]
+  /** how many finished tasks the window holds, of every model */
+  totalTasks: number
+  rows: RankingRow[]
+  /** an external benchmark has numbers the screen can show beside the recorded ones */
+  hasExternalBench: boolean
+}
+
 export type Action =
   /** cid: the screen's own id for what it sent, which comes back on the message (Message.cid); reply: the id of the
       message it answers */
@@ -1514,6 +1725,12 @@ export type Action =
   /** chats you have read, each up to its Snapshot.last as the screen saw it. Kept by the machine the screen talks to,
       never sent on to another */
   | { type: 'read'; chats: Record<string, number> }
+  /** Settings → Models → Ranking: the ranked rows for a query (read only; its own preset is kept by ranking-weights) */
+  | { type: 'model-ranking'; days?: number; space?: string; role?: RankingRole; preset?: RankingPreset; weights?: Partial<RankingWeights>; cleanOnly?: boolean; byEffort?: boolean; minSample?: number }
+  /** Settings → Models → Ranking: what the human's own preset weighs (model-eval.json keeps it) */
+  | { type: 'ranking-weights'; weights: RankingWeights }
+  /** what the human says of a finished task's work (null clears it): its rating of the model that did it */
+  | { type: 'task-rate'; id: string; vote: RatingVote | null; tags?: string[]; note?: string }
 
 /** an agent's terminal as herdr draws it: its recent lines (ANSI), and the pane's size in cells (none from an older
  *  machine) */

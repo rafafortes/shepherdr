@@ -281,6 +281,18 @@ export class Advices {
       .sort((a, b) => a.at - b.at)
   }
 
+  /** how often the advisor was asked about a chat's questions: what a model's row counts (Settings → Models → Ranking) */
+  countOf(chat: string): number {
+    return this.counts()[chat] ?? 0
+  }
+
+  /** those counts, per chat, for the backfill of the tasks finished before the evaluation ledger existed */
+  counts(): Record<string, number> {
+    const out: Record<string, number> = {}
+    for (const r of Object.values(this.data)) out[r.chat] = (out[r.chat] ?? 0) + 1
+    return out
+  }
+
   byCard(card: string): AdviceRec | undefined {
     return Object.values(this.data).find((r) => r.card === card)
   }

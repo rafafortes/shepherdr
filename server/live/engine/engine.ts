@@ -80,10 +80,11 @@ import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
 import { findModel, knowsModels } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
+import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
 import { allBlocked, blockedOnly, capWords, choose, waitShort, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
-import type { UsageLedger } from '../usage-ledger.ts'
+import { modelKey, type UsageLedger } from '../usage-ledger.ts'
 import * as G from './git.ts'
 import { MergeRunner, ghNow, trainLog, type MergeHost } from './merge.ts'
 import { groupId, halves, rideBlock, type Bisect } from './train-bisect.ts'
@@ -891,6 +892,8 @@ export interface StartLine {
 }
 
 export class Engine extends Emitter<Events> {
+  /** how often the advisor was asked about a chat's questions (Settings → Agents → Advisor): the eval record keeps it */
+  adviceCount?: (chat: string) => number
   /** the folder its files are in, taken when it is made: a test's world keeps its own, whatever comes after it */
   private dir = home()
   /** every gate run's log is kept, and its line is written to the ledger beside them (gate-log.ts); `keep` and `max` are
@@ -1088,6 +1091,8 @@ export class Engine extends Emitter<Events> {
     h?: HerdrSpaces,
     /** the usage ledger: a task's row joins its agent chat's rolling totals here (none in a test without one) */
     private usage?: UsageLedger,
+    /** the evaluation ledger: a finished task's numbers, and the human's rating of it (none in a test without one) */
+    private evals?: EvalLedger,
   ) {
     super()
     // the logs of the runs going on are never pruned
@@ -1517,6 +1522,8 @@ export class Engine extends Emitter<Events> {
 
   /** settle one task, then the tasks queued after others: what it did may be what one of them waits for */
   private settle(t: TaskRec) {
+    // a task that just ended leaves its numbers for Settings → Models → Ranking
+    if ((t.merged || t.closed) && t.doneAt !== undefined) this.recordFinishedEval(t)
     if (!this.atReviewStep(t)) this.endReview(t.id)
     this.settleOne(t)
     this.recheck()
@@ -1596,6 +1603,83 @@ export class Engine extends Emitter<Events> {
     )
   }
 
+  /**
+   * Keeps a finished task's record for Settings → Models → Ranking (eval-ledger.ts): what its model was judged on, as the
+   * task, its agent's record and its chat's log hold it. A task recorded already is left as it is, so a restart or a sweep
+   * never counts it twice.
+   */
+  private recordFinishedEval(t: TaskRec) {
+    const evals = this.evals
+    if (!evals || evals.taskOf(t.id)) return
+    const chat = this.key(t)
+    const rec = this.agents.record(chat)
+    // the model it started on: its own, kept after a takeover or a restart moved the agent's record to another
+    const started = t.agent ?? rec
+    if (!started) return
+    const primaryKey = modelKey(started.kind, started.model)
+    const primaryEffort = started.effort ?? rec?.effort
+    const finishedKey = rec ? modelKey(rec.kind, rec.model) : primaryKey
+    const live = evals.chatActivity(chat)
+    const usage = this.usage?.chatUsage(chat)
+    // a chat the usage ledger pruned counts nothing: no tokens, calls or cost at all, never a zero that would skew a median
+    const called = live && live.calls > 0 ? live : usage && usage.calls > 0 ? usage : undefined
+    const doneAt = t.doneAt ?? t.reportedAt ?? t.created
+    const reviewCount = t.reviews ?? 0
+    const lostReviews = t.lostReviews ?? 0
+    const reviewerRuns: EvalReviewerRun[] = (t.reviewed ?? []).map((r) => ({
+      key: modelKey(r.reviewer.kind, r.reviewer.model),
+      ...(r.reviewer.effort ? { effort: r.reviewer.effort } : {}),
+      round: r.round,
+      at: r.at,
+    }))
+    // a given-back round's own number is not kept: the last counted round stands for it, on the reviewer the task names
+    if (t.reviewer) {
+      for (let i = 0; i < lostReviews; i++)
+        reviewerRuns.push({
+          key: modelKey(t.reviewer.kind, t.reviewer.model),
+          ...(t.reviewer.effort ? { effort: t.reviewer.effort } : {}),
+          round: reviewCount,
+          at: doneAt,
+          lost: true,
+        })
+    }
+    const rating = evals.ratingOf(t.id)
+    const wallMs = t.reportedAt !== undefined && rec?.started !== undefined && t.reportedAt >= rec.started ? t.reportedAt - rec.started : undefined
+    const record: EvalTaskRecord = {
+      id: t.id,
+      title: t.title,
+      space: t.project.split(':')[2] ?? '~',
+      created: t.created,
+      ...(rec?.started !== undefined ? { started: rec.started } : {}),
+      ...(t.reportedAt !== undefined ? { reportedAt: t.reportedAt } : {}),
+      doneAt,
+      outcome: t.merged ? 'merged' : 'closed',
+      primaryKey,
+      ...(primaryEffort ? { primaryEffort } : {}),
+      models: live?.models ?? [],
+      switched: !!t.tookOver || !!t.onBackup || finishedKey !== primaryKey,
+      ...(t.tookOver ? { tookOverFrom: primaryKey, tookOverWhy: t.tookOver.why } : {}),
+      onBackup: !!t.onBackup,
+      reviews: Math.max(0, reviewCount - (t.rebaseReviews ?? 0) - lostReviews),
+      rebaseReviews: t.rebaseReviews ?? 0,
+      lostReviews,
+      reviewsAdded: t.reviewsAdded ?? 0,
+      unreviewed: !!t.unreviewed,
+      stalled: !!t.stalled,
+      trouble: !!t.trouble,
+      ...gateCounts(t.id, evals.readGateLedger(join(this.dir, 'gates'))),
+      advisorCalls: this.adviceCount?.(chat) ?? 0,
+      humanTurns: live?.humanTurns ?? 0,
+      ...(live && live.activeMs > 0 ? { activeMs: live.activeMs } : {}),
+      ...(wallMs !== undefined ? { wallMs } : {}),
+      ...(called ? { tokens: called.tokens, calls: called.calls } : {}),
+      ...(called?.cost !== undefined ? { cost: called.cost } : {}),
+      reviewerRuns,
+      ...(rating ? { rating } : {}),
+    }
+    evals.recordTask(record)
+  }
+
   /* ---------- the view the screen draws ---------- */
 
   /** what a task's agent runs on now, while its process is up: its provider, model and effort as its record keeps them
@@ -1619,9 +1703,11 @@ export class Engine extends Emitter<Events> {
     const longSub = this.subOf(t, status, true, line)
     const doneAt = status === 'done' ? (t.doneAt ?? t.updated) : undefined
     const usage = this.usage?.chatUsage(key)
+    const rating = this.evals?.ratingOf(t.id)
     return {
       id: t.id,
       ...(usage?.calls ? { usage } : {}),
+      ...(rating ? { rating } : {}),
       name: t.title,
       status,
       place: t.project,
