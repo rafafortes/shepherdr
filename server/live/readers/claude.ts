@@ -198,7 +198,12 @@ export class ClaudeReader implements Reader {
   private files = new Map<string, FileState>()
 
   /** sub: a subagent's own log, whose lines are all its own (sidechain): only its steps are read */
-  constructor(private sub = false) {}
+  constructor(
+    private sub = false,
+    cli = 'claude',
+  ) {
+    this.cli = cli
+  }
 
   reset(file: string) {
     this.files.delete(file)

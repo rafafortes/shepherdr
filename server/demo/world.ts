@@ -2,52 +2,53 @@
 // the real thing would, so every screen and case can be walked through without touching real agents.
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
+import { DICTATE_CAP, DICTATE_TOO_LONG } from '../../shared/dictate.ts'
+import { type Picks, pickKey, picksIn, withPin, withRecent } from '../../shared/picks.ts'
 import {
-  apart,
-  asEmoji,
-  artifactQuote,
-  cardMessage,
-  modeCard,
-  nameProblem,
-  slugify,
   type Action,
   type ActivityAsk,
   type AddSpace,
   type Artifact,
+  apart,
+  artifactQuote,
+  asEmoji,
   type Chat,
+  cardMessage,
   type FolderEntry,
   type Folders,
   type LimitsQueue,
   type Machine,
   type Message,
   type ModelRanking,
-  type RankingQuery,
+  modeCard,
   type Need,
+  nameProblem,
   type Place,
+  type RankingQuery,
   type Snapshot,
+  slugify,
   type Task,
   type TaskStatus,
   type TermScreen,
   type UpdateCard,
   type WorktreeAsk,
 } from '../../shared/types.ts'
+import { clockWords } from '../../shared/when.ts'
+import { accountIds } from '../live/cli-accounts.ts'
+import { pilotLine } from '../live/heartbeat.ts'
+import { liveOK } from '../live/live-switch.ts'
+import { rebriefReviewer, settingsBlock } from '../live/prompts.ts'
+import { harnessProblem, harnessWords, type RestartAllRow, restartAllWords, restartClis } from '../live/restart.ts'
+import { type RoomInput, withRooms } from '../live/rooms.ts'
+import { secretPages, Vault } from '../live/secrets.ts'
+import { CLI_NAME, defaultOf, kindOf, type Level, repositorySection } from '../live/settings.ts'
+import { nextWords } from '../live/trigger.ts'
 import { Emitter, type Source, type SourceEvents } from '../source.ts'
-import { DICTATE_CAP, DICTATE_TOO_LONG } from '../../shared/dictate.ts'
-import * as D from './data.ts'
+import { demoActivity } from './activity.ts'
 import { ARTIFACT_DATA, ARTIFACT_HTML, thumb } from './artifacts.ts'
 import { DEMO_PRS, demoWorktree } from './code.ts'
-import { demoActivity } from './activity.ts'
-import { rebriefReviewer, settingsBlock } from '../live/prompts.ts'
-import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
-import { CLI_NAME, repositorySection, defaultOf, kindOf, type Level } from '../live/settings.ts'
-import { harnessProblem, harnessWords, restartAllWords, restartClis, type RestartAllRow } from '../live/restart.ts'
-import { liveOK } from '../live/live-switch.ts'
-import { withRooms, type RoomInput } from '../live/rooms.ts'
-import { clockWords } from '../../shared/when.ts'
-import { picksIn, pickKey, withPin, withRecent, type Picks } from '../../shared/picks.ts'
-import { nextWords } from '../live/trigger.ts'
-import { pilotLine } from '../live/heartbeat.ts'
-import { secretPages, Vault } from '../live/secrets.ts'
+import * as D from './data.ts'
 
 const DEFAULT_WAYS = {
   review: defaultOf('brief.review') !== 'off',
@@ -57,20 +58,21 @@ const DEFAULT_WAYS = {
   waitChecks: defaultOf('brief.merge') === 'after GitHub checks',
 }
 const DEFAULT_REVIEWER = { kind: kindOf(defaultOf('reviewer.agent')!)! }
+
+import { shortUrl } from '../../shared/browser.ts'
+import { deleteSection, moveSpace, newSection, PINNED, type PlaceOrder, renameSection, type SectionDefs, sectionProblem, setOrder, sortPlaces } from '../../shared/order.ts'
+import { Browsers } from '../live/browser.ts'
 import { excerpt } from '../live/chatlines.ts'
+import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
+import { entryPatterns, type HeldFact, knownOf, limitsView } from '../live/limits-view.ts'
+import { computeModelRanking } from '../live/model-ranking.ts'
 import { findModel, TABLE } from '../live/models.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
-import { keyOf, modelsSummary, type LiveAgent, type TaskFact } from '../live/models-summary.ts'
-import { entryPatterns, knownOf, limitsView, type HeldFact } from '../live/limits-view.ts'
-import { providerOf } from '../live/usage-ledger.ts'
-import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
-import { computeModelRanking } from '../live/model-ranking.ts'
-import { demoQuota, demoUsage } from './usage.ts'
+import { keyOf, type LiveAgent, modelsSummary, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
-import { Profiles, ProfileStore, type Site } from '../live/profiles.ts'
-import { Browsers } from '../live/browser.ts'
-import { shortUrl } from '../../shared/browser.ts'
-import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, setOrder, sortPlaces, type PlaceOrder, type SectionDefs } from '../../shared/order.ts'
+import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
+import { providerOf } from '../live/usage-ledger.ts'
+import { demoQuota, demoUsage } from './usage.ts'
 
 let seq = 1000
 const id = () => `d${++seq}`
@@ -1020,7 +1022,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'setting': {
         if (a.key === 'space.base') {
-          if (!a.place || !(a.place in this.bases) || !a.value?.trim() || /[\s~^:?*\[\\]/.test(a.value)) return { ok: false, error: 'Choose a branch name.' }
+          if (!a.place || !(a.place in this.bases) || !a.value?.trim() || /[\s~^:?*[\\]/.test(a.value)) return { ok: false, error: 'Choose a branch name.' }
           this.bases[a.place] = a.value
           this.emit('snapshot')
           return { ok: true }
@@ -1214,7 +1216,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         const t = this.task(a.chat.split('/')[0])
         const on = kindOf(c?.cli ?? '') ?? 'claude'
         const want = c?.restart ? (kindOf(c.restart.want) ?? on) : on
-        const clis = restartClis(['claude', 'codex', 'pi', 'opencode', 'agy'], (kind) => picksIn(this.picks, kind))
+        const clis = restartClis(['claude', ...accountIds(), 'codex', 'pi', 'opencode', 'agy'], (kind) => picksIn(this.picks, kind))
         // its space's key, as the demo's runs name it (p:<machine>:<space>)
         const space = (t?.place ?? a.chat).split(':')[2] ?? '~'
         // a task that waits to start: Start with…'s pick, else what its chat's agent runs on (as the live one's go)

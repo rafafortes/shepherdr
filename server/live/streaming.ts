@@ -4,6 +4,8 @@
 // and the message box below. A reply is streaming when the last block above the box is text with no status line under
 // it. pi draws replies without a mark of their own, so its screen tells nothing.
 
+import { baseKind } from './cli-accounts.ts'
+
 const HEAD = /^[●⏺•] (.*)$/
 const STEP = /^\s+[⎿└]/
 const BOX = /^[❯›](\s|$)/
@@ -13,7 +15,8 @@ const CODEX_STATUS = /^• .*\(.*esc to interrupt\)/
 
 /** the reply text streaming at the bottom of the screen, its lines as shown; none while it thinks or runs a tool */
 export function replyOnScreen(cli: string, screen: string): string | undefined {
-  if (cli !== 'claude' && cli !== 'codex') return undefined
+  const base = baseKind(cli)
+  if (base !== 'claude' && base !== 'codex') return undefined
   const lines = screen.split('\n').map((l) => l.trimEnd())
   const box = lines.findLastIndex((l) => BOX.test(l))
   if (box < 0) return undefined
@@ -30,7 +33,7 @@ export function replyOnScreen(cli: string, screen: string): string | undefined {
     }
     // the block's head, or a status line: thinking, a tool running, a turn's "done"
     const m = HEAD.exec(l)
-    if (!m || (cli === 'codex' && CODEX_STATUS.test(l))) return undefined
+    if (!m || (base === 'codex' && CODEX_STATUS.test(l))) return undefined
     return [m[1].trim(), ...body].join('\n')
   }
   return undefined

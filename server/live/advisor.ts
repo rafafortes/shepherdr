@@ -5,9 +5,10 @@
 // why, and whether it is sure. It never answers a permission, a plan, or what only the human decides: those, and anything
 // it is unsure of, stay with the human. Its own primary and backup, as every other role has (settings.ts advisor).
 import { readJson, writeJson } from '../store.ts'
-import { fitHarness, harnessWords, type Harness } from './restart.ts'
 import { agyModelId, agyReviewSettings, headlessOutcome } from './agy.ts'
+import { isClaude, spawnAccountEnv } from './cli-accounts.ts'
 import { agyIds } from './models.ts'
+import { fitHarness, type Harness, harnessWords } from './restart.ts'
 
 /** what the advisor is asked: a choice (a card, or one question of the CLI's own form) or a question in words */
 export interface AdviceQuestion {
@@ -87,7 +88,7 @@ const NO_CHANGE = 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task'
 export function adviceArgs(h: Harness, prompt: string): { cmd: string[]; stdin?: string } | undefined {
   const model = h.model && h.model !== 'default' ? h.model : undefined
   const effort = h.effort && h.effort !== 'default' ? h.effort : undefined
-  if (h.kind === 'claude')
+  if (isClaude(h.kind))
     return {
       cmd: [
         'claude',
@@ -146,7 +147,7 @@ export async function runAdvisor(h: Harness, prompt: string, cwd: string, timeou
   if (!a) return { ok: false, out: `no advisor run for ${h.kind}` }
   if (!Bun.which(a.cmd[0])) return { ok: false, out: `${a.cmd[0]} isn't installed on this machine` }
   // nobody's turn: nothing of a chat, a pane or a secret goes with it, and no shepherdr command runs as an agent
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:SHEPHERDR_|HERDR_)/.test(k))) as Record<string, string>
+  const env = Object.fromEntries(Object.entries(spawnAccountEnv(process.env, h.kind)).filter((e): e is [string, string] => e[1] !== undefined && !/^(?:SHEPHERDR_|HERDR_)/.test(e[0])))
   let p: ReturnType<typeof Bun.spawn>
   try {
     p = Bun.spawn(a.cmd, { cwd, stdin: a.stdin !== undefined ? Buffer.from(a.stdin) : 'ignore', stdout: 'pipe', stderr: 'pipe', env, detached: true })

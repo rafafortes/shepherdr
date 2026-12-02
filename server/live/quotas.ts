@@ -4,11 +4,12 @@
 // why; a read that gives a hint (no bubblewrap, no key) says what to add and fails nothing. Each window at or over the
 // warning share (quota.alertAt) alerts once, and again only once it has refilled or a new window came, or after it was
 // under the share.
-import { clock, leftWords, providerWords, shareOf, type QuotaInput } from './models-summary.ts'
-import { opencodeEstimate, OPENCODE, OPENCODE_ROWS } from './quota-estimate.ts'
-import type { Reading } from './plan-limits.ts'
-import type { UsageLedger } from './usage-ledger.ts'
+
 import type { QuotaFigure, QuotaRead } from '../../shared/types.ts'
+import { clock, leftWords, providerWords, type QuotaInput, shareOf } from './models-summary.ts'
+import type { Reading } from './plan-limits.ts'
+import { OPENCODE, OPENCODE_ROWS, opencodeEstimate } from './quota-estimate.ts'
+import type { UsageLedger } from './usage-ledger.ts'
 
 /** how often each read runs by itself, and how soon one may run again on demand */
 export const EVERY = 10 * 60_000
@@ -24,6 +25,8 @@ type Reads = (typeof READS)[number]
 export interface QuotasDeps {
   usage: UsageLedger
   readers: Record<Reads, () => Promise<Reading>>
+  /** extra dynamic quota providers (e.g. configured Claude accounts), queried alongside the built-in readers */
+  extraReaders?: () => Record<string, { switchKey: string; read: () => Promise<Reading> }>
   /** whether a Settings switch is on */
   on: (key: string) => boolean
   /** the warning share in percent, or none when it is off */
@@ -61,6 +64,22 @@ export class Quotas {
     return s
   }
 
+  private allSwitches(): Record<string, string> {
+    const extra = this.d.extraReaders?.()
+    if (!extra) return SWITCH
+    const out: Record<string, string> = { ...SWITCH }
+    for (const [p, entry] of Object.entries(extra)) out[p] = entry.switchKey
+    return out
+  }
+
+  private allReaders(): Record<string, () => Promise<Reading>> {
+    const extra = this.d.extraReaders?.()
+    if (!extra) return this.d.readers
+    const out: Record<string, () => Promise<Reading>> = { ...this.d.readers }
+    for (const [p, entry] of Object.entries(extra)) out[p] = entry.read
+    return out
+  }
+
   /** the figure a provider shows now: its last good read (the ledger's), or OpenCode Go's estimate built now while its switch is on */
   figure(provider: string, now = Date.now()): QuotaFigure | undefined {
     if (OPENCODE_ROWS.includes(provider)) return this.d.on(SWITCH[OPENCODE]!) ? opencodeEstimate(this.d.usage, now) : undefined
@@ -74,7 +93,7 @@ export class Quotas {
     const share = this.d.alertAt()
     return {
       figures: est ? Object.fromEntries(OPENCODE_ROWS.map((p) => [p, est])) : {},
-      reads: Object.fromEntries(Object.keys(SWITCH).map((p) => [p, this.status(p)])),
+      reads: Object.fromEntries(Object.keys(this.allSwitches()).map((p) => [p, this.status(p)])),
       ...(share !== undefined ? { alertAt: share } : {}),
     }
   }
@@ -82,9 +101,9 @@ export class Quotas {
   /** what the screen says of a provider's read: its switch, why it reads nothing, and how its last try went */
   status(provider: string): QuotaRead {
     const s = this.seen.get(provider) ?? {}
-    const sw = SWITCH[provider]
+    const sw = this.allSwitches()[provider]
     const on = sw ? this.d.on(sw) : false
-    if (!READS.includes(provider as Reads)) return { on }
+    if (!Object.hasOwn(this.allReaders(), provider)) return { on }
     const hint = this.d.main ? s.hint : 'Read by the main machine, not here.'
     return {
       on,
@@ -98,9 +117,11 @@ export class Quotas {
    *  estimate's windows are looked at for the alert. Resolves when the reads it started are done */
   async tick(now = Date.now()): Promise<void> {
     if (!this.d.main) return
-    for (const p of READS) {
+    const switches = this.allSwitches()
+    for (const p of Object.keys(this.allReaders())) {
       const s = this.at(p)
-      if (this.d.on(SWITCH[p]!) && !s.reading && (s.tried === undefined || now - s.tried >= EVERY)) this.start(p, now)
+      const sw = switches[p]
+      if (sw && this.d.on(sw) && !s.reading && (s.tried === undefined || now - s.tried >= EVERY)) this.start(p, now)
     }
     const est = this.figure(OPENCODE, now)
     if (est) this.check(OPENCODE, est, now)
@@ -111,7 +132,11 @@ export class Quotas {
    *  says what started, or why nothing did */
   refresh(now = Date.now()): { ok: boolean; started?: string[]; error?: string } {
     if (!this.d.main) return { ok: false, error: 'Quotas are read on the main machine.' }
-    const on = READS.filter((p) => this.d.on(SWITCH[p]!))
+    const switches = this.allSwitches()
+    const on = Object.keys(this.allReaders()).filter((p) => {
+      const sw = switches[p]
+      return sw ? this.d.on(sw) : false
+    })
     if (!on.length) return { ok: false, error: 'Every quota read is off: switch one on in Settings → Models → Quotas first.' }
     const ready = on.filter((p) => {
       const s = this.at(p)
@@ -128,18 +153,19 @@ export class Quotas {
   }
 
   private start(p: string, now: number) {
-    const job = this.run(p as Reads, now)
+    const job = this.run(p, now)
     this.running.add(job)
     void job.finally(() => this.running.delete(job))
   }
 
   /** one read: its figure is kept in the ledger, a failure keeps the last good one, a hint changes nothing but its words */
-  private async run(p: Reads, now: number): Promise<void> {
+  private async run(p: string, now: number): Promise<void> {
     const s = this.at(p)
     s.reading = true
     s.tried = now
     try {
-      const r = await this.d.readers[p]()
+      const reader = this.allReaders()[p]
+      const r = await reader()
       // what this read says replaces what the last one did, the figure aside: a good one is kept, a hint or a failure is said
       s.failed = s.hint = undefined
       if ('figure' in r) {

@@ -12,6 +12,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { home, readJson, writeJson } from '../store.ts'
+import { baseKind } from './cli-accounts.ts'
 import { swallow } from './debug.ts'
 import { codexHome, piHome } from './readers/find.ts'
 import { agyHome } from './agy.ts'
@@ -140,10 +141,11 @@ const looked = new Map<string, number>()
 
 /** what this CLI takes, as it was read (or the table's), before any scope; nothing for a CLI Shepherdr passes no model to */
 export function rawOf(kind: string): CliModels | undefined {
-  if (!TABLE[kind]) return undefined
-  if (!TEST) ask(kind)
-  const c = cache[kind]
-  return c?.models.length || (c && !TABLE[kind].models.length) ? c : TABLE[kind]
+  const base = baseKind(kind)
+  if (!TABLE[base]) return undefined
+  if (!TEST) ask(base)
+  const c = cache[base]
+  return c?.models.length || (c && !TABLE[base].models.length) ? c : TABLE[base]
 }
 
 /** the harnesses whose own list has a model of this provider (pi, opencode): where a provider's models are offered at all */
@@ -154,15 +156,16 @@ export function offers(provider: string): string[] {
 
 /** what this CLI takes; nothing for a CLI Shepherdr passes no model or effort to */
 export function modelsOf(kind: string): CliModels | undefined {
-  const got = rawOf(kind)
+  const base = baseKind(kind)
+  const got = rawOf(base)
   if (!got) return undefined
   // scoping runs a glob per pattern over every model, and one snapshot asks for these models thousands of times (each
   // place's restart hint): kept while neither the list nor its patterns change
-  const patterns = kind === 'pi' ? piEnabled() : kind === 'opencode' ? opencodeScope : undefined
-  if (!patterns && kind !== 'pi') return got
-  const s = scoped[kind]
-  if (s?.from !== got || s.patterns !== patterns) scoped[kind] = { from: got, patterns, out: kind === 'pi' ? scopePi(withProvider(got), patterns) : scopeModels(got, patterns) }
-  return scoped[kind].out
+  const patterns = base === 'pi' ? piEnabled() : base === 'opencode' ? opencodeScope : undefined
+  if (!patterns && base !== 'pi') return got
+  const s = scoped[base]
+  if (s?.from !== got || s.patterns !== patterns) scoped[base] = { from: got, patterns, out: base === 'pi' ? scopePi(withProvider(got), patterns) : scopeModels(got, patterns) }
+  return scoped[base].out
 }
 
 /** each CLI's list as its patterns last scoped it, and what it was scoped from */
@@ -266,17 +269,18 @@ export function scopeModels(c: CliModels, patterns?: string[]): CliModels {
 /** a model by its id, its name on screen or an alias (opus, sonnet:high's sonnet), any case; nothing when this CLI
  *  doesn't have it, or can't tell (pi before it was asked) */
 export function findModel(kind: string, value?: string): Model | undefined {
+  const base = baseKind(kind)
   const v = value?.trim().toLowerCase()
-  const c = modelsOf(kind)
+  const c = modelsOf(base)
   if (!v || v === 'default' || !c) return undefined
   const all = [...c.models, ...(c.others ?? [])]
   return (
     all.find((m) => m.id.toLowerCase() === v || m.label.toLowerCase() === v) ??
-    (kind === 'claude' ? c.models.find((m) => m.id.startsWith(`claude-${v}-`) || m.id === `claude-${v}`) : undefined) ??
+    (base === 'claude' ? c.models.find((m) => m.id.startsWith(`claude-${v}-`) || m.id === `claude-${v}`) : undefined) ??
     // pi: a model without its provider
-    (kind === 'pi' ? all.find((m) => m.id.toLowerCase().endsWith(`/${v}`)) : undefined) ??
+    (base === 'pi' ? all.find((m) => m.id.toLowerCase().endsWith(`/${v}`)) : undefined) ??
     // agy: a full id (gemini-3.8-flash-low) is its base model, with that effort
-    (kind === 'agy' ? c.models.find((m) => agyFullIds(m).includes(v)) : undefined)
+    (base === 'agy' ? c.models.find((m) => agyFullIds(m).includes(v)) : undefined)
   )
 }
 
@@ -297,16 +301,18 @@ export const agyIds = (): string[] => (modelsOf('agy')?.models ?? []).flatMap(ag
 /** the model as the CLI takes it: its id, or what was written when the CLI can't tell */
 export function modelArg(kind: string, value?: string): string | undefined {
   if (!value || value === 'default') return undefined
+  const base = baseKind(kind)
   // agy takes its effort in the id: a full id stands as it is
-  if (kind === 'agy' && agyIds().includes(value)) return value
-  return findModel(kind, value)?.id ?? value
+  if (base === 'agy' && agyIds().includes(value)) return value
+  return findModel(base, value)?.id ?? value
 }
 
 /** the levels this model takes (the CLI's own, for its default model or one it can't tell about) */
 export function effortsOf(kind: string, model?: string): string[] {
-  const c = modelsOf(kind)
+  const base = baseKind(kind)
+  const c = modelsOf(base)
   if (!c) return []
-  return findModel(kind, model ?? c.default)?.efforts ?? c.efforts
+  return findModel(base, model ?? c.default)?.efforts ?? c.efforts
 }
 
 /** the level nearest to this one among these, a tie going to the lower; nothing for the CLI's own or an unknown word.
@@ -556,7 +562,8 @@ export function parsePi(list: string, help: string): CliModels | undefined {
 
 /** for tests: what the CLIs said */
 export function setModels(kind: string, c: CliModels | undefined) {
+  const base = baseKind(kind)
   cache = { ...cache }
-  if (c) cache[kind] = c
-  else delete cache[kind]
+  if (c) cache[base] = c
+  else delete cache[base]
 }

@@ -2,11 +2,12 @@
 // Settings block Shepherdr adds to the end of every new task's brief.
 import { join } from 'node:path'
 import { OLD_HEADS, SET_BY, SETTINGS_HEAD, type SetBy } from '../../shared/brief.ts'
-import { type Mode } from '../../shared/types.ts'
-import { ROOT } from '../root.ts'
+import type { Mode } from '../../shared/types.ts'
 import { has } from '../plugins.ts'
-import { BOX, helperDir } from './box.ts'
+import { ROOT } from '../root.ts'
 import { agyReviewSettings } from './agy.ts'
+import { BOX, helperDir } from './box.ts'
+import { accountOf, baseKind } from './cli-accounts.ts'
 import { flagWords } from './flags.ts'
 
 /** where an agent finds Shepherdr's files: its checkout here; on another machine the helper's copy (install.ts) */
@@ -80,15 +81,20 @@ export const REVIEW_RUN_TIMEOUT = 900_000
  * read-only mode: `bash` is in its tool list only so the reviewer can run `git diff`/`git log`, and the prompt forbids
  * changes. agy's mode is a prompt prefix with session deny rules; the other three use the CLI's own read-only mode.
  */
+const shellQuote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+
 export function reviewRunLine(r: Reviewer): string {
   const model = r.model && r.model !== 'default' ? r.model : undefined
   const effort = r.effort && r.effort !== 'default' ? r.effort : undefined
   const prompt = '"$(cat <prompt>)"'
   const out = '> <out> 2>&1 < /dev/null'
-  switch (r.kind) {
-    case 'claude':
+  switch (baseKind(r.kind)) {
+    case 'claude': {
+      const acc = accountOf(r.kind)
+      const prefix = acc ? `env -u CLAUDE_SECURESTORAGE_CONFIG_DIR CLAUDE_CONFIG_DIR=${shellQuote(acc.configDir)} ` : ''
       // --disallowedTools is variadic: without `--` it swallows the prompt that follows (`... -- "prompt"` is the fix)
-      return `timeout 900 claude -p --output-format stream-json --verbose --include-partial-messages ${model ? `--model ${model} ` : ''}${effort ? `--effort ${effort} ` : ''}--permission-mode plan --disallowedTools Edit,Write,NotebookEdit -- ${prompt} ${out}`
+      return `${prefix}timeout 900 claude -p --output-format stream-json --verbose --include-partial-messages ${model ? `--model ${model} ` : ''}${effort ? `--effort ${effort} ` : ''}--permission-mode plan --disallowedTools Edit,Write,NotebookEdit -- ${prompt} ${out}`
+    }
     case 'codex':
       // codex takes its effort from its own config, not a flag (as in oneShot), so only the model goes here
       return `timeout 900 codex exec -s read-only ${model ? `--model ${model} ` : ''}--json ${prompt} ${out}`
@@ -130,7 +136,7 @@ export function reviewerPaneArgs(r: Reviewer, o: { sessionId?: string; session?:
   const model = r.model && r.model !== 'default' ? r.model : undefined
   const effort = r.effort && r.effort !== 'default' ? r.effort : undefined
   const agyId = o.modelId ?? model
-  switch (r.kind) {
+  switch (baseKind(r.kind)) {
     case 'claude':
       // --disallowedTools is variadic: it must come last (there is no prompt argument here — the prompt is typed in
       // later — but --model/--effort after it would be swallowed as tool names, as the headless line's `--` shows)
@@ -173,7 +179,7 @@ export function reviewerPaneArgs(r: Reviewer, o: { sessionId?: string; session?:
 
 /** "a headless Codex or a Codex subagent (its default model and effort)", "… Claude Code … (model opus, high effort)" */
 export function reviewerWords(r: Reviewer) {
-  const name = REVIEWER_NAME[r.kind] ?? r.kind
+  const name = accountOf(r.kind)?.label ?? REVIEWER_NAME[r.kind] ?? r.kind
   const article = /^[aeiou]/i.test(name) ? 'an' : 'a'
   // OpenCode's headless run is its own command (the plan agent is its read-only one, as the advisor's run is)
   const headless =
@@ -223,7 +229,7 @@ const plural = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).j
 
 /** "Claude Code (its default model and effort)", "Codex (model gpt-5.5, high effort; extra flags --advisor=opus)" */
 function onWords(r: Reviewer) {
-  const name = REVIEWER_NAME[r.kind] ?? r.kind
+  const name = accountOf(r.kind)?.label ?? REVIEWER_NAME[r.kind] ?? r.kind
   const flags = r.flags?.length ? `extra flags ${flagWords(r.flags)}` : ''
   if (!r.model && !r.effort) return `${name} (${['its default model and effort', flags].filter(Boolean).join('; ')})`
   return `${name} (${[r.model ? `model ${r.model}` : 'its default model', r.effort ? `${r.effort} effort` : 'its default effort', flags].filter(Boolean).join(', ')})`

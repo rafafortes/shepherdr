@@ -5,8 +5,9 @@ import { closeSync, openSync, readdirSync, readlinkSync, readSync, statSync } fr
 import { join } from 'node:path'
 import { glance, rowsOf } from '../../shared/activity.ts'
 import type { Job, Step, TurnActivity } from '../../shared/types.ts'
+import { allClaudeHomes, isClaude } from './cli-accounts.ts'
 import type { Headless } from './readers/background.ts'
-import { claudeHome, claudeProjectDir, codexHome, findAgyLog, findOpencodeLog, findPiLog, logKind } from './readers/find.ts'
+import { claudeProjectDir, codexHome, findAgyLog, findOpencodeLog, findPiLog, logKind } from './readers/find.ts'
 import { ClaudeReader, LogTail, readerFor } from './readers/index.ts'
 import type { LogEvent, OutputAt } from './readers/types.ts'
 
@@ -297,7 +298,7 @@ export class JobLogs {
     if (!l) {
       // claude paths (a subagent's own log among them) keep the step-only reader; the other stores pick theirs by folder
       const kind = logKind(file)
-      const reader = file.includes('/subagents/') || !kind || kind === 'claude' ? new ClaudeReader(true) : readerFor(kind)!
+      const reader = file.includes('/subagents/') || !kind || isClaude(kind) ? new ClaudeReader(true) : readerFor(kind)!
       l = { tail: new LogTail(file, reader), ev: [], used: 0 }
       this.logs.set(file, l)
       // a few logs at a time: the oldest read goes
@@ -344,7 +345,7 @@ function headlessLog(h: Headless, own: string[], proc = '/proc'): string | undef
     if (cli === 'pi') return findPiLog(cwd(), h.at)
     if (cli === 'opencode') return findOpencodeLog(cwd(), h.at)
     if (cli === 'agy') return findAgyLog(cwd(), h.at)
-    const ours = (f: string) => f.endsWith('.jsonl') && (f.startsWith(join(codexHome(), 'sessions')) || f.startsWith(join(claudeHome(), 'projects')))
+    const ours = (f: string) => f.endsWith('.jsonl') && (f.startsWith(join(codexHome(), 'sessions')) || allClaudeHomes().some((homeDir) => f.startsWith(join(homeDir, 'projects'))))
     for (const fd of readdirSync(`${proc}/${h.pid}/fd`)) {
       try {
         const f = readlinkSync(`${proc}/${h.pid}/fd/${fd}`)
@@ -353,13 +354,21 @@ function headlessLog(h: Headless, own: string[], proc = '/proc'): string | undef
         /* closed meanwhile */
       }
     }
-    const dir = claudeProjectDir(cwd())
     let best: { f: string; t: number } | undefined
-    for (const n of readdirSync(dir)) {
-      const f = join(dir, n)
-      if (!n.endsWith('.jsonl') || own.includes(f)) continue
-      const t = statSync(f).mtimeMs
-      if (t >= h.at - 5000 && (!best || t > best.t)) best = { f, t }
+    for (const homeDir of allClaudeHomes()) {
+      const dir = claudeProjectDir(cwd(), homeDir)
+      let names: string[]
+      try {
+        names = readdirSync(dir)
+      } catch {
+        continue
+      }
+      for (const n of names) {
+        const f = join(dir, n)
+        if (!n.endsWith('.jsonl') || own.includes(f)) continue
+        const t = statSync(f).mtimeMs
+        if (t >= h.at - 5000 && (!best || t > best.t)) best = { f, t }
+      }
     }
     return best?.f
   } catch {

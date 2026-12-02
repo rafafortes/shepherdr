@@ -2,18 +2,19 @@
 // posts (update cards, choice cards, plans, artifacts, merge cards) kept in its own small log per chat.
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { shortUrl } from '../../shared/browser.ts'
 import {
-  apart,
-  cardMessage,
   type ActivityAnswer,
   type ActivityAsk,
+  type ArtifactPost,
+  apart,
   type Chat,
   type ChatChange,
   type ChatControls,
   type ChatDelta,
   type ChatEventDelta,
   type ChatEventFull,
-  type ArtifactPost,
+  cardMessage,
   type Job,
   type Message,
   type Peer,
@@ -23,23 +24,23 @@ import {
   type UpdateCard,
 } from '../../shared/types.ts'
 import { HOME, readJson, writeJson } from '../store.ts'
-import { stripHidden, type Agents, type OutItem } from './agents.ts'
-import { agentLines, excerpt, findQuoted, fromAgents, markerSoFar, parseBrowserNotes, parseReply, parseUserLine, quietReply, userLines, type FromAgent, type Parsed } from './chatlines.ts'
-import { pilotLine, wakeOf, type Woke } from './heartbeat.ts'
-import { shortUrl } from '../../shared/browser.ts'
+import { activityOf, codexThreadLog, cutOutput, headlessJob, JobLogs, type JobRec, lastLine, lineOf, outputAt, shown as shownStep, tailOf } from './activity.ts'
+import { type Agents, type OutItem, stripHidden } from './agents.ts'
+import { agentLines, excerpt, type FromAgent, findQuoted, fromAgents, markerSoFar, type Parsed, parseBrowserNotes, parseReply, parseUserLine, quietReply, userLines } from './chatlines.ts'
+import { isClaude } from './cli-accounts.ts'
+import { sameCommand } from './commands.ts'
+import { pilotLine, type Woke, wakeOf } from './heartbeat.ts'
 import { herdr } from './herdr.ts'
+import { findModel, modelsOf, nearest } from './models.ts'
 import { logKind } from './readers/find.ts'
 import { LogTail, readerFor } from './readers/index.ts'
 import type { LogEvent } from './readers/types.ts'
-import type { Cut } from './retry.ts'
-import { findModel, modelsOf, nearest } from './models.ts'
-import { sameCommand } from './commands.ts'
-import { sessionRuntime } from './runtime.ts'
 import { launchHarness } from './restart.ts'
+import type { Cut } from './retry.ts'
+import { sessionRuntime } from './runtime.ts'
+import { menuId, parseMenu, type ScreenMenu, sameScreen } from './screen.ts'
 import { CLI_NAME } from './settings.ts'
 import { replyOnScreen } from './streaming.ts'
-import { activityOf, codexThreadLog, cutOutput, headlessJob, JobLogs, lastLine, lineOf, outputAt, shown as shownStep, tailOf, type JobRec } from './activity.ts'
-import { menuId, parseMenu, sameScreen, type ScreenMenu } from './screen.ts'
 
 export { menuId, menuKeys, parseMenu, type ScreenMenu } from './screen.ts'
 
@@ -1087,7 +1088,7 @@ export class Chats {
     if (st === 'gone') return []
     const r = this.agents.record(key)
     let list = act.jobs.map((j) => ({ ...j }))
-    if (r?.kind === 'claude' && st !== 'working' && st !== 'blocked' && !this.agents.stillRuns(key)) list = []
+    if (r && isClaude(r.kind) && st !== 'working' && st !== 'blocked' && !this.agents.stillRuns(key)) list = []
     const heads = this.agents.procs.list(key).map((h) => headlessJob(h, r?.logs ?? []))
     // a headless agent run as a background shell is the agent, once
     if (heads.length) list = list.filter((j) => j.kind !== 'shell' || !/\b(codex (exec|e)|(claude|pi)\b.* (-p|--print))\b/.test(j.title))
@@ -1539,7 +1540,7 @@ export class Chats {
   private controls(key: string, kind: string): ChatControls {
     // only Claude Code changes model and effort mid-session (/model, /effort); Codex and pi change them only through
     // their own pickers: their menu only adds files
-    const c = kind === 'claude' ? modelsOf(kind) : undefined
+    const c = isClaude(kind) ? modelsOf(kind) : undefined
     const r = this.agents.record(key)
     const on = findModel(kind, r?.model) ?? findModel(kind, c?.default) ?? c?.models[0]
     if (!c || !on) return { models: [], model: 0, efforts: [], effort: 0 }

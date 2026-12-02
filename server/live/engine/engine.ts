@@ -1,5 +1,6 @@
 import { TaskIds } from '../task-ids.ts'
 import { trustWorktree } from '../trust.ts'
+import { accountEnv, baseKind, isClaude } from '../cli-accounts.ts'
 import { hostRulesPrompt, hostRulesText } from '../context-files.ts'
 import { cleanFlags, flagWords } from '../flags.ts'
 import { dropped, missing, retrying, startDelays } from '../herdr.ts'
@@ -1053,7 +1054,7 @@ export class Engine extends Emitter<Events> {
    *  leaves it to the human until someone writes */
   private failedStarts = new Map<string, { at: number; why: string }>()
   /** a CLI is installed here (a test says) */
-  installed = (kind: string) => !!Bun.which(kind)
+  installed = (kind: string) => !!Bun.which(baseKind(kind))
   /** the provider of a model key is out now (its run-outs, or the return watch's outage: source.ts): a harness out is not
    *  chosen, the next of its chain is (choose.ts). Unset: nothing is out */
   outNow?: (key: string) => { until?: string } | undefined
@@ -3137,13 +3138,13 @@ export class Engine extends Emitter<Events> {
         restart = async () => [await before(), moved].filter(Boolean).join('\n\n')
       } else first = first ? `${first}\n\n${moved}` : moved
     }
-    const env = this.env(key)
     const set = this.settings.harness('task', this.nameOf(t))
     // The harness this launch really uses, in one place: a restart or a backup's own choice, else what its record already
     // runs (a relaunch after a stop or a recovery), else the task's own --agent/--model/--effort, else Settings. Settings
     // only ever goes in `set` (the restart hint); it can never write kind/model/effort on a relaunch or a recovery, so
     // the record always shows the CLI and model that really run in the pane.
     const own = as ?? (rec ? { kind: rec.kind, model: rec.model, effort: rec.effort, flags: rec.flags } : (t.agent ?? set))
+    const env = { ...this.env(key), ...accountEnv(own.kind) }
     // extra flags belong to one CLI. A restart is authoritative: a restart from cleared Settings has no flags, so it
     // clears the old ones; a restart on the same CLI keeps the task's own --flags when the sheet brought none. Without
     // a restart, the record's flags survive a relaunch, a resume and a crash's recovery. A switch to another CLI has no
@@ -3168,7 +3169,7 @@ export class Engine extends Emitter<Events> {
     // reads every folder up to the home folder, so the digest would only repeat what it already has.
     const modelKey = keyOf(own.kind, own.model)
     const contextFiles = this.settings.contextFiles(this.nameOf(t), modelKey)
-    const rules = contextFiles !== 'all' && (own.kind === 'claude' || own.kind === 'pi') ? hostRulesPrompt(hostRulesText(this.settings.hostRules(this.nameOf(t), modelKey))) : ''
+    const rules = contextFiles !== 'all' && (isClaude(own.kind) || own.kind === 'pi') ? hostRulesPrompt(hostRulesText(this.settings.hostRules(this.nameOf(t), modelKey))) : ''
     const spec: Spec = {
       access: 'full',
       key,

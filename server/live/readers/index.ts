@@ -2,6 +2,7 @@
 // last one.
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { basename } from 'node:path'
+import { accountIds, isClaude } from '../cli-accounts.ts'
 import { mirrorConversation } from '../agy.ts'
 import { swallow } from '../debug.ts'
 import { mirrorSession } from '../opencode.ts'
@@ -26,15 +27,23 @@ const READERS: Record<string, () => Reader> = {
 /** Kinds with both runtime log discovery and a transcript reader. */
 export const CHAT_KINDS = Object.keys(READERS).filter((kind) => !!LOG_FINDERS[kind])
 
+/** All chat-capable CLI kinds, including any configured Claude accounts. */
+export function chatKinds(): string[] {
+  return [...CHAT_KINDS, ...accountIds()]
+}
+
 export function chatProblem(kind: string): string | undefined {
-  if (!CHAT_KINDS.includes(kind)) return `${kind} does not support Shepherdr chat: no chat log reader is available. Choose ${CHAT_KINDS.join(', ')}. Headless review support is separate.`
+  const kinds = chatKinds()
+  if (!kinds.includes(kind)) return `${kind} does not support Shepherdr chat: no chat log reader is available. Choose ${kinds.join(', ')}. Headless review support is separate.`
 }
 
 /** a fresh reader for herdr's agent kind (readers remember open questions and split replies per file) */
 export function readerFor(cli: string): Reader | undefined {
   const kind = cli.toLowerCase()
   const key = kind === 'claude-code' || kind === 'claudecode' ? 'claude' : kind
-  return Object.hasOwn(READERS, key) ? READERS[key]() : undefined
+  if (Object.hasOwn(READERS, key)) return READERS[key]()
+  if (isClaude(key)) return new ClaudeReader(false, key)
+  return undefined
 }
 
 // read big files a piece at a time; Claude Code logs reach tens of MB

@@ -1,4 +1,5 @@
 import { chatProblem } from './readers/index.ts'
+import { applyAccountEnv, baseKind, claudeConfigDirFor, isClaude } from './cli-accounts.ts'
 import { LinkBackoff } from './recovery.ts'
 // Every agent Shepherdr talks to is an ordinary herdr agent. This keeps which herdr agent and which log files belong
 // to each chat, starts and resumes agents, and sends what you write: at once, even while the agent works (Claude Code,
@@ -118,10 +119,10 @@ function mirrorAgy(id: string): string {
 
 /** a Claude Code session, copied into the project folder of the cwd it resumes in (Claude Code looks for it only
  *  there) from wherever it was written on that machine; its log path, or nothing when there is none */
-export function carryClaudeSession(id: string, cwd: LogCwd): string | undefined {
-  const to = claudeLogPath(cwd, id)
+export function carryClaudeSession(id: string, cwd: LogCwd, configDir?: string): string | undefined {
+  const to = claudeLogPath(cwd, id, configDir)
   const sh = `[ -e "$1" ] && exit 0; src=$(ls -t "$2"/*/"$3.jsonl" 2>/dev/null | head -n 1); [ -n "$src" ] || exit 1; mkdir -p "$(dirname "$1")" && cp "$src" "$1"`
-  return runSync(['/bin/sh', '-c', sh, 'carry', task.unmirrored(to), task.unmirrored(join(claudeHome(), 'projects')), id]).code === 0 ? to : undefined
+  return runSync(['/bin/sh', '-c', sh, 'carry', task.unmirrored(to), task.unmirrored(join(configDir ?? claudeHome(), 'projects')), id]).code === 0 ? to : undefined
 }
 
 export interface AgentRecord {
@@ -681,7 +682,7 @@ export class Agents extends Emitter<Events> {
   /** Runtime fields reported by this launch's main Claude process, never its subagents. */
   runtimeHook(key: string) {
     const r = this.records[key]
-    if (!r?.hooks || r.kind !== 'claude' || !this.info(key)) return undefined
+    if (!r?.hooks || !isClaude(r.kind) || !this.info(key)) return undefined
     const h = this.hooks.read(mirrored(r.hooks)).runtime
     return h && h.at >= r.started && (!h.session || h.session === r.sessionId) ? h : undefined
   }
@@ -910,7 +911,7 @@ export class Agents extends Emitter<Events> {
       return
     }
     const p = await herdr.processInfo(pane)
-    const proc = p.foreground_processes?.find((x) => x.pid && isAgentProcess(r.kind, x.argv))
+    const proc = p.foreground_processes?.find((x) => x.pid && isAgentProcess(baseKind(r.kind), x.argv))
     if (!proc?.pid || r.finished || this.records[r.key]?.finished || (!own && this.stopping.has(r.key))) {
       this.routes.delete(r.key)
       this.secretAccess.revoke(r.key)
@@ -1053,7 +1054,7 @@ export class Agents extends Emitter<Events> {
     if (r?.kind === 'agy') return st === 'idle' || st === 'done' ? this.screens.get(key) : undefined
     // OpenCode keeps its background shells under its own pty daemon, and wakes the agent when one ends
     if (r?.kind === 'opencode') return st === 'idle' || st === 'done' ? this.opencodeWork(key) : undefined
-    if (r?.kind !== 'claude' || st === 'working' || st === 'blocked' || st === 'gone') return undefined
+    if (!isClaude(r?.kind) || st === 'working' || st === 'blocked' || st === 'gone') return undefined
     const file = this.sessions.status(r.sessionId, this.logCwds(key))
     // its hooks said what still ran as its turn ended; its session file is newer once that work is gone, or once a
     // subagent runs again (one that paused on shells of its own woke)
@@ -1092,7 +1093,7 @@ export class Agents extends Emitter<Events> {
     // OpenCode has no hooks or session file: its database tells of a running subagent, and only when that cannot tell
     // is its footer read (as agy's always is)
     if (r.kind === 'opencode') return r.sessionId && opencodeSubagentRunning(r.sessionId) === undefined ? pane : undefined
-    return r.kind === 'claude' && !this.said(key) && this.sessions.status(r.sessionId, this.logCwds(key)) === undefined ? pane : undefined
+    return isClaude(r.kind) && !this.said(key) && this.sessions.status(r.sessionId, this.logCwds(key)) === undefined ? pane : undefined
   }
 
   /** what the pane's screen says still runs in the background, for an idle or done agent that has no other way to say it:
@@ -1266,8 +1267,8 @@ export class Agents extends Emitter<Events> {
     if (s.kind === 'path' && addLog(r, mirrored(s.value))) {
       this.save()
       this.emit('logs', key)
-    } else if (s.kind === 'id' && r.kind === 'claude') {
-      const p = claudeLogPath(this.logCwds(key), s.value)
+    } else if (s.kind === 'id' && isClaude(r.kind)) {
+      const p = claudeLogPath(this.logCwds(key), s.value, claudeConfigDirFor(r.kind, r.env))
       if (addLog(r, p)) {
         r.sessionId = s.value
         this.save()
@@ -1280,11 +1281,11 @@ export class Agents extends Emitter<Events> {
    *  joins the chat's logs, and resuming it resumes that one */
   followSession(key: string) {
     const r = this.records[key]
-    if (r?.kind !== 'claude' || !r.hooks) return
+    if (!isClaude(r?.kind) || !r.hooks) return
     const s = this.hooks.read(mirrored(r.hooks)).session
     // another machine's copy of its events may still be an earlier run's, until the new run's first event comes
     if (!s || s.id === r.sessionId || s.at < r.started - 5000) return
-    const log = s.log ? mirrored(s.log) : claudeLogPath(this.logCwds(key), s.id)
+    const log = s.log ? mirrored(s.log) : claudeLogPath(this.logCwds(key), s.id, claudeConfigDirFor(r.kind, r.env))
     r.sessionId = s.id
     addLog(r, log)
     this.save()
@@ -1295,9 +1296,9 @@ export class Agents extends Emitter<Events> {
    *  CLI's newest log changed since then, once it is one the chat doesn't read yet */
   follow(key: string, since: number) {
     const r = this.records[key]
-    if (!r || (r.kind === 'claude' && r.hooks)) return
+    if (!r || (isClaude(r.kind) && r.hooks)) return
     const look = () => {
-      const f = findLog(r.kind, this.logCwds(key), since - 1000)
+      const f = findLog(r.kind, this.logCwds(key), since - 1000, isClaude(r.kind) ? claudeConfigDirFor(r.kind, r.env) : undefined)
       if (!f || !addLog(r, f)) return
       // Claude Code and pi resume by the id in its name, OpenCode by its session id (its mirror is named by it); Codex by
       // its last log
@@ -1316,24 +1317,23 @@ export class Agents extends Emitter<Events> {
     if (!r) return
     const since = r.started - 5000
     const cwds = this.logCwds(key)
-    const f =
-      r.kind === 'claude'
-        ? r.sessionId
-          ? claudeLogPath(cwds, r.sessionId)
-          : findClaudeLog(cwds, since)
-        : r.kind === 'codex'
-          ? findCodexLog(cwds, since)
-          : r.kind === 'pi'
-            ? findPiLog(cwds, since)
-            : r.kind === 'opencode'
+    const f = isClaude(r.kind)
+      ? r.sessionId
+        ? claudeLogPath(cwds, r.sessionId, claudeConfigDirFor(r.kind, r.env))
+        : findClaudeLog(cwds, since, claudeConfigDirFor(r.kind, r.env))
+      : r.kind === 'codex'
+        ? findCodexLog(cwds, since)
+        : r.kind === 'pi'
+          ? findPiLog(cwds, since)
+          : r.kind === 'opencode'
+            ? r.sessionId
+              ? mirrorOpencode(r.sessionId)
+              : findOpencodeLog(cwds, since)
+            : r.kind === 'agy'
               ? r.sessionId
-                ? mirrorOpencode(r.sessionId)
-                : findOpencodeLog(cwds, since)
-              : r.kind === 'agy'
-                ? r.sessionId
-                  ? mirrorAgy(r.sessionId)
-                  : findAgyLog(cwds, since)
-                : undefined
+                ? mirrorAgy(r.sessionId)
+                : findAgyLog(cwds, since)
+              : undefined
     // agy names its conversation by the log's name: that id is what --conversation resumes
     if (f && r.kind === 'agy') r.sessionId = logName(f).replace(/\.jsonl$/, '')
     if (f && addLog(r, f)) {
@@ -1414,7 +1414,7 @@ export class Agents extends Emitter<Events> {
       cwd: spec.cwd,
       workspace: spec.workspace,
       tab: spec.tab ?? old?.tab,
-      env: spec.env ?? old?.env,
+      env: applyAccountEnv(spec.env ?? old?.env, spec.kind),
     }
     const make = spec.pane ?? (() => this.paneFor(record, spec.was))
     let pane: string | undefined
@@ -1487,7 +1487,7 @@ export class Agents extends Emitter<Events> {
       cwd: spec.cwd,
       workspace: spec.workspace,
       tab: spec.tab ?? r.tab,
-      env: spec.env ?? r.env,
+      env: applyAccountEnv(spec.env ?? r.env, spec.kind),
       access: spec.access ?? r.access,
       model: spec.model ?? r.model,
       effort: spec.effort ?? r.effort,
@@ -1518,9 +1518,9 @@ export class Agents extends Emitter<Events> {
     this.flushRecords()
     task.mkdirSync(r.cwd, { recursive: true })
     // it starts in another folder now: its session goes with it, where --resume looks for it
-    if (resume && r.kind === 'claude' && r.sessionId && from !== r.cwd) {
+    if (resume && isClaude(r.kind) && r.sessionId && from !== r.cwd) {
       const id = r.sessionId
-      const log = carryClaudeSession(id, this.logCwds(spec.key))
+      const log = carryClaudeSession(id, this.logCwds(spec.key), claudeConfigDirFor(r.kind, r.env))
       if (log) r.logs = [...r.logs.filter((f) => !f.endsWith(`/${id}.jsonl`)), log]
     }
     // herdr dropping a call (it closes a connection it was sent too late, see herdr.ts PASSING) is no failed start: each of
@@ -1542,7 +1542,7 @@ export class Agents extends Emitter<Events> {
       this.flushRecords()
       await this.again(r, () =>
         // a new pane needs a moment before its shell is at the prompt; the waits live with the reviewer's launch too
-        startInPane(herdr, r.name, r.kind, pane, args, { giveUp: (e) => console.error(`shepherdr: could not start ${r.name}: ${(e as Error).message}`) }),
+        startInPane(herdr, r.name, baseKind(r.kind), pane, args, { giveUp: (e) => console.error(`shepherdr: could not start ${r.name}: ${(e as Error).message}`) }),
       )
       ran = true
       await this.refresh()
@@ -1570,7 +1570,7 @@ export class Agents extends Emitter<Events> {
       // CLIs without an option for extra instructions get them first, hidden from the chat: Claude Code and pi take them as
       // a flag, OpenCode in its session (prepareOpencode). Both wait until the CLI is ready, ahead of what you sent
       // meanwhile (a restart)
-      this.queue(r.key, [r.kind !== 'claude' && r.kind !== 'pi' && r.kind !== 'opencode' && (!resume || changedPrompt) && r.system ? hidden(r.system) : '', first ?? ''].filter(Boolean), true)
+      this.queue(r.key, [!isClaude(r.kind) && r.kind !== 'pi' && r.kind !== 'opencode' && (!resume || changedPrompt) && r.system ? hidden(r.system) : '', first ?? ''].filter(Boolean), true)
       setTimeout(() => this.deliver(r.key), 1000)
       setTimeout(() => this.discoverLog(r.key), 3000)
       setTimeout(() => this.discoverLog(r.key), 15000)
@@ -1642,7 +1642,7 @@ export class Agents extends Emitter<Events> {
     // goes in as the nearest it has
     const model = modelArg(r.kind, r.model)
     const effort = effortFor(r.kind, r.effort, r.model)
-    if (r.kind === 'claude') {
+    if (isClaude(r.kind)) {
       if (resume && r.sessionId) a.push('--resume', r.sessionId)
       else if (r.sessionId) a.push('--session-id', r.sessionId)
       // its hooks tell Shepherdr what it does (readers/hooks.ts), from a settings file of its own: yours stay untouched.
@@ -1653,7 +1653,7 @@ export class Agents extends Emitter<Events> {
       const h = hookSettings(HOOKS_DIR, r.name, {
         command: agentEnv(r.key, ROOT).SHEPHERDR_COMMAND,
         chat: r.key,
-        ...(this.narrowed(r) ? { excludes: claudeExcludes(r.cwd, claudeConfigDir(r.env), r.contextFiles === 'project' ? 'project' : 'worktree') } : {}),
+        ...(this.narrowed(r) ? { excludes: claudeExcludes(r.cwd, claudeConfigDirFor(r.kind, r.env, claudeConfigDir(r.env)), r.contextFiles === 'project' ? 'project' : 'worktree') } : {}),
       })
       r.hooks = h.events
       a.push('--settings', h.settings)
@@ -1738,7 +1738,7 @@ export class Agents extends Emitter<Events> {
    * is no switch to build a feature on).
    */
   private narrowed(r: AgentRecord) {
-    return (r.contextFiles === 'worktree' || r.contextFiles === 'project') && taskWorktreeKey(r.key) && (r.kind === 'claude' || r.kind === 'pi')
+    return (r.contextFiles === 'worktree' || r.contextFiles === 'project') && taskWorktreeKey(r.key) && (isClaude(r.kind) || r.kind === 'pi')
   }
 
   /** pi started with --no-context-files by the human's own flag reads none, and keeps none */
@@ -1761,7 +1761,7 @@ export class Agents extends Emitter<Events> {
   /** the files Shepherdr starts its CLI with now, by flag: its hooks' settings and its instructions. One started with
    *  others (herdr restored an older command after it restarted) runs without them */
   filesOf(r: AgentRecord): Record<string, string> {
-    if (r.kind === 'claude') return { '--settings': join(HOOKS_DIR, `${r.name}.settings.json`), ...(r.system ? { '--append-system-prompt-file': promptPath(r.name) } : {}) }
+    if (isClaude(r.kind)) return { '--settings': join(HOOKS_DIR, `${r.name}.settings.json`), ...(r.system ? { '--append-system-prompt-file': promptPath(r.name) } : {}) }
     if (r.kind === 'pi' && (r.system || this.keeps(r))) return { '--append-system-prompt': promptPath(r.name) }
     return {}
   }
@@ -1778,7 +1778,7 @@ export class Agents extends Emitter<Events> {
     // a launch herdr has not finished yet is neither gone nor exited (agentWrong): starting it again would launch it twice
     if (a.launch_pending) return undefined
     const p = await herdr.processInfo(a.pane_id).catch(() => null)
-    return agentWrong(a, p, r.kind, this.filesOf(r))
+    return agentWrong(a, p, baseKind(r.kind), this.filesOf(r))
   }
 
   /** whether its hooks last said it was at work, even while it is gone: a turn its log shows over is over */
@@ -2071,7 +2071,7 @@ export class Agents extends Emitter<Events> {
    * was pressed: false once its turn is over, since what it queued goes in on its own then.
    */
   async steerNow(key: string): Promise<boolean> {
-    if (this.record(key)?.kind !== 'claude') return false
+    if (!isClaude(this.record(key)?.kind)) return false
     for (let i = 0; i < 4; i++) {
       await new Promise((r) => setTimeout(r, i ? 300 : 150))
       const a = this.status(key) === 'working' ? this.info(key) : undefined

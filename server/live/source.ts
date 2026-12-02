@@ -60,6 +60,7 @@ import { agentEnv, BOX, boxHome, notifiesWith, run } from './box.ts'
 import { type BrowserBridge, type BrowserClient, Browsers } from './browser.ts'
 import { excerpt, type FromAgent, line, tag } from './chatlines.ts'
 import { Chats, menuId, menuKeys, rememberReply } from './chats.ts'
+import { accounts, applyAccountEnv, claudeConfigDirFor, isClaude } from './cli-accounts.ts'
 import { type CliCommands, createCliCommands } from './cli-commands.ts'
 import { HOME_NO_PLACE, statusLine } from './cli-shared.ts'
 import { SECRET as COMMANDCODE_KEY, readCommandCode as readCommandCodeQuota } from './command-code-quota.ts'
@@ -123,7 +124,7 @@ import { ProfileSchedules } from './profile-schedule.ts'
 import { type Change, PROFILES_ON_MAIN, ProfileStore, Profiles, type Site, waitingPicks } from './profiles.ts'
 import { type BackWhy, backupCardWords, backupKeptLine, coordinatorHandOverLine, coordinatorPrompt, privatePrompt, relaunchedLine, restartLine, resumedLine, wentBackCardWords } from './prompts.ts'
 import { alertShare, Quotas } from './quotas.ts'
-import { claudeHome, claudeProjectDirs, piSessionDirs } from './readers/find.ts'
+import { claudeProjectDirs, piSessionDirs } from './readers/find.ts'
 import { RequestedNewsMailbox } from './requested-news.ts'
 import { agentCounts, FOLDERS, folderSize, orphanChromes, type Resources } from './resources.ts'
 import { chainWords, fitHarness, type Harness, harnessProblem, harnessWords, type RestartAllRow, recentChat, restartAllWords, restartHint, restartInfo, sameHarness } from './restart.ts'
@@ -235,11 +236,21 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** Settings → Models → Quotas (quotas.ts): Claude Code's /usage, Command Code's account (its key from Secrets), and the
    *  alerts of every window at the warning share. A test puts its own Claude read and Command Code's fetch here, so no
    *  real CLI or API is called from one */
-  claudeRead: (now: () => number) => Promise<Reading> = (now) => readClaude(now)
+  claudeRead: (now: () => number, opts?: { configDir?: string; label?: string }) => Promise<Reading> = (now, opts) => readClaude(now, undefined, opts)
   commandFetch: typeof fetch = fetch
   quotas = new Quotas({
     usage: this.usage,
     readers: { claude: () => this.claudeRead(Date.now), 'pi.commandcode': () => this.readCommandCode() },
+    extraReaders: () =>
+      Object.fromEntries(
+        accounts().map((a) => [
+          a.id,
+          {
+            switchKey: `quota.${a.id}`,
+            read: () => this.claudeRead(Date.now, { configDir: a.configDir, label: a.label }),
+          },
+        ]),
+      ),
     on: (key) => this.settings.get(key) !== 'off',
     alertAt: () => alertShare(this.settings.get('quota.alertAt')),
     alert: (provider, window, title, body) =>
@@ -722,11 +733,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const d = new Date(t)
       return `${b.home}/.codex/sessions/${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`
     }
-    const dirs = [join(boxDir(), 'hooks'), `${b.home}/.claude/sessions`, day(Date.now()), day(Date.now() - 86_400_000)]
+    const dirs = [join(boxDir(), 'hooks'), ...new Set([`${b.home}/.claude/sessions`, ...accounts().map((a) => join(a.configDir, 'sessions'))]), day(Date.now()), day(Date.now() - 86_400_000)]
     const files: string[] = []
     for (const [key, r] of Object.entries(this.agents.records)) {
       const cwds = this.agents.logCwds(key)
-      if (r.kind === 'claude') dirs.push(...claudeProjectDirs(cwds).map(task.unmirrored))
+      if (isClaude(r.kind)) dirs.push(...claudeProjectDirs(cwds, claudeConfigDirFor(r.kind, r.env)).map(task.unmirrored))
       if (r.kind === 'pi') dirs.push(...piSessionDirs(cwds).map(task.unmirrored))
       files.push(...r.logs.map(task.unmirrored))
     }
@@ -2270,7 +2281,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         coordinatorPrompt({ role: this.roleOf(id), name: c.label, path: c.path, machine: NAME, chat: id }, this.places.mode(id)) +
         '\n\n' +
         privatePrompt(this.settings.instructions('coordinator', this.spaceKey(id))),
-      env: agentEnv(id, ROOT),
+      env: applyAccountEnv(agentEnv(id, ROOT), ownKind),
     }
     const go = o.restart ? this.agents.restart(spec, o.restart) : this.agents.ensure(spec)
     // a new run counts on its model from now on, before the agent shows it at work there (engine.runs)
@@ -2664,17 +2675,17 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    * back to what it started on, with the same proof, so no half-applied mix is left behind.
    */
   /** a file in the CLI's own home on the agent's machine (CLAUDE_CONFIG_DIR decides which one) */
-  private agentPath(rel: string) {
-    return join(claudeHome(), basename(rel))
+  private agentPath(rel: string, kind: string, env?: Record<string, string>) {
+    return join(claudeConfigDirFor(kind, env), basename(rel))
   }
 
-  private async readAgentFile(rel: string): Promise<string | null> {
-    const r = await run(['cat', this.agentPath(rel)])
+  private async readAgentFile(rel: string, kind: string, env?: Record<string, string>): Promise<string | null> {
+    const r = await run(['cat', this.agentPath(rel, kind, env)])
     return r.code === 0 ? r.out : null
   }
 
-  private async writeAgentFile(rel: string, text: string): Promise<void> {
-    await run(['sh', '-c', 'cat > "$1"', 'shepherdr', this.agentPath(rel)], { stdin: text })
+  private async writeAgentFile(rel: string, text: string, kind: string, env?: Record<string, string>): Promise<void> {
+    await run(['sh', '-c', 'cat > "$1"', 'shepherdr', this.agentPath(rel, kind, env)], { stdin: text })
   }
 
   private async liveSwitch(key: string, pick: { kind: string; model?: string; effort?: string }, injected?: SwitchIO) {
@@ -2735,8 +2746,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           },
           sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
           // the CLI saves /model and /effort as defaults for new sessions too: read and put back only what it touched
-          readFile: (rel) => this.readAgentFile(rel),
-          writeFile: (rel, text) => this.writeAgentFile(rel, text),
+          readFile: (rel) => this.readAgentFile(rel, to.kind, this.agents.record(key)?.env),
+          writeFile: (rel, text) => this.writeAgentFile(rel, text, to.kind, this.agents.record(key)?.env),
         }
       })()
     const names = Object.fromEntries((modelsOf(to.kind)?.models ?? []).map((m) => [m.id, m.label]))

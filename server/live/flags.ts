@@ -15,6 +15,7 @@
  */
 
 import { statSync } from 'node:fs'
+import { baseKind } from './cli-accounts.ts'
 
 export type Kind = 'claude' | 'codex' | 'pi' | 'opencode' | 'agy'
 export const KINDS: readonly Kind[] = ['claude', 'codex', 'pi', 'opencode', 'agy']
@@ -337,6 +338,12 @@ const TABLES: Record<Kind, Table> = { claude: CLAUDE, codex: CODEX, pi: PI, open
 
 const isKind = (k: string): k is Kind => Object.hasOwn(TABLES, k)
 
+/** Resolve an agent kind (or configured Claude account id) to its underlying flag table kind. */
+export function flagKind(kind: string): Kind | undefined {
+  const base = baseKind(kind)
+  return isKind(base) ? base : undefined
+}
+
 /** a cached `--help` per CLI, keyed to the binary's mtime so an update's new flags are seen without a restart.
  *  A test can set one with `setHelp(kind, text)` so no binary is needed. */
 const helps = new Map<string, { text: string; at: number; read: number }>()
@@ -442,15 +449,16 @@ function splitWords(line: string): string[] {
 /** parse and normalize `given` (a shell line, or a list of words) for `kind`. A refusal throws with why.
  *  Each flag is one word: `--advisor opus` -> `--advisor=opus`, a repeated flag one word per value. */
 export function parseFlags(kind: string, given: string | string[], help?: string): string[] {
-  if (!isKind(kind)) throw new Error(`Extra flags are for ${KINDS.join(', ')}, not ${kind}.`)
-  const table = TABLES[kind]
+  const base = flagKind(kind)
+  if (!base) throw new Error(`Extra flags are for ${KINDS.join(', ')}, not ${kind}.`)
+  const table = TABLES[base]
   const words = typeof given === 'string' ? splitWords(given) : (given ?? []).map(String)
-  const fromHelp = helpFlags(help ?? helpOf(kind))
+  const fromHelp = helpFlags(help ?? helpOf(base))
   const out: string[] = []
   for (let i = 0; i < words.length; i++) {
     const w = words[i]
     if (!w.startsWith('-') || w === '-' || w === '--') {
-      throw new Error(`${JSON.stringify(w)} isn't a flag: extra flags are flags of ${NAMES[kind]}, each with its value (not a prompt or command).`)
+      throw new Error(`${JSON.stringify(w)} isn't a flag: extra flags are flags of ${NAMES[base]}, each with its value (not a prompt or command).`)
     }
     let [name, eq, val] = [w.split('=')[0], w.includes('='), w.slice(w.indexOf('=') + 1)]
     if (!name.startsWith('--')) {
@@ -466,7 +474,7 @@ export function parseFlags(kind: string, given: string | string[], help?: string
     const why = table.refused[name]
     if (why) throw new Error(`${name} can't be an extra flag: ${why}`)
     const arity = table.allowed[name] ?? fromHelp[name]
-    if (!arity) throw new Error(`${NAMES[kind]} has no ${name} flag (see \`${table.bin} --help\`).`)
+    if (!arity) throw new Error(`${NAMES[base]} has no ${name} flag (see \`${table.bin} --help\`).`)
     if (arity === 'none') {
       if (eq) throw new Error(`${name} takes no value.`)
       out.push(name)
@@ -483,7 +491,7 @@ export function parseFlags(kind: string, given: string | string[], help?: string
       continue
     }
     for (const v of vals) {
-      if (kind === 'codex' && name === '--config') {
+      if (base === 'codex' && name === '--config') {
         const key = v.split(/[.=]/, 1)[0].trim()
         if (!v.includes('=') || !key) throw new Error('--config takes key=value, like -c model_verbosity="high".')
         const set = table.configKeys?.[key]

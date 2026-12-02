@@ -47,7 +47,7 @@ export type Parsed = { state: 'ok'; windows: QuotaWindow[] } | { state: 'signed-
 
 /** what /usage printed, as Claude Code 2.1 words it: `Current week (all models): 10% used · resets Nov 6, 11:59am (UTC)`.
  *  A line it leaves out (no week, say) is no window; the rest still count */
-export function parseClaude(text: string, now: number): Parsed {
+export function parseClaude(text: string, now: number, label = 'Claude Code'): Parsed {
   const windows: QuotaWindow[] = []
   for (const line of text.split('\n')) {
     const m = line.trim().match(/^(.+?): (\d+(?:\.\d+)?)% used(?: · resets (.+))?$/)
@@ -59,7 +59,7 @@ export function parseClaude(text: string, now: number): Parsed {
   if (/not logged in|\/login/i.test(text)) return { state: 'signed-out' }
   // with no subscription, signed out or on an API key, /usage is only the session's cost
   if (/^Total cost:/m.test(text)) return { state: 'no-plan' }
-  return { state: 'unknown', why: "Claude Code's answer had no limits in it" }
+  return { state: 'unknown', why: `${label}'s answer had no limits in it` }
 }
 
 /** the command under bubblewrap: the whole root read-only, a throwaway /tmp, the network the CLI's own answer needs. Undefined
@@ -126,30 +126,34 @@ export const HOST: Host = {
 
 const quiet = (host: Host, command: string[]) => (host.which('nice') ? ['nice', '-n', '19', ...command] : command)
 
-/** one read of Claude Code's /usage. Nothing is read without bubblewrap, nor while the login is due for renewal */
-export async function readClaude(now: () => number = Date.now, host: Host = HOST): Promise<Reading> {
+/** one read of Claude Code's /usage (default login or a configured Claude account). Nothing is read without bubblewrap, nor while the login is due for renewal */
+export async function readClaude(now: () => number = Date.now, host: Host = HOST, opts?: { configDir?: string; label?: string }): Promise<Reading> {
+  const label = opts?.label || 'Claude Code'
   const binary = host.which('claude')
   if (!binary) return { hint: 'Claude Code is not installed on this machine.' }
   const bwrap = host.which('bwrap')
   // the seal is checked first: a read without it is never made, whatever else is true
   if (!bwrap) return { hint: 'Needs bubblewrap (bwrap) to read it safely, so nothing is read until it is installed: sudo apt install bubblewrap.' }
-  const config = host.env.CLAUDE_CONFIG_DIR || join(host.home, '.claude')
-  if (!host.exists(config)) return { hint: 'Not signed in to Claude Code on this machine.' }
+  const config = opts?.configDir || host.env.CLAUDE_CONFIG_DIR || join(host.home, '.claude')
+  if (!host.exists(config)) return { hint: `Not signed in to ${label} on this machine.` }
   const login = host.read(join(config, '.credentials.json'))
-  if (login !== null && claudeLoginDue(login, now())) return { hint: 'Its sign-in is near renewal: the next Claude Code run renews it, and the read waits for that.' }
+  if (login !== null && claudeLoginDue(login, now())) return { hint: `Its sign-in is near renewal: the next ${label} run renews it, and the read waits for that.` }
   const argv = sealed(quiet(host, [binary, '-p', '/usage', '--output-format', 'json', '--no-session-persistence', '--setting-sources', '', '--strict-mcp-config']), bwrap)!
-  const run = await host.run(argv, { env: { ...host.env, TZ: 'UTC', TMPDIR: '/tmp' }, timeoutMs: RUN_LIMIT_MS })
-  if (run.timedOut) return { reason: 'Claude Code took longer than a minute to answer.' }
+  const run = await host.run(argv, {
+    env: { ...host.env, CLAUDE_CONFIG_DIR: config, CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined, TZ: 'UTC', TMPDIR: '/tmp' },
+    timeoutMs: RUN_LIMIT_MS,
+  })
+  if (run.timedOut) return { reason: `${label} took longer than a minute to answer.` }
   let result: unknown
   try {
     result = JSON.parse(run.stdout)?.result
   } catch {
-    return { reason: "Couldn't read Claude Code's answer." }
+    return { reason: `Couldn't read ${label}'s answer.` }
   }
-  if (typeof result !== 'string') return { reason: "Couldn't read Claude Code's answer." }
-  const parsed = parseClaude(result, now())
-  if (parsed.state === 'ok') return { figure: { windows: parsed.windows, source: "from Claude Code's /usage", at: now() } }
-  if (parsed.state === 'signed-out') return { reason: 'Claude Code is not signed in.' }
-  if (parsed.state === 'no-plan') return { hint: 'Claude Code shows no plan limits here: an API key, or no subscription.' }
+  if (typeof result !== 'string') return { reason: `Couldn't read ${label}'s answer.` }
+  const parsed = parseClaude(result, now(), label)
+  if (parsed.state === 'ok') return { figure: { windows: parsed.windows, source: `from ${label}'s /usage`, at: now() } }
+  if (parsed.state === 'signed-out') return { reason: `${label} is not signed in.` }
+  if (parsed.state === 'no-plan') return { hint: `${label} shows no plan limits here: an API key, or no subscription.` }
   return { reason: parsed.why }
 }

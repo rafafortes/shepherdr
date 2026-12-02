@@ -5,8 +5,8 @@
 // entry wins over its provider's. Patterns are lowercase, as the model keys are kept. A number is 0 to 200: 0 BLOCKS the
 // model, so nothing starts on it (never waits for it either); no entry is no cap (unlimited), and off is no caps at all.
 
-import type { SummaryAtOnce, SummarySpaceCap } from './types.ts'
 import { patternWords } from './harness.ts'
+import type { SummaryAtOnce, SummarySpaceCap } from './types.ts'
 
 /** the most entries one setting holds: every provider and model of the CLIs (five of them, each with many models) can
  *  have its own limit; the bound only keeps a runaway text out */
@@ -146,7 +146,7 @@ const SINGLE_ACCOUNT = ['claude', 'codex', 'agy', 'pi']
 /** whether a pattern is in the harness form (`pi.spark`, `claude/claude-opus-5-5`) or names a single-account CLI */
 export const isHarnessPattern = (pattern: string) => {
   const provider = providerOfKey(pattern)
-  return provider.includes('.') || SINGLE_ACCOUNT.includes(provider)
+  return provider.includes('.') || SINGLE_ACCOUNT.includes(provider) || provider.startsWith('claude-')
 }
 
 /** the harness·provider patterns an old provider name (`anthropic`, `openai`, `opencode`, `spark`) stands for: its single-account

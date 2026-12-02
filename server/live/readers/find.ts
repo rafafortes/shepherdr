@@ -5,6 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { home } from '../../store.ts'
 import { swallow } from '../debug.ts'
+import { accountOf, claudeKindForLog, isClaude } from '../cli-accounts.ts'
 import { conversationLog } from '../agy.ts'
 import { mirrorSession, newestSession, opencodeLogPath } from '../opencode.ts'
 
@@ -77,8 +78,8 @@ function newestLog(dirs: string | string[], reader: string, sinceMs = 0): string
 const MAX_NAME = 200
 
 /** the project folder for a cwd */
-export function claudeProjectDir(cwd: string): string {
-  const root = join(claudeHome(), 'projects')
+export function claudeProjectDir(cwd: string, configDir?: string): string {
+  const root = join(configDir ?? claudeHome(), 'projects')
   const name = trimSlash(cwd).replace(/[^a-zA-Z0-9]/g, '-')
   const dir = join(root, name)
   if (name.length <= MAX_NAME || existsSync(dir)) return dir
@@ -92,10 +93,10 @@ export function claudeProjectDir(cwd: string): string {
 }
 
 /** every candidate project folder for a cwd (a remembered path and its real path are two) */
-export function claudeProjectDirs(cwd: LogCwd): string[] {
+export function claudeProjectDirs(cwd: LogCwd, configDir?: string): string[] {
   const dirs: string[] = []
   for (const c of cwds(cwd)) {
-    const d = claudeProjectDir(c)
+    const d = claudeProjectDir(c, configDir)
     if (!dirs.includes(d)) dirs.push(d)
   }
   return dirs
@@ -103,17 +104,17 @@ export function claudeProjectDirs(cwd: LogCwd): string[] {
 
 /** the log of a known session: the first candidate folder that holds it, else the first folder's path (where the CLI
  *  will write it). The same session in both folders is still one log. */
-export function claudeLogPath(cwd: LogCwd, sessionId: string): string {
-  const dirs = claudeProjectDirs(cwd)
+export function claudeLogPath(cwd: LogCwd, sessionId: string, configDir?: string): string {
+  const dirs = claudeProjectDirs(cwd, configDir)
   for (const d of dirs) {
     const f = join(d, `${sessionId}.jsonl`)
     if (existsSync(f)) return f
   }
-  return join(dirs[0] ?? claudeProjectDir(typeof cwd === 'string' ? cwd : (cwd[0] ?? '')), `${sessionId}.jsonl`)
+  return join(dirs[0] ?? claudeProjectDir(typeof cwd === 'string' ? cwd : (cwd[0] ?? ''), configDir), `${sessionId}.jsonl`)
 }
 
 /** the newest Claude Code session log for this cwd, changed at or after sinceMs */
-export const findClaudeLog = (cwd: LogCwd, sinceMs?: number) => newestLog(claudeProjectDirs(cwd), 'claude', sinceMs)
+export const findClaudeLog = (cwd: LogCwd, sinceMs?: number, configDir?: string) => newestLog(claudeProjectDirs(cwd, configDir), 'claude', sinceMs)
 
 /* ---------- Codex ---------- */
 
@@ -269,14 +270,16 @@ export const LOG_FINDERS: Record<string, (cwd: LogCwd, sinceMs?: number) => stri
 }
 
 /** the newest log of this CLI for this cwd (or any of its candidate cwds) */
-export function findLog(cli: string, cwd: LogCwd, sinceMs?: number): string | undefined {
+export function findLog(cli: string, cwd: LogCwd, sinceMs?: number, configDir?: string): string | undefined {
+  if (isClaude(cli)) return findClaudeLog(cwd, sinceMs, configDir ?? accountOf(cli)?.configDir)
   return Object.hasOwn(LOG_FINDERS, cli) ? LOG_FINDERS[cli](cwd, sinceMs) : undefined
 }
 
 /** which CLI wrote this log, by where it lies: an agent a backup took over from has logs of two CLIs */
 export function logKind(file: string): string | undefined {
   const under = (dir: string) => file.startsWith(`${trimSlash(dir)}/`)
-  if (under(join(claudeHome(), 'projects'))) return 'claude'
+  const claude = claudeKindForLog(file)
+  if (claude) return claude
   if (under(join(codexHome(), 'sessions'))) return 'codex'
   if (under(join(piHome(), 'sessions'))) return 'pi'
   if (under(join(home(), 'opencode'))) return 'opencode'

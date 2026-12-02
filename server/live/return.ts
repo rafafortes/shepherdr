@@ -12,6 +12,7 @@
 import { tmpdir } from 'node:os'
 import { readJson, writeJson } from '../store.ts'
 import { agyHeadlessDir, agyModelId, headlessOutcome } from './agy.ts'
+import { isClaude, spawnAccountEnv } from './cli-accounts.ts'
 import { agyIds } from './models.ts'
 import { fitHarness, type Harness, harnessWords, sameHarness } from './restart.ts'
 import { CLI_NAME } from './settings.ts'
@@ -108,7 +109,7 @@ const name = (kind: string) => CLI_NAME[kind] ?? kind
 export function oneShot(h: Harness): string[] | undefined {
   const model = h.model && h.model !== 'default' ? h.model : undefined
   const effort = h.effort && h.effort !== 'default' ? h.effort : undefined
-  if (h.kind === 'claude')
+  if (isClaude(h.kind))
     return [
       'claude',
       '-p',
@@ -170,7 +171,7 @@ export async function probeHarness(h: Harness, timeoutMs = PROBE_TIMEOUT): Promi
   if (!cmd) return { ok: false, said: `no silent one-shot for ${h.kind}` }
   if (!Bun.which(cmd[0])) return { ok: false, said: `${cmd[0]} isn't installed on this machine` }
   // a probe is nobody's turn: nothing of a chat, a pane or a secret goes with it
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(?:SHEPHERDR_|HERDR_)/.test(k))) as Record<string, string>
+  const env = Object.fromEntries(Object.entries(spawnAccountEnv(process.env, h.kind)).filter((e): e is [string, string] => e[1] !== undefined && !/^(?:SHEPHERDR_|HERDR_)/.test(e[0])))
   const start = () =>
     Bun.spawn(cmd, {
       cwd: h.kind === 'agy' ? agyHeadlessDir() : tmpdir(),

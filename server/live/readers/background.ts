@@ -24,7 +24,7 @@
 // subagent, however long it takes: it is found by its command and its SHEPHERDR_CHAT (/proc, or ps), and counts as one.
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { claudeHome } from './find.ts'
+import { allClaudeHomes, isClaude } from '../cli-accounts.ts'
 
 /** what still runs: a subagent (maybe with shells of its own), shells and monitors (a test run, a review: they end and
  *  wake it), or only servers (a dev server, a preview, a watcher: they never end, its hooks tell them by their words) */
@@ -125,7 +125,7 @@ export class ClaudeSessions {
   private read = new Map<string, { at: number; s: SessionFile | null }>()
   private scanAt = 0
 
-  constructor(private dir = () => join(claudeHome(), 'sessions')) {}
+  constructor(private dir: () => string | string[] = () => allClaudeHomes().map((h) => join(h, 'sessions'))) {}
 
   private load(f: string, now: number): SessionFile | null {
     const c = this.read.get(f)
@@ -148,20 +148,24 @@ export class ClaudeSessions {
     this.scanAt = now
     this.files.clear()
     const newest = new Map<string, number>()
-    let names: string[] = []
-    try {
-      names = readdirSync(this.dir()).filter((n) => /^\d+\.json$/.test(n))
-    } catch {
-      /* no sessions folder */
-    }
-    for (const n of names) {
-      const f = join(this.dir(), n)
-      const s = this.load(f, now)
-      if (!s || (s.kind && s.kind !== 'interactive')) continue
-      if (s.sessionId) this.files.set(`id:${s.sessionId}`, f)
-      if (s.cwd && (s.updatedAt ?? 0) >= (newest.get(s.cwd) ?? -1)) {
-        newest.set(s.cwd, s.updatedAt ?? 0)
-        this.files.set(`cwd:${s.cwd}`, f)
+    const raw = this.dir()
+    const dirs = Array.isArray(raw) ? raw : [raw]
+    for (const d of dirs) {
+      let names: string[] = []
+      try {
+        names = readdirSync(d).filter((n) => /^\d+\.json$/.test(n))
+      } catch {
+        /* no sessions folder */
+      }
+      for (const n of names) {
+        const f = join(d, n)
+        const s = this.load(f, now)
+        if (!s || (s.kind && s.kind !== 'interactive')) continue
+        if (s.sessionId) this.files.set(`id:${s.sessionId}`, f)
+        if (s.cwd && (s.updatedAt ?? 0) >= (newest.get(s.cwd) ?? -1)) {
+          newest.set(s.cwd, s.updatedAt ?? 0)
+          this.files.set(`cwd:${s.cwd}`, f)
+        }
       }
     }
   }
@@ -199,7 +203,7 @@ export function headless(argv: string[]): boolean {
   const cli = bin(at).replace(/\.(js|mjs|cjs)$/, '')
   const rest = argv.slice(at + 1)
   if (cli === 'codex') return rest[0] === 'exec' || rest[0] === 'e'
-  if (cli === 'claude' || cli === 'pi') return rest.includes('-p') || rest.includes('--print')
+  if (isClaude(cli) || cli === 'pi') return rest.includes('-p') || rest.includes('--print')
   if (cli === 'opencode') return rest[0] === 'run'
   if (cli === 'agy') return rest.includes('-p') || rest.includes('--print') || rest.includes('--prompt')
   return false

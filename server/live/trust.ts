@@ -5,6 +5,7 @@
 // trust dialog. None of them has any of its own settings written here.
 import { dirname, join } from 'node:path'
 import { BOX, boxHome } from './box.ts'
+import { accountOf, isClaude } from './cli-accounts.ts'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from './mfs.ts'
 
 /** The agents Shepherdr starts in a worktree it made: a task's `<id>/Agent` and its reviewer's `<id>/Reviewer`. A
@@ -51,16 +52,17 @@ export function codexTrust(text: string, path: string): string {
 export function trustWorktree(path: string, kind: string, env: Record<string, string> = {}) {
   // claude and codex keep a trust file we write; pi (--approve), agy (--settings) and opencode (no dialog) are trusted
   // at launch instead, so there is nothing to write here. Only task worktrees Shepherdr made reach this call.
-  if (kind !== 'claude' && kind !== 'codex') return
+  if (!isClaude(kind) && kind !== 'codex') return
   const ownEnv = BOX ? env : { ...process.env, ...env }
-  if (process.env.NODE_ENV === 'test' && !(kind === 'claude' ? ownEnv.CLAUDE_CONFIG_DIR : ownEnv.CODEX_HOME)) return
-  const file = kind === 'claude' ? join(ownEnv.CLAUDE_CONFIG_DIR || boxHome(), '.claude.json') : join(ownEnv.CODEX_HOME || join(boxHome(), '.codex'), 'config.toml')
+  const claudeDir = isClaude(kind) ? env.CLAUDE_CONFIG_DIR || accountOf(kind)?.configDir || (BOX ? undefined : process.env.CLAUDE_CONFIG_DIR) : undefined
+  if (process.env.NODE_ENV === 'test' && !(isClaude(kind) ? claudeDir : ownEnv.CODEX_HOME)) return
+  const file = isClaude(kind) ? join(claudeDir || boxHome(), '.claude.json') : join(ownEnv.CODEX_HOME || join(boxHome(), '.codex'), 'config.toml')
   let tmp: string | undefined
   try {
     path = realpathSync(path)
     const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
     let out: string
-    if (kind === 'claude') {
+    if (isClaude(kind)) {
       const config = text ? JSON.parse(text) : {}
       config.projects ??= {}
       config.projects[path] = { ...config.projects[path], hasTrustDialogAccepted: true }

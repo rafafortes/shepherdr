@@ -6,21 +6,23 @@
 // Settings come in two groups: what agents are told (only words in their prompts) and how Shepherdr runs (the rest).
 // The main machine keeps the Everywhere level; a worker for another machine (machines.ts) reads it from the main
 // machine's file as it changes, and its shepherdr set for Everywhere is run there.
-import { CHAT_KINDS, chatProblem } from './readers/index.ts'
-import { cleanFlagsLine, KINDS as FLAG_KINDS, NAMES as FLAG_NAMES, parseFlags } from './flags.ts'
+
 import { cpus, totalmem } from 'node:os'
 import { NOTIFY, NOTIFY_DEFAULT, NOTIFY_KEY } from '../../shared/alerts.ts'
+import type { SetBy } from '../../shared/brief.ts'
+import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
+import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
 import type { SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
-import type { SetBy } from '../../shared/brief.ts'
-import { settingsBlock, settingsLines, SEVERITIES, type Reviewer, type Said, type Ways } from './prompts.ts'
-import { effortFor, effortsOf, findModel, knowsModels, LEVELS, modelsOf, offers, scopeOpencodeText, scopePatterns } from './models.ts'
+import { accountOf, accounts, baseKind, onAccountsReload } from './cli-accounts.ts'
+import { type ByModel, byModel, CONTEXT_FILES, type ContextFiles, formatByModel, parseContextFilesByModel, parseHostRulesByModel } from './context-by-model.ts'
+import { cleanFlagsLine, KINDS as FLAG_KINDS, NAMES as FLAG_NAMES, parseFlags } from './flags.ts'
 import { picksOf, rememberModel } from './model-picks.ts'
-import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
-import { fitToProviders, formatMaxAtOnce, loweredWords, parseMaxAtOnce, toHarnessPatterns, type Lowered, type MaxEntry } from '../../shared/model-caps.ts'
-import { byModel, CONTEXT_FILES, formatByModel, parseContextFilesByModel, parseHostRulesByModel, type ByModel, type ContextFiles } from './context-by-model.ts'
-import { eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone, type EventRule } from './trigger.ts'
+import { effortFor, effortsOf, findModel, knowsModels, LEVELS, modelsOf, offers, scopeOpencodeText, scopePatterns } from './models.ts'
+import { type Reviewer, type Said, SEVERITIES, settingsBlock, settingsLines, type Ways } from './prompts.ts'
+import { CHAT_KINDS, chatKinds, chatProblem } from './readers/index.ts'
+import { type EventRule, eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone } from './trigger.ts'
 
 /** every agent kind herdr can start (interactive chat requires runtime log discovery and a reader) */
 const FALLBACK_KINDS = [
@@ -77,34 +79,43 @@ const NAMES: Record<string, string> = {
   mastracode: 'Mastra Code',
   copilot: 'GitHub Copilot',
 }
-const nameOf = (kind: string) => NAMES[kind] ?? kind[0].toUpperCase() + kind.slice(1)
+const nameOf = (kind: string) => accountOf(kind)?.label ?? NAMES[kind] ?? kind[0].toUpperCase() + kind.slice(1)
 const KINDS = herdrKinds()
 // chat-readable kinds first, then the rest as herdr lists them
-const ORDER = [...CHAT_KINDS, ...KINDS.filter((k) => !CHAT_KINDS.includes(k))].filter((k) => KINDS.includes(k))
+const BASE_ORDER = [...CHAT_KINDS, ...KINDS.filter((k) => !CHAT_KINDS.includes(k))].filter((k) => KINDS.includes(k))
+const BASE_CHAT_CLIS = BASE_ORDER.filter((k) => CHAT_KINDS.includes(k)).map(nameOf)
+const BASE_REVIEWERS = ['Codex', 'Claude Code', 'pi', 'OpenCode', 'Antigravity']
 
-export const CLIS: string[] = ORDER.map(nameOf)
-export const CHAT_CLIS = ORDER.filter((kind) => CHAT_KINDS.includes(kind)).map(nameOf)
-export const KIND: Record<string, string> = Object.fromEntries(ORDER.map((k) => [nameOf(k), k]))
-export const CLI_NAME: Record<string, string> = Object.fromEntries(ORDER.map((k) => [k, nameOf(k)]))
+function withAfterClaude(list: string[], after: string, extra: string[]): string[] {
+  const i = list.indexOf(after)
+  return i >= 0 ? [...list.slice(0, i + 1), ...extra, ...list.slice(i + 1)] : [...list, ...extra]
+}
 
-/** a CLI by its name or its herdr kind, any case ("Codex", "codex"): its kind */
+export const CLIS: string[] = []
+export const CHAT_CLIS: string[] = []
+export const KIND: Record<string, string> = {}
+export const CLI_NAME: Record<string, string> = {}
+
+/** a CLI by its name, configured account id/label, or its herdr kind, any case ("Codex", "codex"): its kind */
 export function kindOf(cli: string): string | undefined {
+  const list = accounts()
   const c = cli.trim().toLowerCase()
-  return ORDER.find((k) => k === c || nameOf(k).toLowerCase() === c)
+  if (!c) return undefined
+  const acc = list.find((a) => a.id === c || a.label.toLowerCase() === c)
+  if (acc) return acc.id
+  return BASE_ORDER.find((k) => k === c || nameOf(k).toLowerCase() === c)
 }
 
 /** the effort words a setting may hold: each CLI and model takes its own few of them (models.ts), the rest becoming the
  *  nearest it has */
 export const EFFORTS = ['default', ...LEVELS]
 
-export { effortFor }
-
 /** which instruction files a task's agent reads (tasks.contextFiles): every one its CLI finds, the worktree's own and the CLI's
  *  user-level ones, or the worktree's own alone (context-by-model.ts, context-files.ts) */
-export { CONTEXT_FILES, type ContextFiles }
+export { CONTEXT_FILES, type ContextFiles, effortFor }
 
 /** the CLIs a brief's Review line may suggest for a task's review */
-export const REVIEWERS = ['Codex', 'Claude Code', 'pi', 'OpenCode', 'Antigravity']
+export const REVIEWERS: string[] = []
 
 /** Autopilot's heartbeat (Settings → Autopilot): its trigger, a time rule as kept ('off': none) and the news that
  *  wakes it at once, and the time zone of every time rule */
@@ -361,6 +372,31 @@ const OLD_VALUES: Record<string, Record<string, string>> = { 'brief.merge': { 'b
  */
 export const EXECUTABLE_KEYS: ReadonlySet<string> = new Set(['alerts.command', 'alerts.doneCommand', 'merge.gate', 'merge.preflight'])
 
+const BASE_QUOTA_ROWS: Row[] = [
+  { label: 'Claude Code', key: 'quota.claude', value: 'on', options: ['on', 'off'], hint: "Claude Code's own /usage, read in a sealed run that changes nothing (needs bubblewrap). Off: no read." },
+  {
+    label: 'Command Code',
+    key: 'quota.commandcode',
+    value: 'on',
+    options: ['on', 'off'],
+    hint: "Command Code's own account API, with the key COMMANDCODE_API_KEY from Secrets. Off, or no key: no read.",
+  },
+  {
+    label: 'OpenCode Go (estimate)',
+    key: 'quota.opencodeGo',
+    value: 'on',
+    options: ['on', 'off'],
+    hint: "Not read from OpenCode: an estimate from Shepherdr's own ledger, with the lowest limit its run-outs show. Off: no estimate.",
+  },
+  {
+    label: 'Warn when a provider is at',
+    key: 'quota.alertAt',
+    value: '80%',
+    num: { min: 50, max: 95, unit: '%', off: true },
+    hint: 'Once a window of a provider reaches this share of its quota, one alert; again once it has refilled. Off: only a run-out alerts.',
+  },
+]
+
 export const CATALOG: Section[] = [
   {
     name: 'Private instructions',
@@ -418,7 +454,7 @@ export const CATALOG: Section[] = [
         hint: "With a merge gate, for merges made here (not through a pull request): when several merges wait in line, the first ones, up to this many, go in together on one gate run, each as its own commit with the gate's line. One that conflicts with those before it waits for its own turn. A refusal is searched by halves: the first half goes on its own gate run, the rest follow, so the merges that are fine still go in together and only the one whose change fails is told. Off: one at a time.",
       },
       // only words in the brief's Reviewer line: the task's agent has its change reviewed however it sees fit
-      ...agentRows('Reviewer', 'reviewer', [...REVIEWERS], 'default', 'default'),
+      ...agentRows('Reviewer', 'reviewer', ['Codex', 'Claude Code', 'pi', 'OpenCode', 'Antigravity'], 'default', 'default'),
       // a reviewer that cannot run at all (out of allowance, signed out, its model is gone) leaves its task's agent
       // stuck at that step: a backup reviewer, named in the same Reviewer line, reviews instead. Off until the human
       // sets one: with it off the line reads exactly as it always has. More of them review in turn, each where the one
@@ -427,11 +463,11 @@ export const CATALOG: Section[] = [
         'reviewer',
         'Reviewer',
         [
-          { label: 'Backup', key: 'reviewer.fallback', value: 'off', options: ['off', ...REVIEWERS] },
+          { label: 'Backup', key: 'reviewer.fallback', value: 'off', options: ['off', ...BASE_REVIEWERS] },
           { label: 'Backup model', key: 'reviewer.fallbackModel', value: 'default', text: true },
           { label: 'Backup effort', key: 'reviewer.fallbackEffort', value: 'default', options: [...EFFORTS] },
         ],
-        REVIEWERS,
+        BASE_REVIEWERS,
       ),
     ],
   },
@@ -441,7 +477,7 @@ export const CATALOG: Section[] = [
     about:
       "What each kind of agent starts with. Default is the agent's own model or effort. Each role's backups sit under its own rows: a backup takes over when an agent can't go on, the same CLI again on its backup's model and effort (keeping its session), or another CLI taking over. Each backup has its own model and effort; the coordinators' backup follows the tasks' one until you set its own. When the primary is back applies to every backup. Chat choices need a chat log reader; other installed CLIs cannot show replies here. Headless review is separate.",
     rows: [
-      ...agentRows('Tasks', 'task', [...CHAT_CLIS], 'default', 'default'),
+      ...agentRows('Tasks', 'task', [...BASE_CHAT_CLIS], 'default', 'default'),
       // extra launch flags for each CLI's task agents (SHEP-266): one row per CLI, checked against its own --help
       // when saved. A task's own --flags (or --set flags=) replaces the row's value for that task alone.
       ...FLAG_KINDS.map((kind) => ({
@@ -494,23 +530,23 @@ export const CATALOG: Section[] = [
         'task',
         'Tasks',
         [
-          { label: 'Backup', key: 'task.fallback', value: 'Codex', options: ['off', ...CHAT_CLIS] },
+          { label: 'Backup', key: 'task.fallback', value: 'Codex', options: ['off', ...BASE_CHAT_CLIS] },
           { label: 'Backup model', key: 'backup.model', value: 'default', text: true },
           { label: 'Backup effort', key: 'backup.effort', value: 'default', options: [...EFFORTS] },
         ],
-        CHAT_CLIS,
+        BASE_CHAT_CLIS,
       ),
-      ...agentRows('Coordinators', 'coordinator', [...CHAT_CLIS], 'default', 'default'),
+      ...agentRows('Coordinators', 'coordinator', [...BASE_CHAT_CLIS], 'default', 'default'),
       // the coordinators' own pair, so that it can be on another CLI than the tasks' one and on a model that CLI has
       ...chainRows(
         'coordinator',
         'Coordinators',
         [
-          { label: 'Backup', key: 'coordinator.fallback', value: 'off', options: ['off', ...CHAT_CLIS] },
+          { label: 'Backup', key: 'coordinator.fallback', value: 'off', options: ['off', ...BASE_CHAT_CLIS] },
           { label: 'Backup model', key: 'coordinator.fallbackModel', value: 'default', text: true, hint: "While default: the tasks' backup's." },
           { label: 'Backup effort', key: 'coordinator.fallbackEffort', value: 'default', options: [...EFFORTS], hint: "While default: the tasks' backup's." },
         ],
-        CHAT_CLIS,
+        BASE_CHAT_CLIS,
       ),
       // the advisor: a question a task or a coordinator opens for the human can go to it (Ask the advisor on its card),
       // and goes by itself once it has waited this long; it answers questions and choices, never a permission, a plan
@@ -520,7 +556,7 @@ export const CATALOG: Section[] = [
         label: 'Advisor',
         key: 'advisor.agent',
         value: 'off',
-        options: ['off', ...REVIEWERS],
+        options: ['off', ...BASE_REVIEWERS],
         hint: 'Off: no advisor. Answers the questions tasks and coordinators open for you, when you ask it or once one has waited.',
       },
       { group: 'Advisor', label: 'Model', key: 'advisor.model', value: 'default', text: true },
@@ -529,11 +565,11 @@ export const CATALOG: Section[] = [
         'advisor',
         'Advisor',
         [
-          { label: 'Backup', key: 'advisor.fallback', value: 'off', options: ['off', ...REVIEWERS], hint: 'Answers instead where the advisor cannot run at all.' },
+          { label: 'Backup', key: 'advisor.fallback', value: 'off', options: ['off', ...BASE_REVIEWERS], hint: 'Answers instead where the advisor cannot run at all.' },
           { label: 'Backup model', key: 'advisor.fallbackModel', value: 'default', text: true },
           { label: 'Backup effort', key: 'advisor.fallbackEffort', value: 'default', options: [...EFFORTS] },
         ],
-        REVIEWERS,
+        BASE_REVIEWERS,
       ),
       {
         group: 'Advisor',
@@ -580,30 +616,7 @@ export const CATALOG: Section[] = [
     name: QUOTAS,
     levels: ['all'],
     about: "What Shepherdr reads of each provider's quota, and when it warns. Shown on Settings → Models, above the summary.",
-    rows: [
-      { label: 'Claude Code', key: 'quota.claude', value: 'on', options: ['on', 'off'], hint: "Claude Code's own /usage, read in a sealed run that changes nothing (needs bubblewrap). Off: no read." },
-      {
-        label: 'Command Code',
-        key: 'quota.commandcode',
-        value: 'on',
-        options: ['on', 'off'],
-        hint: "Command Code's own account API, with the key COMMANDCODE_API_KEY from Secrets. Off, or no key: no read.",
-      },
-      {
-        label: 'OpenCode Go (estimate)',
-        key: 'quota.opencodeGo',
-        value: 'on',
-        options: ['on', 'off'],
-        hint: "Not read from OpenCode: an estimate from Shepherdr's own ledger, with the lowest limit its run-outs show. Off: no estimate.",
-      },
-      {
-        label: 'Warn when a provider is at',
-        key: 'quota.alertAt',
-        value: '80%',
-        num: { min: 50, max: 95, unit: '%', off: true },
-        hint: 'Once a window of a provider reaches this share of its quota, one alert; again once it has refilled. Off: only a run-out alerts.',
-      },
-    ],
+    rows: [...BASE_QUOTA_ROWS],
   },
   {
     // how many of one space's tasks work at once on this machine, inside the machine's own limit (engine.room): a space
@@ -900,13 +913,62 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
   return { ...r, value: effortFor(kind, r.value, stored) ?? 'default', options: ['default', ...levels] }
 }
 
-const ROWS = CATALOG.flatMap((s) => s.rows)
-const KEYS = ROWS.map((r) => r.key)
+const ROWS: Row[] = []
+const KEYS: string[] = []
+const CHAT_AGENT_KEYS = new Set(['task.agent', 'coordinator.agent'])
+const REVIEWER_PICK_KEYS = new Set(['reviewer.agent'])
+
+/** Keep exported CLI lists, agent/backup option pickers, and Quotas rows synced with configured Claude accounts. */
+export function syncAccountLists() {
+  const list = accounts()
+  const extraIds = list.map((a) => a.id)
+  const extraLabels = list.map((a) => a.label)
+  const order = withAfterClaude(BASE_ORDER, 'claude', extraIds)
+  const chat = new Set(chatKinds())
+  CLIS.splice(0, CLIS.length, ...order.map(nameOf))
+  CHAT_CLIS.splice(0, CHAT_CLIS.length, ...order.filter((k) => chat.has(k)).map(nameOf))
+  for (const k of Object.keys(KIND)) delete KIND[k]
+  for (const k of order) KIND[nameOf(k)] = k
+  for (const k of Object.keys(CLI_NAME)) delete CLI_NAME[k]
+  for (const k of order) CLI_NAME[k] = nameOf(k)
+  REVIEWERS.splice(0, REVIEWERS.length, ...withAfterClaude(BASE_REVIEWERS, 'Claude Code', extraLabels))
+
+  const quotas = CATALOG.find((s) => s.name === QUOTAS)
+  if (quotas) {
+    const accountRows: Row[] = list.map((a) => ({
+      label: a.label,
+      key: `quota.${a.id}`,
+      value: 'on',
+      options: ['on', 'off'],
+      hint: `${a.label}'s own /usage, read in a sealed run that changes nothing (needs bubblewrap). Off: no read.`,
+    }))
+    quotas.rows.splice(0, quotas.rows.length, BASE_QUOTA_ROWS[0], ...accountRows, ...BASE_QUOTA_ROWS.slice(1))
+  }
+
+  for (const s of CATALOG) {
+    for (const r of s.rows) {
+      if (CHAT_AGENT_KEYS.has(r.key)) r.options = [...CHAT_CLIS]
+      else if (isFallback(r.key)) r.options = ['off', ...CHAT_CLIS]
+      else if (REVIEWER_PICK_KEYS.has(r.key)) r.options = [...REVIEWERS]
+      else if (REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key)) r.options = ['off', ...REVIEWERS]
+    }
+  }
+
+  ROWS.splice(0, ROWS.length, ...CATALOG.flatMap((s) => s.rows))
+  KEYS.splice(0, KEYS.length, ...ROWS.map((r) => r.key))
+}
+
+onAccountsReload(syncAccountLists)
+syncAccountLists()
 
 /** the choices a setting offers, as its row of Settings has them (undefined for a free value or an unknown key) */
-export const optionsOf = (key: string): string[] | undefined => ROWS.find((r) => r.key === key)?.options
+export const optionsOf = (key: string): string[] | undefined => {
+  accounts()
+  return ROWS.find((r) => r.key === key)?.options
+}
 
 export function defaultOf(key: string) {
+  accounts()
   return ROWS.find((r) => r.key === key)?.value
 }
 
@@ -926,6 +988,7 @@ export type Level = 'all' | 'machine' | { space: string }
 const kindOfLevel = (l: Level): LevelKind => (typeof l === 'string' ? l : 'space')
 /** the levels a key may be set at: its own row's, else its section's, else all three */
 const levelsOf = (key: string): LevelKind[] => {
+  accounts()
   const row = ROWS.find((r) => r.key === key)
   return row?.levels ?? CATALOG.find((s) => s.rows.some((r) => r.key === key))?.levels ?? ['all', 'machine', 'space']
 }
@@ -947,6 +1010,7 @@ export class Settings {
 
   /** seed: these values, kept only in memory (the demo's) */
   constructor(private seed?: Stored) {
+    accounts()
     const raw = (seed ?? readJson<Record<string, unknown>>('settings.json', {}, this.dir)) as Record<string, unknown>
     const keep = (v: unknown) => Object.fromEntries(Object.entries(upgrade((v ?? {}) as Values)).filter(([k, x]) => KEYS.includes(k) && typeof x === 'string' && !refuse(k, x))) as Values
     if (raw.everywhere) {
@@ -1039,6 +1103,7 @@ export class Settings {
 
   /** set (or with null, unset) a value at a level (Everywhere when none); refused values say why */
   set(key: string, value: string | null, l: Level = 'all'): { ok: boolean; error?: string; note?: string } {
+    accounts()
     if (!KEYS.includes(key)) return { ok: false, error: `No setting ${key}` }
     if (!levelsOf(key).includes(kindOfLevel(l))) {
       const levels = levelsOf(key)
@@ -1208,6 +1273,7 @@ export class Settings {
 
   /** take the main machine's Everywhere level (this one is not the main one) */
   adopt(all: Values) {
+    accounts()
     // read as today's words, as a level loaded from settings.json is: the main machine may run older code
     const next = Object.fromEntries(Object.entries(upgrade(all)).filter(([k, v]) => KEYS.includes(k) && typeof v === 'string' && !refuse(k, v)))
     if (JSON.stringify(next) === JSON.stringify(this.d.everywhere)) return false
@@ -1448,7 +1514,7 @@ export class Settings {
   }
 
   private flagsAt(kind: string, l: Level): string[] {
-    const v = this.pick(`tasks.${kind}_flags`, l).value
+    const v = this.pick(`tasks.${baseKind(kind)}_flags`, l).value
     if (!v || /^(none|default)$/i.test(v.trim())) return []
     return cleanFlagsLine(kind, v)
   }
@@ -1595,6 +1661,7 @@ export class Settings {
   /** every key with its value for a space (none: this machine) and where it comes from, as shepherdr show prints
    *  them */
   lines(space?: string, host = 'this machine') {
+    accounts()
     const l: Level = space ? { space } : 'machine'
     const name = { space: 'this space', machine: host, all: 'Everywhere', default: 'default' }
     const keys = (told: boolean) =>
@@ -1643,6 +1710,7 @@ export class Settings {
     checklist?: (place: string) => string,
     pushWarnings: string[] = [],
   ): SettingSection[] {
+    accounts()
     const levels: { l: Level; id: string }[] = [{ l: 'all', id: 'all' }, { l: 'machine', id: `m:${host}` }, ...spaces.map((space) => ({ l: { space } as Level, id: `p:${host}:${space}` }))]
     const fromName = (f: LevelKind | 'default') => (f === 'machine' ? name : 'Everywhere')
     // a value that reads another key's at this same level is this space's, not Everywhere's
@@ -1819,6 +1887,7 @@ export function machineNote(l: MachineLimits, cores = cpus().length, memGb = Mat
 
 /** why a value can't be set, or nothing */
 export function refuse(key: string, value: string): string | undefined {
+  accounts()
   if (key.endsWith('.instructions') && (value.length > 16000 || value.includes('\0'))) return 'Use at most 16,000 characters, without null characters. Keep secrets in Secrets.'
   const cli = key === 'task.agent' || key === 'coordinator.agent' || (isFallback(key) && value.trim().toLowerCase() !== 'off')
   if (cli && !kindOf(value)) return `${value} is not an agent herdr can start.`

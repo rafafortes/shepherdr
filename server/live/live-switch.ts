@@ -15,6 +15,8 @@
 // exist), so those two keep the restart.
 
 /** CLIs with a mid-session model/effort switch. */
+import { baseKind, isClaude } from './cli-accounts.ts'
+
 export const LIVE_KINDS = ['claude', 'codex', 'pi'] as const
 
 /** A CLI, model and effort as compared (ids and concrete levels, '' for the CLI's own). */
@@ -74,7 +76,7 @@ export function claudeRestore(before: string | null, now: string | null): string
 }
 
 export function liveOK(kind: string): boolean {
-  return (LIVE_KINDS as readonly string[]).includes(kind)
+  return (LIVE_KINDS as readonly string[]).includes(baseKind(kind))
 }
 
 /** What differs; a new model always restates its level, because CLIs keep a level per model. */
@@ -341,11 +343,12 @@ export async function switchLive(io: SwitchIO, kind: string, from: SwitchTarget,
   // restarts. Without a concrete starting value there is no honest way to put a failed switch back.
   if ((ch.model === '' && !!from.model) || (ch.effort === '' && !!from.effort)) throw new Error("A switch back to the CLI's own default can't be read back from its chat; use Restart.")
   if ((ch.model !== undefined && !from.model) || (ch.effort !== undefined && !from.effort)) throw new Error("The agent's current model and effort were not reported; use Restart.")
-  if (kind === 'codex') await codexSwitch(io, from, to, names)
+  const base = baseKind(kind)
+  if (base === 'codex') await codexSwitch(io, from, to, names)
   else {
-    const steps = kind === 'pi' ? piSteps(ch) : claudeSteps(ch)
+    const steps = base === 'pi' ? piSteps(ch) : claudeSteps(ch)
     const run = () => typed(io, steps, from)
-    if (kind === 'claude') await withClaudeDefaults(io, run)
+    if (isClaude(kind)) await withClaudeDefaults(io, run)
     else await run()
   }
   return ch

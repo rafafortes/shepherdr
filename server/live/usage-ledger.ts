@@ -13,9 +13,11 @@
 // Codex's file and offset). A resumed session copies the calls before it into its new log file, so the ids repeat
 // across a chat's files, and a per-file position alone would count them twice; a per-chat set of the ids inside the
 // window does not, and a restart re-reads nothing it has counted. The ids go back as far as the usage does.
+
+import type { QuotaFigure, UsageTotals } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import { agyBaseId } from './models.ts'
-import type { QuotaFigure, UsageTotals } from '../../shared/types.ts'
+
 export type { UsageTotals }
 
 export const HOUR = 3_600_000
@@ -124,7 +126,7 @@ export function modelKey(cli: string, model?: string): string {
  */
 export function rekey(old: string, kind?: string): string {
   const provider = providerOf(old)
-  if (provider.includes('.') || ['claude', 'codex', 'agy', 'pi'].includes(provider)) return old
+  if (provider.includes('.') || ['claude', 'codex', 'agy', 'pi'].includes(provider) || provider.startsWith('claude-')) return old
   if (provider === 'opencode') return modelKey('opencode', old === 'opencode/unknown' ? 'unknown' : old)
   const multi = kind && MULTI_PROVIDER.includes(kind) ? kind : undefined
   if (provider === 'anthropic' || provider === 'openai') return multi ? `${multi}.${old}` : modelKey(provider === 'anthropic' ? 'claude' : 'codex', modelOf(old))

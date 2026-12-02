@@ -1116,3 +1116,35 @@ shepherdr unset task.instructions --space my-space
 
 Text is limited to 16,000 characters per field. These settings are not part of the saved task brief or its Settings
 block, and are not per-task `task add --set` options.
+
+## Extra Claude Code accounts
+
+Extra Claude Code logins (separate `CLAUDE_CONFIG_DIR` directories, such as a personal and a work subscription) can be
+declared in machine-local `<shepherdr-home>/accounts.json` (`~/.shepherdr/accounts.json` by default) and used as
+first-class CLI aliases across Shepherdr:
+
+```json
+{
+  "claude-work": {
+    "base": "claude",
+    "label": "Claude Code (work)",
+    "configDir": "~/.config/claude-work"
+  }
+}
+```
+
+- **Fields.** Each key is the account id (`/^claude-[a-z0-9][a-z0-9-]*$/`, at most 32 characters, never a built-in CLI id).
+  `base` must currently be `"claude"`, `configDir` is required (leading `~/` expands to your home directory), and `label`
+  defaults to `Claude Code (<suffix>)` and must not collide with any built-in CLI name or another account's label.
+  Invalid entries are skipped with a warning on startup.
+- **Where it appears.** Each configured account appears right after `Claude Code` in Settings → Agents (tasks,
+  coordinators, reviewers, advisors, and every backup slot `fallback`–`fallback5`), `Start with…` / `Restart agent…`,
+  `shepherdr models`, and Settings → Models (its own quota toggle `quota.<id>`, `/usage` read, Limits/caps row
+  `<id>`, `<id>/<model>`, Summary, and Ranking). One account running out of allowance marks only that account out and
+  can fall back to another Claude login in the backup chain.
+- **Isolation.** Launches, worktree trust, session discovery, background session tracking, live model/effort switches,
+  headless reviews, return probes, advisor runs, and sealed `/usage` reads run with `CLAUDE_CONFIG_DIR` set to that
+  account's `configDir` (and `CLAUDE_SECURESTORAGE_CONFIG_DIR` unset on spawned headless runs).
+- **Other harnesses.** `pi` and `opencode` already separate providers natively (`pi.<provider>`, `opencode.<provider>`);
+  `agy` uses a single fixed home (`~/.gemini/antigravity-cli`); `codex` uses `CODEX_HOME` (not installed here; the `base`
+  field keeps room for it later).

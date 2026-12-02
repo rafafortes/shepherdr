@@ -3,6 +3,7 @@
 // what the command is. The raw command, path or pattern stays one tap deeper (detail); the output stays in the log.
 import { say, testResult, words } from '../../../shared/activity.ts'
 import type { StepKind, StepWords } from '../../../shared/types.ts'
+import { isClaude } from '../cli-accounts.ts'
 
 type Json = any
 
@@ -51,7 +52,7 @@ function mainPart(cmd: string): string[] {
     .map((p) => p.trim())
     .filter((p) => p && !p.startsWith('#'))
   for (const p of parts) {
-    let a = argv(p)
+    const a = argv(p)
     while (a.length && (/^\w+=/.test(a[0]) || ['sudo', 'env', 'time', 'nice', 'nohup', 'exec', 'command', 'timeout', 'ionice'].includes(a[0]))) {
       const w = a.shift()!
       if (w === 'timeout' && a[0] && /^\d/.test(a[0])) a.shift()
@@ -86,6 +87,7 @@ export function commandSay(cmd: string): Said {
   if (!prog) return said('run', 'Run a command')
   if (/\b(?:tsc|typecheck|type-check)\b/.test(cmd)) return said('run', 'Check the types')
   if (/\b(?:eslint|oxlint|biome|lint)\b/.test(cmd)) return said('run', 'Run the linter')
+  if (isClaude(prog)) return said('agent', 'Ask another agent')
   switch (prog) {
     case 'git': {
       const G: Record<string, string> = {

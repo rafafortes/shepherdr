@@ -5,6 +5,10 @@
 // `now` as a parameter so a test gives it the clock it needs. A provider's quota is its last good read (the ledger holds
 // it, quotas.ts sets it), or OpenCode Go's estimate built for this look; the warning share and each read's state come in
 // with the input (quota), and a window at or over the share is a warning here.
+
+import { harnessGroups, inHarness } from '../../shared/harness.ts'
+import { type MaxEntry, parseMaxAtOnce } from '../../shared/model-caps.ts'
+import { shareOf } from '../../shared/quota-words.ts'
 import type {
   MatrixRole,
   ModelsSummary,
@@ -13,33 +17,31 @@ import type {
   QuotaWindow,
   SummaryAtOnce,
   SummaryConfigured,
-  SummarySpaceCap,
-  SummarySpaceUsage,
   SummaryModel,
   SummaryNow,
   SummaryProvider,
   SummaryRow,
   SummaryRunOuts,
+  SummarySpaceCap,
+  SummarySpaceUsage,
   SummaryUsage,
   SummaryWarning,
 } from '../../shared/types.ts'
-import { shareOf } from '../../shared/quota-words.ts'
-import { parseMaxAtOnce, type MaxEntry } from '../../shared/model-caps.ts'
-import type { Harness } from './engine/engine.ts'
+import { accountIds, accountOf } from './cli-accounts.ts'
 import { covers } from './engine/choose.ts'
-import { harnessGroups, inHarness } from '../../shared/harness.ts'
+import type { Harness } from './engine/engine.ts'
 import { findModel, modelsOf } from './models.ts'
 import { placeId } from './places.ts'
-import { type Chain, kindOf, type Level, rolePairs, Settings } from './settings.ts'
-import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, UsageLedger, type UsageTotals } from './usage-ledger.ts'
+import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
+import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
 
 /** a provider in words: a single-account CLI's is its harness's name; a pi or OpenCode provider's is its own name where the
  *  map below has one, else its id title-cased (see titled) */
 export const providerName = (provider: string) =>
   provider.includes('.') ? (Object.hasOwn(NAMES, providerPart(provider)) ? NAMES[providerPart(provider)]! : titled(providerPart(provider))) : harnessName(provider)
 
-/** a CLI (harness) in words: Claude Code, Codex and Antigravity are single-account; pi and OpenCode run several providers */
-export const harnessName = (harness: string) => (Object.hasOwn(HARNESS_NAMES, harness) ? HARNESS_NAMES[harness]! : titled(harness))
+/** a CLI (harness) in words: Claude Code (plus its configured accounts), Codex and Antigravity are single-account; pi and OpenCode run several providers */
+export const harnessName = (harness: string) => accountOf(harness)?.label ?? (Object.hasOwn(HARNESS_NAMES, harness) ? HARNESS_NAMES[harness]! : titled(harness))
 
 /** a provider named outside its harness's group: "pi · Spark (local)", "Claude Code" for the single-account CLI (inHarness) */
 export const providerWords = (provider: string) => inHarness(harnessName(harnessOf(provider)), providerName(provider))
@@ -65,7 +67,7 @@ export const titled = (id: string) =>
 /** the model keys each CLI's own list offers on this machine: pi's (scoped by its enabledModels), OpenCode's, and the
  *  catalogs of Claude Code and Codex. A provider that nothing uses yet is listed from these */
 function offeredKeys(): string[] {
-  return ['claude', 'codex', 'pi', 'opencode', 'agy'].flatMap((kind) => (modelsOf(kind)?.models ?? []).map((m) => keyOf(kind, m.id)))
+  return ['claude', ...accountIds(), 'codex', 'pi', 'opencode', 'agy'].flatMap((kind) => (modelsOf(kind)?.models ?? []).map((m) => keyOf(kind, m.id)))
 }
 
 /** a model a cap names, as the key its CLI offers: models.maxAtOnce writes its patterns lowercase, and the providers' list

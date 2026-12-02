@@ -19,6 +19,9 @@ export function patternWords(pattern: string): string {
   return `${pattern.slice(0, dot)} · ${pattern.slice(dot + 1)}`
 }
 
+/** whether a harness has a single account (one provider row named after the harness, with no heading above it) */
+export const isSingleAccount = (harness: string): boolean => SINGLE_ACCOUNT.includes(harness) || harness.startsWith('claude-')
+
 /** one harness's group of providers, in the screens' order: its name, whether it is single-account, and its providers */
 export interface HarnessGroup<T> {
   harness: string
@@ -27,11 +30,19 @@ export interface HarnessGroup<T> {
   list: T[]
 }
 
-/** the providers grouped by their harness, the groups in HARNESS_ORDER and any other harness after them (in the order met),
- *  each group once and only when it has a provider */
+/** the providers grouped by their harness, the groups in HARNESS_ORDER (with any claude-* accounts right after claude,
+ *  alphabetically) and any other harness after them (in the order met), each group once and only when it has a provider */
 export function harnessGroups<T extends { harness: string; harnessName: string }>(list: T[]): HarnessGroup<T>[] {
-  const others = [...new Set(list.map((p) => p.harness))].filter((h) => !HARNESS_ORDER.includes(h))
-  return [...HARNESS_ORDER, ...others]
-    .map((harness) => ({ harness, name: list.find((p) => p.harness === harness)?.harnessName ?? harness, single: SINGLE_ACCOUNT.includes(harness), list: list.filter((p) => p.harness === harness) }))
+  const seen = [...new Set(list.map((p) => p.harness))]
+  const claudeAccounts = seen.filter((h) => h.startsWith('claude-')).sort()
+  const order = HARNESS_ORDER.flatMap((h) => (h === 'claude' ? ['claude', ...claudeAccounts] : [h]))
+  const others = seen.filter((h) => !order.includes(h))
+  return [...order, ...others]
+    .map((harness) => ({
+      harness,
+      name: list.find((p) => p.harness === harness)?.harnessName ?? harness,
+      single: isSingleAccount(harness),
+      list: list.filter((p) => p.harness === harness),
+    }))
     .filter((g) => g.list.length > 0)
 }

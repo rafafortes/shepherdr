@@ -1283,3 +1283,14 @@ down), Antigravity (from where it starts to the repository root) and OpenCode (e
 switch) are unchanged at every level, with tests that say so. No restart hint was added: the plain settings never had
 one either (a hint compares the CLI, model, effort and flags only), and the docs say they are read at the next start or
 restart.
+
+## Extra Claude Code accounts (`accounts.json` CLI aliases)
+
+Checked against `upstream/main` and `upstream/v2.0`, their code, history and public issues and pull requests (read only):
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **Select account environment profiles** (upstream PR #194), **Agent profiles / Per-profile launch command** (PR #51, Issue #107) | Separate `<role>.profile` settings and profile-scoped launch commands for picking an account | **skip** (replaced by `accounts.json` CLI aliases) | Separate `<role>.profile` settings do not fit 2.0's `fallback`–`fallback5` backup chains, per-login `models.maxAtOnce` caps, per-login run-outs/return-watch, or per-login `/usage` quota reads where one Claude login falls back to another | — | M |
+| **Sessions of agents started with `CLAUDE_CONFIG_DIR` are not found** (upstream Issue #1120) | `upstream/main` inspects `/proc/<pid>/environ` to locate sessions when `CLAUDE_CONFIG_DIR` differs from `~/.claude` | **skip** (solved structurally) | Here Shepherdr owns each configured account's `configDir` in `<shepherdr-home>/accounts.json` and passes it explicitly to launch envs, worktree trust, log/session finders (`find.ts`, `background.ts`, `review-pane.ts`, `activity.ts`), live-switch, headless runs, and `/usage` reads — no `/proc` sniffing needed | — | S |
+
+**Our design:** Machine-local `<shepherdr-home>/accounts.json` declares `claude-*` CLI aliases (`base: "claude"`, `label`, `configDir`), keeping host login paths out of the repository and leaving `accounts.json`-less hosts identical to before. Per-CLI check (operator rule 2026-11-14): `claude` isolates logins via `CLAUDE_CONFIG_DIR` (plus unsetting `CLAUDE_SECURESTORAGE_CONFIG_DIR` in spawned headless processes); `codex` (`CODEX_HOME`, not installed here) keeps `base: "claude"` future-proofed and rejects unsupported bases cleanly; `pi` and `opencode` are already multi-provider harnesses (`pi.<provider>`, `opencode.<provider>`); `agy` uses one fixed home (`~/.gemini/antigravity-cli`) and stays untouched.

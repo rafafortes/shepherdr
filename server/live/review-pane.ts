@@ -4,16 +4,17 @@
 // findings, reads them from the reviewer's *own* CLI log (the readers Shepherdr already uses for its agents, never the
 // screen), and closes the pane. A pane that cannot open, or a CLI that will not start, is the one reason to fall back to
 // the headless line (prompts.ts reviewRunLine) — the pane is not a silent replacement for a review.
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { mirrorSession, opencodeLogPath } from './opencode.ts'
+import { home } from '../store.ts'
+import { applyAccountEnv, baseKind, claudeConfigDirFor, isClaude } from './cli-accounts.ts'
 import { herdr } from './herdr.ts'
+import { mirrorSession, opencodeLogPath } from './opencode.ts'
 import { completeLaunch, sendWhenReady, startPaneAgent } from './pane-agent.ts'
-import { REVIEW_RUN_TIMEOUT, reviewerPaneArgs, type Reviewer } from './prompts.ts'
+import { REVIEW_RUN_TIMEOUT, type Reviewer, reviewerPaneArgs } from './prompts.ts'
 import { claudeLogPath, findLog, piSessionDir } from './readers/find.ts'
 import { LogTail, readerFor } from './readers/index.ts'
 import type { LogEvent } from './readers/types.ts'
-import { home } from '../store.ts'
 import { taskTmpDir } from './task-tmp.ts'
 
 /** the herdr calls the pane round makes; the real `herdr` is the default, tests pass a fake with the same shape */
@@ -93,7 +94,7 @@ async function answerStartup(h: PaneHerdr, pane: string, sleep: (ms: number) => 
  *  could be the task agent's own chat (the reviewer runs in that very worktree). codex and agy name their sessions
  *  themselves, so those are filtered by start time and by the log that was already there before this round. */
 function sessionLog(kind: string, cwd: string, since: number, session?: string, exclude?: string): string | undefined {
-  if (session && kind === 'claude') return claudeLogPath(cwd, session)
+  if (session && isClaude(kind)) return claudeLogPath(cwd, session, claudeConfigDirFor(kind))
   if (session && kind === 'opencode') return opencodeLogPath(home(), session)
   if (session && kind === 'pi') {
     const dir = piSessionDir(cwd)
@@ -201,9 +202,10 @@ export async function runReviewInPane(
     // that closed with its agent's last pane is reopened by the task's own launch path before a round can be counted.
     const ws = (await h.workspaces()).find((w) => w.label === o.workspace)
     if (!ws) throw new Error(`${o.workspace} has no herdr space: its task's agent pane is not open`)
-    pane = (await h.createTab(ws.workspace_id, `${o.id} reviewer`, o.cwd, o.env)).root_pane.pane_id
+    const env = applyAccountEnv(o.env, kind)
+    pane = (await h.createTab(ws.workspace_id, `${o.id} reviewer`, o.cwd, env)).root_pane.pane_id
     name = paneName(o.id)
-    o.trust?.(o.cwd, kind, o.env)
+    o.trust?.(o.cwd, kind, env)
     const prepared = (await o.prepare?.(kind, chat, o.reviewer)) ?? {}
     const session = prepared.sessionId ?? prepared.session
     const read = o.findings ?? readFindings
@@ -214,7 +216,7 @@ export async function runReviewInPane(
     step(`Review round ${o.round} is opening ${o.id}'s reviewer pane (${kind}).`)
     // the same start a task's agent uses: a tab's shell may not be ready on the first call, herdr may drop a launch,
     // and it may leave the name pending until it is asked for. Only then is the pane one herdr will take a prompt for.
-    await startPaneAgent(h, name, kind, pane, args, { sleep, now, onTry: heartbeat, forMs: 180_000 })
+    await startPaneAgent(h, name, baseKind(kind), pane, args, { sleep, now, onTry: heartbeat, forMs: 180_000 })
     await completeLaunch(h, name)
     await answerStartup(h, pane, sleep)
     await sendWhenReady(h, name, o.prompt, { sleep, poll: o.poll, now, onTry: heartbeat, onWait: heartbeat, forMs: 60_000 })
