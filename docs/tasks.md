@@ -173,13 +173,13 @@
   again from its branch): it starts again on yours (a new session on another CLI), and only
   your worker's limits count, never the old one's. A plain Start now after Start with… keeps the worker picked, and both
   sheets open on the worker the task will start on: the one picked, else what its agent waits on, else its own or
-  Settings'. Both sheets show each CLI's and model's room under Settings → Limits, as the restart
+  Settings'. Both sheets show each CLI's and model's room under Settings → Models → Limits & usage, as the restart
   sheet does ([chat](chat.md)): one that is full, blocked or out can still be picked, and the line below says what then
   happens (a start now takes the first backup with room, or waits first in line). Settings' task agent, model or effort changed in Settings can go to the waiting tasks
   the same way, when you answer yes to its question (or `shepherdr set … --apply-waiting`), and so can the reviewer: a
   waiting task's brief names the new one, and its agent hears it at its turn: see [settings](settings.md).
 - **The order between spaces.** When tasks of different spaces wait for the machine's room, or for a free reviewer, they
-  stand in one queue. The first in line (above) goes first; then the space's `space.priority` (Settings → Limits →
+  stand in one queue. The first in line (above) goes first; then the space's `space.priority` (Settings → Models → Limits & usage →
   Spaces, `space.priority`, a whole number set at one space only: 1 first, spaces with no number after all numbered
   ones, ties by age); then how long they waited. With no priority set, that is today's order by age. The order is
   **strict**: while the first space has a task that can start, no later space starts one. Give the first space a
@@ -409,8 +409,8 @@
   permission, its CLI's own question) is never rebased under it.
 - When a task's agent can't go on (out of allowance, signed out, its provider still down after the tries), its
   **backup agent** goes in, once (a start that fails leaves a later one to try again), then the next of its chain where
-  that one can't go on either ([settings](settings.md#a-chain-of-backups)): Settings → Agents → Tasks → Backups →
-  Backup (`task.fallback`, Codex unless set, or
+  that one can't go on either ([settings](settings.md#a-chain-of-backups)): Settings → Models → Routing (or Agents → Tasks →
+  Chain) → Backup 1 (`task.fallback`, Codex unless set, or
   off), on its own `backup.model` and `backup.effort`. The same CLI as the agent that can't go on starts again on that model
   and effort and resumes its own session, so nothing is lost, its worktree and branch unchanged; another CLI takes
   over in the same worktree and branch, with the brief and a short handover: who it takes over from and why, the
@@ -418,8 +418,8 @@
   and why. If the backup can't go on either, isn't installed, or is set to a model its CLI doesn't have, the task
   needs you: its chat says why where a backup setting is the reason, and one that couldn't start at all shows as
   `Went wrong`.
-- A coordinator that can't go on is backed up the same way, when Settings → Agents → Coordinators → Backups → Backup
-  (`coordinator.fallback`, off unless set) is on: the two backups have their own model and effort, and the coordinators'
+- A coordinator that can't go on is backed up the same way, when Settings → Models → Routing (or Agents → Coordinators →
+  Chain) → Backup 1 (`coordinator.fallback`, off unless set) is on: the two backups have their own model and effort, and the coordinators'
   own pair (`coordinator.fallbackModel`, `coordinator.fallbackEffort`) reads `backup.model` and `backup.effort` while it
   is at default, so one backup can be on Claude Code and the other on pi, each on a model its CLI has. The same CLI starts
   again on that pair with its session, or another CLI takes the chat over — a different conversation partner, which the
@@ -430,7 +430,7 @@
   waits, and takes the first one with room over once it has room (see [Most agents at once](settings.md#models)).
 - A reviewer has a backup of its own, and it is words in the brief rather than an agent Shepherdr runs: a reviewer is
   the task's own agent reviewing, so a reviewer that is out of allowance would leave that agent stuck at the review.
-  Settings → How tasks work → Reviewer → Backups → Backup (`reviewer.fallback`, off until set, with
+  Settings → Models → Routing (or How tasks work → Reviewer → Chain) → Backup 1 (`reviewer.fallback`, off until set, with
   `reviewer.fallbackModel` and `reviewer.fallbackEffort`) makes the brief's Reviewer line name it: "If that reviewer
   cannot run at all (out of allowance, signed out, its model is gone), review with … instead for that round only, and
   say in your summary that you did." Every round runs `shepherdr review <id>` then passes the prompt file its answer

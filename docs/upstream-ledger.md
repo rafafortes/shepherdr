@@ -1336,3 +1336,17 @@ Not tied to one agent CLI: the table, the editor and the two bulk writes work on
 reports, so the model and effort pickers in the editor and in "Replace a model…" offer each CLI its own (`m.catalog`, one
 entry per CLI: Claude Code's efforts differ from Codex's, pi and OpenCode have no list until asked, Antigravity's ids are
 its own). Checked in the browser tests with the CLIs' lists the demo has (Claude Code, Codex, pi, OpenCode, Antigravity).
+
+## Models and Limits as one page of tabs (Settings → Models)
+
+Checked on 2026-12-03 against `upstream/main` (`428acab2`, 3.2.32) and `upstream/v2.0` (`ebb17d58`), read only, after a fresh
+fetch. Searched: `git grep -i` on `main` for `role="tablist"`, `tablist`, `'Models'`, `'Limits'`, `Limits page`, `limits.*tab` and
+`Settings → Limits` in `web/`, `service/` and `docs/`; `git grep -i` on `v2.0` for `Limits page`, `limits.*tab`, `Settings → Limits`,
+`maxAtOnce` and `models.*quota` in `src/`, `server/` and `docs/`; `git log -i --grep` for `limits`, `models page`, `model.*settings`
+and `usage.*limit` on `main` and for `limits\|models` on `v2.0`; and `web/src/settings.tsx`'s page list.
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **Models and Limits as one page of four tabs** (none: no merged models/limits page on either line; `main`'s settings pages are General, Agents, Tasks, Secrets…, its tabs (`role="tablist"`) are in the tasks and screens plugins; its only limits are a machine's start limits on the Machines page, `d350dfb8` #1571) | Nothing in upstream | **not from upstream** (ours: Routing, Available models, Limits & usage, Summary; [docs/settings.md](settings.md#models)) | A tablist with arrow keys and the tab kept in the Settings screen (reload and step back), each tab's code loaded when it opens; the name Limits stays a name for its tab | None: the tabs are views of the same settings | L |
+| **Say per agent that its usage is not read, and where to look** (`3a3ce931` SHEP-38 #553 "Land plan usage limits", `d350dfb8` #1571; `noUsageOf` and `USAGE_NAMES` in `web/src/settings.tsx`: Codex and Claude's plan usage is not read, "Open Codex and run /status") | Under a machine, a hint per agent whose plan usage Shepherdr does not read | **idea ported, code ours** | Limits & usage says **No reading**, once, on a provider's own row where it has none, and the reason (a key to add, a failed try) where one is asked for, beside the provider's cap and its quota windows; per CLI: Claude Code (`/usage`), pi (Command Code's account, OpenCode Go's estimate), OpenCode (OpenCode Go's estimate), Codex and Antigravity none. Upstream's is per machine on its own page, ours per provider next to the cap | None | M |
+| **One chain editor wherever a chain is changed** (none: upstream has no per-role chain of backups) | Nothing in upstream | **not from upstream** (ours: Agents and How tasks work draw a role's backups as the Routing table's chain cell and editor, with Remove, at the page's level) | Two editors of one chain disagreed on what Remove and order mean; one is the Routing one | None | M |

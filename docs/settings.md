@@ -471,7 +471,21 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
 
 ## Models
 
-Settings → How Shepherdr runs → **Models** (after Agents) shows every level's agent settings in one table, so a space's
+Settings → How Shepherdr runs → **Models** (after Agents) is the one place where the operator manages model switching and
+limits. It is a page of four tabs, a real tablist (the arrow keys, Home and End move along it; on a phone the four share the
+width): **Routing**, **Available models**, **Limits & usage** and **Summary**. The tab shown is kept with the page, so a
+reload the app makes itself and a step back in the browser land on it; each tab's code is brought in when it is opened
+(Routing comes with the page). **Limits** is no page of its own any more: it is a name for the Limits & usage tab, and
+anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`, an old note) lands there.
+
+- **Routing** (the default, this section): the profiles bar, **Replace a model…**, the chain table, and **When the primary
+  is back** at each level.
+- **Available models**: which models each CLI offers, [below](#available-models).
+- **Limits & usage**: every limit of this machine with what each provider has used, [below](#limits) and
+  [Quotas](#quotas).
+- **Summary**: where the work runs and the warnings, [below](#summary); its tab carries the number of warnings it shows.
+
+**Routing** shows every level's agent settings in one table, so a space's
 models can be seen and changed next to the others. Rows: **Everywhere**, this machine, and each of its spaces (the home
 space only when it sets one of these keys itself: its settings are then in Settings → Agents, and it gets its row here).
 Columns: **Tasks**, **Coordinators**, **Reviewer** and **Advisor**, one cell each holding the role's **whole chain**, then
@@ -523,14 +537,20 @@ inside its cell, so five backups in all four roles never make the table scroll s
 - **Max tasks and Merge train** cells open a small popover with their one control, as before.
 - **Copy this space's models to…** (a space's ⋯): every slot of the four roles, with its backups, written at the level
   of each chosen space, where the space doesn't already set the same value. Max tasks and Merge train are not copied.
-- A warning's **Change…** in the Summary opens the chain of the row it names (unfolding the row if it was folded), with
-  the entry it names marked.
+- **When the primary is back** (`backup.watchReturn`, under the table): one line per level with its value (go back, tell me or
+  off), strong with **Set here** and a Reset where the level sets it, faint with **From Everywhere** (or this machine, or
+  default) where it follows. It applies to every backup of every chain above; [what it does](#when-the-primary-is-back).
+- **Agents and How tasks work use the same editor.** Each role's backups there are this chain, as one cell under the role's own
+  Agent, Model and Effort rows, at the level the page edits (a space's, this machine's or Everywhere's): the same list, the
+  same editor, with Remove. Only another machine's levels keep the page's own Backup rows, since its table is on that machine.
+- A warning's **Change…** in the Summary opens the chain of the row it names in the Routing tab (unfolding the row if it was
+  folded), with the entry it names marked.
 - Everything here is the same settings as in Agents, How tasks work and Space: nothing new is stored, and a value a
   table writes is the value Settings shows for that level. The table reads every level at once (`models-matrix`, a
   read action; the summary phase reads the same table).
 - Only this machine's levels are shown. Another machine's models are on that machine's Settings page.
-- The caps and limits of every space, provider and model (Max tasks, the sub-limits, what waits and why) are on Settings →
-  Limits, the page beside this one: see [Limits](#limits).
+- The caps and limits of every space, provider and model (Max tasks, the sub-limits, what waits and why) are on the Limits &
+  usage tab, next to this one: see [Limits](#limits).
 
 ### Available models
 
@@ -573,7 +593,7 @@ order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follo
 - `shepherdr models` names the models a list leaves out apart from the CLI's older ones. The lists are not part of a
   [profile](#profiles).
 
-**On the Models page**, under the table and above the Summary, **Available models** shows each CLI as one closed line
+**On the Available models tab** (the tab is the whole body: no fold around it), **Available models** shows each CLI as one closed line
 (`Claude Code · 3 of 4 available`, `pi · all 11 available`). A line opens to the CLI's whole list, offered and left out: a
 search box (a model's name or its id), **All** and **None**, and a checkbox per model, grouped by provider where ids carry
 one (pi's and OpenCode's), each group with its own count, All and None. With a search typed, All and None act on the
@@ -601,8 +621,8 @@ models).
 
 ### Summary
 
-Under the table (on a phone, under the cards) is the **Summary**: where the work runs, per provider and per model, and what
-the providers have been doing. Its table reads Provider, Quota, Run-outs, Used, Configured and now, left to right, and fits
+The **Summary** tab shows where the work runs, per provider and per model, and what the providers have been doing; its tab
+carries the number of warnings it shows (a hidden warning is not counted). Its table reads Provider, Quota, Run-outs, Used, Configured and now, left to right, and fits
 a 1280 to 1440 px window without sideways scroll (the Provider column stays in view if it must scroll). It is read from the same settings as the table, plus what runs and waits now and the usage
 of this machine's agents (`usage.json` in Shepherdr's home, read from the agents' logs, never from another session folder).
 
@@ -686,7 +706,7 @@ space too), every role's CLI, model and effort, backups included. Saved with lim
 train. Each key keeps its own value at each level, and **not set here** where a level sets nothing, so applying a profile
 restores exactly what was saved. Nothing else is copied: the rest of Settings is left as it is.
 
-The bar above the table names the profile in force: the one the settings match, or **Custom** once they match none. Its
+The bar above the Routing table names the profile in force: the one the settings match, or **Custom** once they match none. Its
 menu applies a profile, saves the current settings as a new one, undoes the last apply, and renames or deletes profiles
 (Manage profiles). `profiles.json` in Shepherdr's home keeps them (not in any repository); a worker keeps none, the main
 machine does.
@@ -765,12 +785,28 @@ at 08:00 with the day one, and the bar says which of them is next.
 
 ## Limits
 
-Settings → How Shepherdr runs → **Limits** (after Models) puts every limit of this machine in one place: the machine's own,
-each space's, and each provider's and model's, with the live numbers beside them and what waits now. It writes the same
-settings Settings writes, at the same level: nothing new is stored, and a cell's value is the one Settings shows for its
-row. The profiles bar sits above it (a profile saved from here includes the limits by default). It reads the view when it
-opens, at once after a write made here, and otherwise at most once every two seconds while something changes; a hidden tab
-reads nothing, and reads once when it is shown again.
+Settings → How Shepherdr runs → Models → **Limits & usage** puts every limit of this machine in one place: the machine's own,
+each space's, and each provider's and model's, with the live numbers beside them, what each provider has used, and what
+waits now. (It was Settings → Limits, a page of its own; the name Limits opens this tab.) It writes the same settings Settings
+writes, at the same level: nothing new is stored, and a cell's value is the one Settings shows for its row. The profiles bar is on
+the Routing tab (a profile saved there includes the limits by default). It reads the view when it opens, at once after a write
+made here, and otherwise at most once every two seconds while something changes; a hidden tab reads nothing, and reads once
+when it is shown again.
+
+- **Usage beside the caps.** Each provider's row has its **Usage**: each window of its quota read, with its share used as a
+  bar and when it refills, where the figure came from and how old it is, and a failed try's reason (the figure stays the last
+  good one); the same lines as the Summary's Quota column. A provider with no reading says **No reading**, once, on its own
+  row, and its models say nothing. Per CLI: Claude Code has its own `/usage` (`quota.claude`); Codex has none; pi has
+  Command Code's account read on its Command Code provider (it needs `COMMANDCODE_API_KEY` in Secrets, and says so, with a
+  button to Secrets, until it is there) and OpenCode Go's estimate on its OpenCode Go provider, and its local servers have
+  none; OpenCode has the same OpenCode Go estimate on its OpenCode Go provider, and Zen and the rest have none; Antigravity has
+  none. The [Quotas](#quotas) switches that turn a read on are above the table.
+- **Kept short.** The models with no limit of their own or covering them, no sub-limit in a space, nothing running or held on
+  them and not out fold into one line per CLI (`14 models with no limit · Show`, then Hide). A **search box** finds a model
+  or a provider by name or key, listing the quiet ones it finds without their fold. A model a cap, a slot, a run or usage
+  still names that its CLI's [available list](#available-models) leaves out is under one fold of its own, **Not on the
+  available list**, with its cap to change or take away; its words point at **Move blocked models here…** on Available
+  models, and a button opens that tab.
 
 - **Every limit has three choices**: No cap, Blocked (0) or Limit: N (see [Most agents at once](#models)); a task count's 0 reads
   `0 · starts none`, and a blocked model's cell `blocked · 0 allowed`, in the warning colour.
@@ -846,8 +882,8 @@ cap. Another machine's tasks are not in this machine's caps, and its numbers are
 
 ## Quotas
 
-Settings → Models shows the **Quotas** section above the summary (it is not a page of its own): a switch for each quota read,
-and the share at which Shepherdr warns. Everywhere only. Each read runs on the main machine; a worker shows that it reads
+Settings → Models → Limits & usage shows the **Quotas** section above its providers' table (it is not a page of its own): a
+switch for each quota read, and the share at which Shepherdr warns. Everywhere only. Each read runs on the main machine; a worker shows that it reads
 nothing here.
 
 - **Claude Code** (`quota.claude`, on by default): Claude Code's own `/usage`, in one short `claude -p /usage` run (every
@@ -898,9 +934,10 @@ shepherdr set quota.alertAt off         # only a run-out alerts
 
 ## Backup agents
 
-Settings → Agents shows each role's backups under the role's own rows, in a Backups sub-block (indented, under its
-own small heading): the tasks' under Tasks, the coordinators' under Coordinators, the advisor's under Advisor. Each
-backup is a CLI with its own Model and Effort — the coordinators' pair reads the tasks' pair until you set its own.
+Settings → Agents shows each role's chain, the backups with the primary, under the role's own rows, as one cell in a Chain
+sub-block (indented, under its own small heading): the tasks' under Tasks, the coordinators' under Coordinators, the
+advisor's under Advisor, the reviewer's on How tasks work. It opens into the chain editor Models → Routing has, at the
+level the page edits. Each backup is a CLI with its own Model and Effort — the coordinators' pair reads the tasks' pair until you set its own.
 They go in when an agent can't go on (signed out, out of allowance, its provider still down after the retries): a
 task's agent keeps its worktree and branch, a coordinator's tasks go on as they are, and either way it happens once,
 so a backup that keeps failing waits for you.
@@ -936,8 +973,8 @@ why. Each value shows where it comes from, with Reset to the inherited one, like
 
 ### A chain of backups
 
-Each role's backup is the first of a chain: **+ Add a backup**, at the end of that role's Backups sub-block (Tasks,
-Coordinators, Reviewer, Advisor), adds the next under its last one, up to five, each with its own CLI, Model and Effort
+Each role's backup is the first of a chain: **Add a backup** in the chain's editor (Models → Routing, or the Chain block under
+a role on Agents and How tasks work: Tasks, Coordinators, Reviewer, Advisor) adds the next under its last one, up to five, each with its own CLI, Model and Effort
 (Backup 2, Backup 2 model, Backup 2 effort …). The keys of Backup 2 to 5, by role, are:
 
 - Tasks: CLI `task.fallback2`, `task.fallback3`, `task.fallback4`, `task.fallback5`; model `task.fallback2Model`,
