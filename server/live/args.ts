@@ -143,7 +143,8 @@ export const TOPIC = {
                                                  is a message to it that says so (task tell).
                                                  --priority alone puts it first in line (task priority, below);
                                                  --priority=high or --priority=critical gives it that priority level
-                                                 (normal otherwise), and --why says why: it shows in task show and in the
+                                                 (normal otherwise; a coordinator only up to coordinator.maxPriority), and
+                                                 --why says why: it shows in task show and in the
                                                  brief's Settings block. Where Settings → Models by priority name models
                                                  for that level, its agent and reviewer run on them (--agent, --reviewer
                                                  and the like still win); a level that names none follows Normal.
@@ -181,12 +182,15 @@ export const TOPIC = {
                                                  it (--at none: it starts now, waiting for the machine's room). Only
                                                  a task that has not started yet can be scheduled
   shepherdr task list [--space NAME] [--json] [--archived]
-                                                 archived tasks are left out; --archived lists only them
+                                                 archived tasks are left out; --archived lists only them. The JSON gives
+                                                 blocks for a task other tasks wait for through --after (how many)
   shepherdr task rate <id> <up|down|clear> [--tag TAG] [--note TEXT]
                                                  what you say of a finished task's work: its rating of the model that
                                                  did it, with tags naming what went well or badly; --tag may repeat
                                                  or name several at once. Settings → Models → Ranking weighs it
-  shepherdr task show <id> [--json]
+  shepherdr task show <id> [--json]              Blocks: how many open tasks wait for it through --after, directly or
+                                                 through others (blocks in the JSON), when any do: a task whose failure
+                                                 holds others is the one to raise (task priority, below)
   shepherdr task tell <id> "<text>"            from a coordinator, a go to a task that waits (To do, Queued,
                                                  Scheduled) waits too while the machine has no room (Settings → the
                                                  machine), and it says so; Shepherdr hands it over once there's room. Run
@@ -225,7 +229,11 @@ export const TOPIC = {
   shepherdr task priority <id> <normal|high|critical> [--why "<reason>"] [--now]
                                                  the task's priority level, normal unless set. A coordinator says why
                                                  (--why is required; the human is never asked), and the change is
-                                                 logged with who made it. Critical is first in line as well. The level
+                                                 logged with who made it. A coordinator may raise a task only up to
+                                                 coordinator.maxPriority (critical unless the human set it lower: Settings
+                                                 → Agents): a higher level is refused, and it is for the human to give or
+                                                 to lift; lowering is always allowed, and the human is never limited.
+                                                 Critical is first in line as well. The level
                                                  picks the models: where Settings → Models by priority (task.high.agent,
                                                  reviewer.critical.model…) name a chain for it, a task that has not
                                                  started takes that agent and reviewer now (what task add or Start
@@ -446,6 +454,9 @@ export const TOPIC = {
                                                  defaults are set Everywhere (none), for this machine (--machine)
                                                  or one space (--space); the most specific one set wins.
                                                  unset drops that level's own, so the level above it counts again.
+                                                 The models of a priority (task.high.agent, reviewer.critical.model…) and
+                                                 coordinator.maxPriority are the human's: from a coordinator's or a task's
+                                                 agent's shell, set and unset on them are refused.
                                                  Counts and limits take any number in their range.
                                                  models.maxAtOnce is a list, provider=N or model=N, comma-separated:
                                                  "pi.spark=4, claude/claude-opus-5-5=2" (this machine or Everywhere).

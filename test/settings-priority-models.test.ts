@@ -172,7 +172,11 @@ describe('what a key accepts', () => {
     expect(optionsOf('reviewer.critical.agent')?.[0]).toBe(SAME_AS_NORMAL)
     expect(optionsOf('task.high.fallback')?.[0]).toBe('off')
     expect(defaultOf('task.high.fallback')).toBe('off')
-    const row = (key: string) => CATALOG.find((x) => x.name === 'Models by priority')!.rows.find((r) => r.key === key)!
+    const row = (key: string) => {
+      const found = CATALOG.find((x) => x.name === 'Models by priority')?.rows.find((r) => r.key === key)
+      if (!found) throw new Error(`no row ${key} in Models by priority`)
+      return found
+    }
     // the row of a level's agent offers the CLIs that offer a model, the one it names always
     expect(agentRow({ ...row('task.high.agent'), value: SAME_AS_NORMAL }, () => 'default').options?.[0]).toBe(SAME_AS_NORMAL)
     // a model or effort row of a level that is Same as Normal has nothing to pick: it says so, as a backup's says off

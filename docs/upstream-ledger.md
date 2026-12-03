@@ -1402,3 +1402,46 @@ Per CLI (AGENTS.md's "Every harness"): `test/models-none-list.test.ts` has a blo
 accounts), Codex, pi (its `enabledModels`), OpenCode and Antigravity (the list, the choice, the summary, the Routing marks and
 pickers, the Available models view, "Move blocked models here"), `test/engine-none-list.test.ts` the engine's starts, takeovers,
 restarts and holds for each, and the `layout-*` files the Available models tab, Limits & usage, the Summary and the pickers.
+
+## Not from upstream: priority levels that pick a task's models, built here
+
+Checked on 2026-12-03 against `upstream/main` (`e727b5d9`) and `upstream/v2.0` (`ebb17d58`), read only, on the refs fetched
+earlier the same day. Searched: `git grep -n -i priority` on `main` over `core`, `mods`, `service`, `web` and `docs` (only
+Codex's `service_tier` named priority, `speedOf`, and the workers' low-priority wrapper, `machine.low_priority`, nice 10)
+and on `v2.0` over `server`, `src` and `docs` (the develop guide's nice 19); `git log upstream/main -i --grep priorit`
+(four commits: SHEP-170's task flow fixes, which mention the low-priority wrapper, the check's own niceness, Codex's fast
+mode and a title truncation: none is a task's priority); the public issues and pull requests, read only (`gh issue view`,
+`gh pr view`, and `gh issue list --search` for `model by priority` and `critical task model`, which found nothing). Found:
+
+- **#1193**, "Priority flags on tasks (click to set, sort by priority)", and its pull request **#1196**: software-style P0 to P4
+  flags on a task (`herdr-task add/edit --priority p0..p4`, a flag pill on the row, "Sort: Default | Priority", colours in
+  Settings). It is display and sort only: no model, queue order or limit reads it. Both were closed on 2026-11-19 with no reply,
+  #1196 unmerged, so there is no code to port. Its idea of a flag on the row is phase 4's badge here; five levels and a sort
+  were not what the operator asked for.
+- **#1195**, idea 4 "Auto-start in priority order" (a rank on todo tasks, the highest started first when running drops below
+  `max_running`): closed on 2026-11-23 with the answer that since 3.2.0 tasks start as soon as they are asked, so start order no
+  longer applies. Ours keeps the line and orders it (`engine.startLine()`, the first-in-line mark, `space.priority`), and a
+  `critical` task is first in line as well, so the one thing upstream's idea asks for is the same line.
+- **Per-task `--agent`, `--model` and `--effort`**: upstream's `herdr-task add` and `start` have `--model` (`mods/tasks/bin/shepherdr_task/cli.py`),
+  and 2.0's `task add` has had all three since before this. That is **what a task chose**, and it beats a priority's models here:
+  `chosen` before the level before Settings.
+- **#1445** (open, filed 2026-11-24): "A task held by the start limit starts on the default model, not its own" (a Haiku set for
+  the task, Opus when it started after waiting behind the box's limit). Not our bug, since a task's agent is resolved when it
+  is added and kept on it, and again when its priority changes while it waits; but it is the same shape as ours (the models a
+  priority picks must survive a wait), so `test/engine-priority-models.test.ts` has a held `high` task start on its priority's
+  chain when the slot frees.
+
+Nothing in upstream selects models by a task's importance, so none of it is ported; 3.x's rewrite (`core/`, `mods/`, a Python
+`herdr-task`) has no 2.0 engine, Settings chains or Models screen to receive it. Ours, in the order of the phases:
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **A priority level on a task (`normal`, `high`, `critical`)** (none: upstream's flags are for display and sort) | Nothing in upstream | **not from upstream** (ours: `priorityLevel` and `priorityLog` on the task, `shared/priority.ts`, `shepherdr task priority <id> <level> --why`, `task add --priority=<level>`; [docs/tasks.md](tasks.md)) | The operator wants a task that matters more to run on a more capable model. The bare first-in-line mark says how soon, not how much rides on it, and the older release kept for rollback reads it as a boolean, so a level is a second key beside it and `critical` implies the mark | None for a task with no level: nothing is stored and nothing is read. `task list --json` and `task show --json` only gain keys | L |
+| **Models by priority** (none: upstream has one chain per role) | Nothing in upstream | **not from upstream** (ours: the keys `task.<level>.*` and `reviewer.<level>.*`, 132 of them, `shared/priority-keys.ts`; resolution in the engine; Settings → Models by priority; [docs/settings.md](settings.md#models-by-priority)) | A level names a whole chain or follows Normal, never a mix, and a level with a chain never borrows Normal's backups. The rows of a page drawn on demand (`matrix: true` in the catalog) are not in the snapshot: the 132 plain rows had made every settings write and snapshot slower and larger for someone who sets no level chain, so the snapshot is now what it was before the keys | None until a level names a chain: a level that follows Normal runs a task byte for byte as a normal one does | L |
+| **A raise moves a running agent at a safe point** (none: upstream has no restart on another model) | Nothing in upstream | **not from upstream** (ours: `levelMove`, `source.moveByPriority`, `levelMoveWait`, `task priority … --now`) | A raise on a task already working must reach its agent without cutting a turn, which a resume never does by itself (`test/harness-relaunch.test.ts` pins that a resume reads no Settings). A move that can only fail (the CLI is not installed here, a model it lacks) waits once, in words, and is not retried every ten seconds | Only for a task whose priority is raised to a level with a chain of its own | L |
+| **A coordinator's limit and what it sees** (none: upstream has no coordinator limit) | Nothing in upstream | **not from upstream** (ours: `coordinator.maxPriority`, `refuseAboveLimit`, `humanOnlyKey`, `engine.waitingBehind`; `task show` and `task list --json` `blocks`; the coordinator skill) | The operator wants a coordinator that raises and lowers by its own judgement, with the highest level it may set alone enforced in code, and the models of a level out of its reach. `shepherdr set` and `unset` on those keys, and on the limit, are refused for a coordinator's chat and a task's agent and for nothing else; `blocks` is the number of open tasks that wait behind a task through `--after`, so the coordinator can judge a raise | None for the human, who is never limited, and none for polylog-bridge (keys are only added) | M |
+
+Per CLI (AGENTS.md's "Every harness"): the move onto a priority's models is made and tested for Claude Code, Codex, pi, OpenCode
+and Antigravity, each with the flags its CLI takes, in `test/priority-move-launch.test.ts` (the engine's and the watcher's
+waits are in `test/engine-priority-move.test.ts` and `test/source-priority-move.test.ts`); the limit and the human-only keys
+are a command's refusals, the same for any CLI that runs a coordinator or a task, in `test/cli-priority-limit.test.ts`.

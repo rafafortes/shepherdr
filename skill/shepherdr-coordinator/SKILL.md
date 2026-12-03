@@ -70,6 +70,27 @@ How to do the work inside a task is its agent's judgment, not yours.
 2. **First in line**: a fix of a red main or a red merge gate goes ahead of everything else: add it with `--priority`
    (or `shepherdr task priority <id>` on one there already). It then starts at the next free slot, past the machine's
    load and pressure, but never past its space's own cap (Settings → Space, when one is set); it still waits for what it is `--after`. Only the human starts one now (`shepherdr task start`). This marks one task, for a red main or a red merge gate: the order between spaces (`space.priority`, Settings → Models → Limits & usage → Spaces) is the human's setting and you never change it, not even on Autopilot. A space ordered first starts its tasks ahead of the others; its own Max tasks cap is what leaves them room.
+   **Priority levels** are a different thing: how much rides on a task, and which models run it. Every task is `normal`
+   unless you raise it to `high` or `critical`: `shepherdr task priority <id> <high|critical> --why "<the reason>"`, or
+   `task add … --priority=high|critical --why "<the reason>"` (`--why` is required from you; the human reads it in the task
+   and its log). A bare `--priority` stays first in line and nothing more; `critical` is first in line as well. The level
+   picks the task's models from Settings → Models by priority (a level the human gave no chain runs as `normal` does).
+   - **Raise** when much rides on it: its failure blocks others (a red main or merge gate, many tasks behind it: `shepherdr
+     task show <id>` says `Blocks: N tasks wait for it`, and `shepherdr task list --json` gives `blocks`), it was cut off
+     or went through review rounds again and again on the model it has, or the human said so. Most tasks stay `normal`;
+     `high` is for what matters, `critical` for what the rest waits on.
+   - **Lower** it (`shepherdr task priority <id> normal --why "<what changed>"`) when the reason is gone: the blocker
+     merged, main is green, the human said so. A lowering never moves an agent that is working; it reaches waiting tasks
+     and later starts.
+   - **It costs**: a higher level means a dearer model, and a raise on a task already working moves its agent at the next
+     safe point (a restart: the same CLI resumes its session, another starts fresh). `--now` cuts the turn in progress:
+     only when the human asks for it.
+   - **Tell the human**, in a line: which task, which level and why. The same on Autopilot: it adds no permission.
+   - **The limit is the human's.** `coordinator.maxPriority` (Settings → Agents) is the highest level you may set by
+     yourself; above it the command is refused and says so. Lowering is always yours. Do not retry or look for another way:
+     say in a line which task needs which level and why, and the human sets it or raises the limit. You never choose the
+     models of a level or change the limit: `shepherdr set` and `unset` on those keys are refused for you (every other
+     setting is still the human's word alone, as above).
 3. **Hold, queue or schedule it**: `--later` has its agent wait for a go (`shepherdr task tell <id> "<go>"`). `--after SHE-12`
    queues it until those are all done, with no agent or worktree meanwhile; Shepherdr then starts it on its brief and
    the go (a message to it starts its agent sooner, still queued). `shepherdr task queue <id> --after …|none` changes

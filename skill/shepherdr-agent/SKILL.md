@@ -18,8 +18,11 @@ build, check and review the work is your own judgment.
 
 - The brief: the human's words, then its Settings block, one line per setting, the source you follow: Review (on or
   off), Reviewer, Must fix (the least severity to fix), Review rounds (at most), Merge (on its own, after GitHub
-  checks, or ask the human first) and Agent (what you run on, only so you know). A line in brackets says who changed
-  it from Shepherdr's default. The brief's own words win over it.
+  checks, or ask the human first), Agent (what you run on, only so you know) and, on a task above normal only, Priority
+  (`high` or `critical`, who set it and why: how much rides on the task, only so you know; it is never yours to set). A
+  line in brackets says who changed it from Shepherdr's default. The brief's own words win over it. A `<restart>` line
+  that says Shepherdr moved you to other models because your task's priority was raised changes nothing in the work: carry
+  on where you left off, as it says.
 - Your prompt: the task id, worktree and branch, and how long this space's tasks took. It also says when this task took an
   open pull request: your work goes on that one, never a second pull request; run `shepherdr pr <id>` to push there.
 - The repo's rules (`AGENTS.md`, `CLAUDE.md`, `REVIEW.md` where they exist), which say where its full checks run.

@@ -1147,7 +1147,7 @@ describe('settings', () => {
         .sections([], [], null)
         .find((x) => x.name === 'Agents')!
         .rows.map((r) => r.group),
-    ).toEqual([...n('Tasks', 3 + 5 + 4 + 30), ...n('Coordinators', 3 + 30), ...n('Advisor', 3 + 30 + 1), ...n('Back to the primary', 1)])
+    ).toEqual([...n('Tasks', 3 + 5 + 4 + 30), ...n('Coordinators', 3 + 30 + 1), ...n('Advisor', 3 + 30 + 1), ...n('Back to the primary', 1)])
     expect(
       s
         .sections([], [], null)

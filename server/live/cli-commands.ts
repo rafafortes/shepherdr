@@ -12,7 +12,8 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
-import { firstInLine, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, raisedLevelOf } from '../../shared/priority.ts'
+import { firstInLine, maxPriorityOf, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, priorityRank, raisedLevelOf } from '../../shared/priority.ts'
+import { humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
 import { placeOrder } from '../../shared/space-order.ts'
 import { type Action, type Alert, doneNewestFirst, type ModelRanking, type Peer, type Place, type RankingQuery, type RestartInfo, ROW_MAX, STATUS_MAX, type TaskRating } from '../../shared/types.ts'
 import { clockWords, startsWords, whenFrom } from '../../shared/when.ts'
@@ -248,6 +249,23 @@ export class CliCommands {
    *  human's too), or the space's coordinator */
   private levelBy(ctx: { chat?: string }) {
     return ctx.chat ? `${this.chatName(ctx.chat)} coordinator` : 'the human'
+  }
+
+  /**
+   * The limit on what a coordinator gives a task by itself: refuses a priority above `coordinator.maxPriority` (read at the
+   * coordinator's own space) with what the limit is and who can lift it. Only a coordinator's chat is limited: the human at
+   * a terminal (no chat) and in the web app (its own actions) never are, and lowering is always allowed, so a level above the
+   * limit is refused only when it is also above what the task has now (`from`, normal for a task being added)
+   */
+  private refuseAboveLimit(ctx: { chat?: string }, level: PriorityLevel, from: PriorityLevel) {
+    // a task's agent is refused before it gets here; a chat with no slash is a coordinator's
+    if (!ctx.chat || ctx.chat.includes('/')) return
+    const max = maxPriorityOf(this.settings.get(MAX_PRIORITY_KEY, ctx.chat === placeId.home() ? '~' : this.places.space(ctx.chat)?.name))
+    if (priorityRank(level) <= priorityRank(max) || priorityRank(level) <= priorityRank(from)) return
+    const you = max === 'normal' ? 'raise no task above normal' : `give a task at most ${max} priority`
+    throw new Error(
+      `Not set: you may ${you} by yourself (${MAX_PRIORITY_KEY}), and ${level} is above it. Lowering is always yours. Tell the human why it should be ${level}: they can set it themselves (shepherdr task priority <id> ${level}), or raise your limit in Settings → Agents → Highest priority it may set.`,
+    )
   }
 
   /**
@@ -987,6 +1005,14 @@ export class CliCommands {
           return `${this.places.shownName(pr.name)}: base branch ${pr.base}. Existing tasks keep their target.`
         }
         if (!CATALOG.some((s) => s.rows.some((r) => r.key === a1))) throw new Error(`No setting ${a1}; shepherdr show lists them`)
+        // the models of a priority, and the highest priority a coordinator may set, are the human's: a coordinator's chat and a
+        // task's agent (both run with a chat) never choose them, so neither can pick the models its own task runs on or lift its limit
+        if (ctx.chat && humanOnlyKey(a1))
+          throw new Error(
+            a1 === MAX_PRIORITY_KEY
+              ? `${a1} is the human's: it is the highest priority a coordinator may set by itself, so no coordinator changes its own limit. Ask the human, who sets it in Settings → Agents or in a terminal (shepherdr set ${a1} <critical|high|normal>).`
+              : `${a1} is the human's: the models a priority runs on are set in Settings → Models by priority, or by the human in a terminal (shepherdr ${a0} ${a1}…). A coordinator or a task's agent never changes them: tell the human what you would change and why.`,
+          )
         // A browser page that got past same-site rules would send an Origin on its POST to /api/cli, so `local` is
         // false there. A shell running shepherdr (the operator, their alert installer) sends none and keeps working;
         // a local process gains nothing here anyway, as the lead's bound says (SEC-04).
@@ -1507,6 +1533,8 @@ export class CliCommands {
       // --priority alone is first in line; --priority=high|critical is the task's priority level, and --why says why
       const level = one(p, 'priority') === undefined ? undefined : levelArg(one(p, 'priority')!)
       if (level && ctx.chat?.includes('/')) throw new Error("A task's agent doesn't set priorities: its coordinator or the human does.")
+      // checked here, before a task for another machine's space is sent on: the limit is this coordinator's, read where it runs
+      if (level) this.refuseAboveLimit(ctx, level, 'normal')
       if (one(p, 'why') !== undefined && !level) throw new Error('--why goes with --priority=high or --priority=critical: it says why the task has that priority')
       const title = checkTitle(rest[0])
       const named = one(p, 'space')
@@ -1597,6 +1625,8 @@ export class CliCommands {
       const ts = this.engine.tasks.filter((t) => (!pr || t.project === placeId.space(pr.name)) && shown(t)).map((t) => this.engine.view(t, line))
       const others = pr ? [] : (this.peers?.list() ?? []).flatMap((l) => (l.snap?.tasks ?? []).filter(shown).map((t) => ({ ...t, machine: l.rec.machine })))
       const all = doneNewestFirst<(typeof ts)[number] | (typeof others)[number]>([...ts, ...others])
+      // how many open tasks wait for each one of this machine's through --after (none for the rest)
+      const behind = this.engine.waitingBehind()
       if (p.flags.has('json'))
         return JSON.stringify(
           all.map((t) => ({
@@ -1610,6 +1640,7 @@ export class CliCommands {
             ...(t.scheduled ? { scheduled: t.scheduled } : {}),
             ...(t.priorityLevel ? { priorityLevel: t.priorityLevel } : {}),
             ...(t.priorityMove ? { priorityMove: t.priorityMove } : {}),
+            ...(!('machine' in t) && behind.get(t.id) ? { blocks: behind.get(t.id) } : {}),
           })),
           null,
           2,
@@ -1638,7 +1669,9 @@ export class CliCommands {
         const v = this.engine.view(t)
         // its priority level (none: normal) and the log of its changes, oldest first
         const changes = t.priorityLog ?? []
-        if (p.flags.has('json')) return JSON.stringify({ ...v, ...(changes.length ? { priorityLog: changes } : {}) }, null, 2)
+        // how many open tasks wait for it through --after, directly or through others (none: the line and the key are left out)
+        const blocks = this.engine.waitingBehind().get(t.id) ?? 0
+        if (p.flags.has('json')) return JSON.stringify({ ...v, ...(changes.length ? { priorityLog: changes } : {}), ...(blocks ? { blocks } : {}) }, null, 2)
         const priority = v.priorityLevel ? `Priority: ${v.priorityLevel}${v.priorityLevel === 'critical' ? ' (first in line as well)' : ''}` : undefined
         const priorityLog = changes.length
           ? [`Priority log:`, ...changes.map((c) => `  ${clockWords(c.at, Date.now(), this.settings.zone())} · ${c.by} · ${c.from} → ${c.to}${c.why ? ` · ${c.why}` : ''}`)].join('\n')
@@ -1661,6 +1694,7 @@ export class CliCommands {
           priority,
           priorityLog,
           v.priorityMove ? `Agent move: ${v.priorityMove}` : undefined,
+          blocks ? `Blocks: ${blocks} ${blocks === 1 ? 'task waits' : 'tasks wait'} for it through --after, directly or through others` : undefined,
           rounds,
           reviewed,
           unreviewed,
@@ -1698,6 +1732,7 @@ export class CliCommands {
           if (p.flags.has('why')) throw new Error('--why needs the reason, in words: --why "its failure blocks three other tasks"')
           const why = one(p, 'why')
           if (ctx.chat && !why?.trim()) throw new Error(`Say why: shepherdr task priority ${t.id} ${level} --why "<the reason>". The human sees it in the task and its log.`)
+          this.refuseAboveLimit(ctx, level, priorityLevelOf(t.priorityLevel))
           // --now moves a started task's agent at once, which cuts a turn in progress: refused first, with nothing changed, when its
           // target is full, blocked or not installed (a raise to move, or the move a raise left waiting)
           const now = p.flags.has('now')

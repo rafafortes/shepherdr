@@ -109,6 +109,30 @@ describe('who runs a task, and who reviews it', () => {
   })
 })
 
+describe('a task held for room starts on its own priority’s models', () => {
+  // upstream issue #1445 (a task held by the start limit started later on the default model, not the one set for it): here the
+  // agent is chosen when the task is added and kept on it, so what starts when its turn comes is that choice
+  test('a high task held behind the machine’s one slot starts on its priority’s chain when the slot frees, not on Normal’s', async () => {
+    const w = fresh()
+    for (const [k, v] of [
+      ['task.high.agent', 'pi'],
+      ['task.high.model', SPARK],
+      ['task.high.effort', 'low'],
+    ])
+      expect(w.settings.set(k, v, 'machine').ok).toBe(true)
+    const first = await started(w, repo(), 'pm-held', 'At work', 'Add a.txt.')
+    const held = w.engine.add({ project: first.p.name, title: 'Held', desc: 'Add b.txt.', by: 'test', level: { level: 'high', by: 'the human' } })
+    expect(w.engine.statusOf(held)).toBe('queued')
+    expect(held.agent).toMatchObject({ kind: 'pi', model: SPARK, effort: 'low' })
+    expect(w.started.some((s) => s.key === `${held.id}/Agent`)).toBe(false)
+    // the slot frees: it starts, on that agent
+    first.t.closed = true
+    w.engine.release()
+    await until(() => w.started.some((s) => s.key === `${held.id}/Agent`))
+    expect(w.started.find((s) => s.key === `${held.id}/Agent`)).toMatchObject({ kind: 'pi', model: SPARK })
+  })
+})
+
 describe('the backups of a task', () => {
   test('a priority with a chain has its own backups only; one that follows Normal has Normal’s; a backup the task keeps for itself wins', async () => {
     const w = fresh()

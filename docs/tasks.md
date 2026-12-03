@@ -183,7 +183,8 @@
   much rides on the task. The two meet in one place: a `critical` task is first in line as well, with all that first in
   line means above, and `high` changes no order. A coordinator sets one with
   `shepherdr task priority <id> <normal|high|critical> --why "<reason>"` (the reason is required from a coordinator, never
-  asked of you), or adds a task with `--priority=high` or `--priority=critical` and `--why`; a bare `--priority` is still
+  asked of you), or adds a task with `--priority=high` or `--priority=critical` and `--why`, up to the highest priority you
+  let it set by itself (below); a bare `--priority` is still
   first in line and nothing more (`task priority <id> on` and `yes` mean that bare form too). A task's own agent never
   sets one. Marking and priority stay apart: `task priority <id>
   off` ends the mark and never a level, so a `critical` task stays first in line until its priority is lowered. Each
@@ -211,10 +212,13 @@
   - **A raise moves a running agent at a safe point.** The task gets a mark that survives a restart of Shepherdr, and every
     ten seconds Shepherdr looks at it: the agent moves when it is between turns with nothing running in the background (seen
     for Claude Code, Antigravity and OpenCode; pi and Codex say nothing of it), no try of its own due and nothing asked of
-    you, the task is not in a review round or on its way into main, and the target has room under the caps (the model lists,
-    `models.maxAtOnce`, the quota switch, an outage). Until then the task stays where it is and says why and that it will
+    you, the task is not in a review round or on its way into main, the target's CLI is installed on this machine and has
+    the model and effort Settings name, and the target has room under the caps (the model lists, `models.maxAtOnce`, the
+    quota switch, an outage). Until then the task stays where it is and says why and that it will
     move, on its row (`task list`, `task show`: "Moves to Claude Code (Opus 5.5, high), its critical priority's models, once
-    it is idle: its turn is running."). The target is the priority's primary as Settings name it when the move happens, with
+    it is idle: its turn is running."). A move that can only fail, a CLI that is not installed here or a model or effort it
+    does not have, waits the same way, once and in words ("pi isn't installed on this machine"), and is neither tried nor
+    logged again every ten seconds until Settings or the machine change. The target is the priority's primary as Settings name it when the move happens, with
     its model and effort (Normal's effort never fills in for one the priority leaves at default). The move is a restart of
     the agent: the same CLI resumes its session on the new model and effort; another CLI starts a fresh session with the
     brief, the branch's commits and the recent chat. Either way the agent is told, in a hidden line, that it was moved because
@@ -229,6 +233,18 @@
     that is waiting at once.
   - A change to a priority's own Settings reaches only the waiting tasks of that priority (`--apply-waiting`, or yes to
     the question), as a change to Normal's reaches the waiting tasks that read Normal's chain.
+- **What a coordinator may do about priority, and what it sees.** A coordinator raises a task's priority on its own
+  judgement, up to a limit that is yours: `coordinator.maxPriority` (Settings → Agents → Coordinators, [settings](settings.md);
+  `critical` unless you set it lower, at Everywhere, a machine or a space). Above it, `shepherdr task priority <id> <level>`
+  and `task add --priority=<level>` are refused in code, before anything changes or is sent on to another machine, with
+  words that say what the limit is and that you can set the priority yourself or raise the limit. Lowering is always
+  allowed (to any level below the task's own), `normal` always is, and the bare `--priority` (first in line) has no limit.
+  You are never limited, from a terminal or the app. Choosing the models is yours as well: `shepherdr set` and `unset` on a priority's model keys
+  or on `coordinator.maxPriority` are refused for a coordinator and for a task's agent; every other setting a coordinator
+  could set before, it still can. To judge a raise it reads how much waits behind a task: `shepherdr task show <id>` prints
+  `Blocks: N tasks wait for it through --after, directly or through others` (`--json` and `task list --json` give
+  `blocks`), counting the open tasks (not done, stopped or archived) on this machine that wait for it through `--after`
+  once each, and leaving the line and the key out when none does.
 - **The order between spaces.** When tasks of different spaces wait for the machine's room, or for a free reviewer, they
   stand in one queue. The first in line (above) goes first; then the space's `space.priority` (Settings → Models → Limits & usage →
   Spaces, `space.priority`, a whole number set at one space only: 1 first, spaces with no number after all numbered

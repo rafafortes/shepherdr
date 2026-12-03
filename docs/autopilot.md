@@ -14,7 +14,8 @@
   failed checks fixed, starts queued tasks and closes tasks whose work is over, adds small follow-up fix tasks for
   what reviews, proofs or a red main found, and switches itself off and tells you why when things keep breaking. It
   never deletes tasks, changes Settings, starts work nobody asked for, force-pushes, or merges past a brief's "ask me
-  first". It has no limits of its own: the machine's max tasks at once already bounds it. New tasks a day, retries,
+  first". It may raise a task's priority, with its reason, but only up to the limit you set (`coordinator.maxPriority`,
+  Settings → Agents), which no mode lifts: [tasks](tasks.md). It has no limits of its own: the machine's max tasks at once already bounds it. New tasks a day, retries,
   how long a task may take and when to hand back are its own judgment: Shepherdr gives it the facts (news, the
   agents' own progress) and trusts the model with the rest. A limit you want goes in its HEARTBEAT.md in plain words
   ("at most 5 new tasks a day"), and the coordinator keeps it.

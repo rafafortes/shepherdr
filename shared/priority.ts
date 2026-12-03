@@ -43,3 +43,14 @@ export function priorityLevelOf(value: unknown): PriorityLevel {
 export function firstInLine(t: { priority?: unknown; priorityLevel?: unknown }): boolean {
   return !!t.priority || priorityLevelOf(t.priorityLevel) === 'critical'
 }
+
+/** a level's place among the levels, lowest first: 0 normal, 1 high, 2 critical */
+export const priorityRank = (level: PriorityLevel): number => PRIORITY_LEVELS.indexOf(level)
+
+/** the highest priority a coordinator may give a task by itself (coordinator.maxPriority) when Settings say nothing */
+export const MAX_PRIORITY_DEFAULT: PriorityLevel = 'critical'
+
+/** the limit a Settings value names: a level, else the default (the key refuses anything else, so this only guards a hand-edited file) */
+export function maxPriorityOf(value: unknown): PriorityLevel {
+  return typeof value === 'string' && PRIORITY_LEVELS.includes(value.trim().toLowerCase() as PriorityLevel) ? (value.trim().toLowerCase() as PriorityLevel) : MAX_PRIORITY_DEFAULT
+}

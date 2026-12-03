@@ -1997,6 +1997,37 @@ export class Engine extends Emitter<Events> {
     return !!t.after?.length && !ended(t) && !t.stopped
   }
 
+  /**
+   * How many open tasks wait for each task through --after, directly or through other waiting tasks, for the tasks that have
+   * any (shepherdr task show and task list --json say it, so a coordinator sees that one blocks others). A task counts while it
+   * waits: not Done, stopped or archived, and not yet freed of what it waited for. Only this machine's tasks are read: one on
+   * another machine names this one as machine:ID there, and a Done task blocks none.
+   */
+  waitingBehind(): Map<string, number> {
+    const behind = new Map<string, TaskRec[]>()
+    for (const w of this.tasks) {
+      if (!this.queued(w) || w.archived) continue
+      for (const ref of w.after ?? []) {
+        const [machine, id] = splitRef(ref)
+        if (!machine) behind.set(id.toUpperCase(), [...(behind.get(id.toUpperCase()) ?? []), w])
+      }
+    }
+    const out = new Map<string, number>()
+    for (const t of this.tasks) {
+      if (ended(t) || !behind.has(t.id.toUpperCase())) continue
+      const seen = new Set<string>([t.id])
+      const todo = [t.id]
+      for (let id = todo.pop(); id !== undefined; id = todo.pop())
+        for (const w of behind.get(id.toUpperCase()) ?? []) {
+          if (seen.has(w.id)) continue
+          seen.add(w.id)
+          todo.push(w.id)
+        }
+      out.set(t.id, seen.size - 1)
+    }
+    return out
+  }
+
   /** how it ended, for a task queued after it: merged, or closed with nothing to merge, is done */
   outcomeOf(t: TaskRec): Task['outcome'] {
     if (ended(t)) return 'done'

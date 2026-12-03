@@ -13,8 +13,8 @@ import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/chain-length.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
-import { type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
-import { LEVEL_ROLES, levelKeyOf, levelPair, levelPairs, type LevelRole, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
+import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
+import { LEVEL_ROLES, levelKeyOf, levelPair, levelPairs, type LevelRole, MAX_PRIORITY_KEY, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
 import type { ChainOp, SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
@@ -622,6 +622,16 @@ export const CATALOG: Section[] = [
         ],
         BASE_CHAT_CLIS,
       ),
+      // the highest priority a coordinator may give a task by itself (cli-commands.ts: task priority, task add --priority, for a
+      // coordinator's chat only; the human is never limited). The human's alone to set, like the models of a priority
+      {
+        group: 'Coordinators',
+        label: 'Highest priority it may set',
+        key: MAX_PRIORITY_KEY,
+        value: MAX_PRIORITY_DEFAULT,
+        options: [...PRIORITY_LEVELS].reverse(),
+        hint: "The highest priority a coordinator may give a task by itself, with shepherdr task priority or task add --priority=: Critical lets it use all three, High keeps Critical for you, Normal lets it raise nothing. Lowering a task is always its own. You are never limited: you set any priority from the task's menu or a terminal. Only you set this.",
+      },
       // the advisor: a question a task or a coordinator opens for the human can go to it (Ask the advisor on its card),
       // and goes by itself once it has waited this long; it answers questions and choices, never a permission, a plan
       // or what only the human decides (source.ts advise, advisor.ts). One headless run per question, read-only

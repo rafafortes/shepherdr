@@ -47,3 +47,10 @@ export const levelKeyOf = (key: string): LevelKey | undefined => BY_KEY.get(key)
 
 /** every level key, in the order of the Settings page: each role's levels, each level's chain */
 export const LEVEL_KEYS: string[] = LEVEL_ROLES.flatMap((role) => RAISED_LEVELS.flatMap((level) => levelChainKeys(role, level)))
+
+/** the Settings key of the highest priority a coordinator may give a task by itself: the human's, like the models of a priority */
+export const MAX_PRIORITY_KEY = 'coordinator.maxPriority'
+
+/** whether a Settings key is the human's alone: a coordinator's chat and a task's agent never set or unset it, as they never
+ *  choose the models of a priority or their own limit on it */
+export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || levelKeyOf(key) !== undefined

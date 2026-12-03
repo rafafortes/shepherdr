@@ -101,7 +101,7 @@ describe.skipIf(!browser)('backups as a chain on Settings → Agents', () => {
         'Host rules file',
         'Host rules file by model',
       ])
-      expect(await rowNames(groupOf(settings, 'Coordinators'))).toEqual(['Agent', 'Model', 'Effort'])
+      expect(await rowNames(groupOf(settings, 'Coordinators'))).toEqual(['Agent', 'Model', 'Effort', 'Highest priority it may set'])
       expect(await rowNames(groupOf(settings, 'Advisor'))).toEqual(['Advisor', 'Model', 'Effort', 'Answers for you after'])
       expect(await settings.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(0)
       // each chain is the cell the table has, at the level the page edits (the home space it was opened from): an ordered list,

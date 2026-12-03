@@ -121,6 +121,14 @@
 - **Coordinators** (`coordinator.agent`, `coordinator.model`, `coordinator.effort`): the CLI, model and effort a new
   coordinator starts with, set and inherited the same way as the tasks' three. Its backup's own pair sits under
   Coordinators in [Backup agents](#backup-agents).
+- **Highest priority a coordinator may set** (`coordinator.maxPriority`, `critical` by default; `high` or `normal`;
+  Settings → Agents → Coordinators, at Everywhere, a machine or a space, read at the coordinator's own space): the highest
+  [priority](tasks.md) a coordinator gives a task by itself, with `shepherdr task priority` or `task add --priority=`. It is
+  enforced in code, not asked of the coordinator in words: above the limit the command is refused, saying what the limit is
+  and that you can raise the task yourself or the limit. `critical` lets it use all three priorities, `high` keeps
+  `critical` for you, `normal` lets it raise nothing. Lowering a task's priority is always allowed, and you are never
+  limited, in the app or in a terminal. A coordinator never sets this key itself: `shepherdr set` and `unset` on it are
+  refused for every coordinator's chat and every task's agent.
 - **The reviewer of the tasks already created** (`reviewer.agent`, `reviewer.model`, `reviewer.effort`, and the backup reviewers'
   keys, `reviewer.fallback…`). A task's reviewer is written into its brief when it is added, in the Reviewer line of its Settings
   block, so the same question follows a change of Settings' reviewer. Right after you save one, Settings asks **Apply to the
@@ -1149,7 +1157,9 @@ a chain for. The keys, by role and priority:
 | Backup 10 | `task.high.fallback10`, `task.high.fallback10Model`, `task.high.fallback10Effort` | `task.critical.fallback10`, `task.critical.fallback10Model`, `task.critical.fallback10Effort` | `reviewer.high.fallback10`, `reviewer.high.fallback10Model`, `reviewer.high.fallback10Effort` | `reviewer.critical.fallback10`, `reviewer.critical.fallback10Model`, `reviewer.critical.fallback10Effort` |
 
 Each is set at Everywhere, a machine or a space, and shows where its value comes from, with Reset to the inherited one,
-like every other setting.
+like every other setting. They are yours alone: `shepherdr set` and `unset` on any of them are refused for a coordinator's
+chat and for a task's agent, so neither picks the models a task runs on (every other key stays as it was for them), and
+the same goes for the limit on what a coordinator may raise, `coordinator.maxPriority` (with the Coordinators' rows at the top of this page).
 
 - **Same as Normal** is each priority's default and the value of its primary CLI (`task.high.agent`, `task.critical.agent`,
   `reviewer.high.agent`, `reviewer.critical.agent`) until you pick a CLI. While it is, the priority names no chain: the
