@@ -432,8 +432,8 @@ It needs OpenCode 2.x.
 - **Models shown.** `opencode.models` (Settings → OpenCode, Everywhere or this machine) limits the models the menus offer to
   glob patterns on `provider/model` or on the model alone, comma or space separated, any case: `shepherdr set opencode.models '*-free'`.
   `all` (the default, or empty) offers every model OpenCode lists. The others stay usable by id. A model left out of the menus
-  still shows in Models → Summary and Limits where it has a cap of its own, is a slot's model, runs now or had usage this week; its provider shows with it.
-  Every other CLI has the same list: see [Available models](#available-models).
+  still shows in Models → Summary and Limits where it has a cap of its own, is a slot's model, runs now or had usage this week, behind its CLI's
+  closed line, or as a marked row where something runs on it. Every other CLI has the same list: see [Available models](#available-models).
 
 ## Antigravity
 
@@ -579,8 +579,9 @@ order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follo
 - **What a list changes.** The pickers (Settings' Model rows, a backup's, the + menu, the restart sheet), the Models
   table's choices, Models → Summary and Limits (a provider lists only the models its CLI offers) and the Limits + column
   offer only the available models. A model left out is **not removed**: it is still found by id (`shepherdr task add
-  --model`, a value already written in Settings) and keeps showing, with its provider, where it has a cap, is a slot's
-  model, runs now or had usage this week. A stored value is never dropped, and a model a slot already names stays in
+  --model`, a value already written in Settings) and keeps showing where it has a cap, is a slot's model, runs now or had
+  usage this week: behind its CLI's closed line (`3 models not on the available list · Show`) on Limits & usage and the
+  Summary, and as a marked row where something runs or waits on it ([Limits](#limits)). A stored value is never dropped, and a model a slot already names stays in
   that slot's picker. A pin or a recent pick of a model the list leaves out does not bring it back into a picker.
 - **Nothing new starts on a model a list leaves out.** Wherever Shepherdr chooses an agent (a task's first start, a takeover
   after a cut-off, a restart or a switch by hand, a relaunch of an agent that stopped, the way back to a primary, a
@@ -594,7 +595,7 @@ order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follo
   blocked by it, and with the list at `all` (the default) nothing changes. A model that is also at 0 says its 0. Models →
   Summary warns about every slot of a role (primary or backup) that names such a model, about a role every model of which
   is blocked or off its list, and about agents still running on one; the restart sheet marks the model **Not available**,
-  and Limits groups the tasks it holds under `Every model not on the available list`.
+  and the Queue groups the tasks it holds under `Every model not on the available list`.
 - **pi** has its own list outside Shepherdr, `enabledModels` in pi's settings. `pi.models` applies on top of it: a model is
   offered only when both let it through. A model outside pi's `enabledModels` stays where it was (usable by id), and
   pi's list stays the outer source.
@@ -821,10 +822,21 @@ when it is shown again.
   [Quota switch](#quota-switch).
 - **Kept short.** The models with no limit of their own or covering them, no sub-limit in a space, nothing running or held on
   them and not out fold into one line per CLI (`14 models with no limit · Show`, then Hide). A **search box** finds a model
-  or a provider by name or key, listing the quiet ones it finds without their fold. A model a cap, a slot, a run or usage
-  still names that its CLI's [available list](#available-models) leaves out is under one fold of its own, **Not on the
-  available list**, with its cap to change or take away; its words point at **Move blocked models here…** on Available
-  models, and a button opens that tab.
+  or a provider by name or key, listing the quiet ones it finds without their fold.
+- **What the lists of available models leave out is not listed.** For a CLI whose [available list](#available-models) is set
+  (`claude.models`, `codex.models`, `pi.models`, `opencode.models`, `agy.models`; a CLI whose list is `all` is drawn exactly as
+  before), a model the list does not offer (it leaves it out, or the name is outside what the list picks among: a model pi
+  does not enable, one no CLI lists any more) is no row, and a **provider none of whose models is available** is not drawn.
+  What such a model or provider still says (a cap, a slot, usage in the week, a run-out) is behind one closed line in its CLI's
+  group, **`12 models not on the available list · Show`** (then Hide), listing each as `provider · model` with its cap to
+  change or take away, and a provider with no available model that has a cap or usage of its own as one more entry
+  (`pi · NVIDIA API · no model of it is available`). A search that matches one lists it there with no line to open, so a stale
+  cap can be found and removed. **Something running now, or a task held, on a model the list leaves out always shows**: it is
+  a row where it always was, marked `· not on the available list` in the warning colour, and not counted in the line. The
+  words under the line point at **Move blocked models here…** on Available models, and a button opens that tab. The Summary
+  tab follows the same rule, and the **+ column** of the Spaces table does not offer what the lists leave out (a column that
+  already names one keeps its words). The Routing table's pickers and the restart sheet offer the available models only, as
+  [Available models](#available-models) says.
 
 - **Every limit has three choices**: No cap, Blocked (0) or Limit: N (see [Most agents at once](#models)); a task count's 0 reads
   `0 · starts none`, and a blocked model's cell `blocked · 0 allowed`, in the warning colour.

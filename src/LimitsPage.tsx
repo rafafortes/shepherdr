@@ -14,6 +14,7 @@
 import clsx from 'clsx'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BLOCKED as BLOCKED_WORDS, parseMaxAtOnce, withEntry, type MaxEntry } from '@shared/model-caps.ts'
+import { fullyOff, leftOut, shownModels } from '@shared/off-list.ts'
 import { PLACE_MAX } from '@shared/space-order.ts'
 import type { LimitCell, LimitColumn, LimitKnown, LimitProvider, LimitRow, LimitSpaceRow, LimitSwitch, LimitTable, LimitsView, QuotaFigure, QuotaRead, SettingRow } from '@shared/types.ts'
 import { useClock } from './clock.ts'
@@ -24,13 +25,14 @@ import { CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
 import { LimitChoice, limitValue, limitWords } from './LimitChoice.tsx'
 import { Pop } from './cell-pop.tsx'
 import { Editor, Refused } from './settings-parts.tsx'
+import LeftOut from './LeftOut.tsx'
 import { HarnessRow, OtherProviders, QuotaView } from './ModelsSummary.tsx'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
 import QuotaSettings from './QuotaSettings.tsx'
 import { setModelsTab, shown } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
 import { TaskButton } from './TaskButton.tsx'
-import { Ghost, Menu, MenuItem, MoreIcon, Primary, Small, field, ic } from './ui.tsx'
+import { Menu, MenuItem, MoreIcon, Primary, Small, field, ic } from './ui.tsx'
 
 /** the + column's choices are kept in this browser: a column added with no entry yet stays until it is removed */
 const COLUMNS = 'limits:columns'
@@ -491,6 +493,8 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   // the search over the providers' models, and the CLIs whose models with no limit are listed (the others are one line)
   const [query, setQuery] = useState('')
   const [listed, setListed] = useState<string[]>([])
+  // the CLIs whose line of models left out of their list of available models is open
+  const [leftOpen, setLeftOut] = useState<string[]>([])
   const now = useClock()
   // a move of a space up or down: its values go as one action (server: space-order), the arrows are off while it is
   // written, and a second tap before the page draws again is dropped here, not only by the buttons
@@ -646,21 +650,45 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const used = v.providers.filter((p) => !p.idle)
   const idle = v.providers.filter((p) => p.idle)
   // what a provider lists: its models that have something to show, and the quiet ones where their CLI's fold is open or a search
-  // finds them; a model the available list leaves out is under its own fold. A search keeps the models whose name, key or provider
-  // it matches
+  // finds them. What the lists of available models leave out is not listed (shared/off-list.ts): a model its CLI's list leaves out
+  // is behind its CLI's closed line, unless something runs or waits on it (then it is listed, marked), and a provider none of whose
+  // models is available is not listed. A search keeps the models whose name, key or provider it matches, the ones behind a line too
   const q = query.trim().toLowerCase()
   const named = (p: LimitProvider) => `${p.name} ${p.harnessName}`.toLowerCase().includes(q)
   const matches = (p: LimitProvider, m: LimitProvider['models'][number]) => named(p) || `${m.label} ${m.key}`.toLowerCase().includes(q)
   const shape = (p: LimitProvider, open: boolean) => {
-    const here = p.models.filter((m) => !m.unavailable)
+    const here = shownModels(p.models)
     if (q) {
       const found = here.filter((m) => matches(p, m))
-      return { models: found, quiet: 0, hit: named(p) || found.length > 0 }
+      return { models: found, quiet: 0, hit: found.length > 0 || (named(p) && !fullyOff(p)) }
     }
-    return { models: open ? here : here.filter((m) => !isQuiet(m)), quiet: here.filter(isQuiet).length, hit: true }
+    return { models: open ? here : here.filter((m) => !isQuiet(m)), quiet: here.filter(isQuiet).length, hit: !fullyOff(p) }
   }
-  const providersShown = v.providers.some((p) => shape(p, false).hit)
-  const off = v.providers.flatMap((p) => p.models.filter((m) => m.unavailable && (!q || matches(p, m))).map((m) => ({ p, m })))
+  const leftOf = (harness: string) => leftOut(v.providers, harness, (p, m) => (!q ? true : m ? matches(p, m) : named(p)))
+  // the harnesses whose providers are all under Other providers draw their line there, the others with their providers in use
+  const usedHarnesses = new Set(used.map((p) => p.harness))
+  /** a CLI's group is drawn when one of its providers is, or when its line of what the lists leave out is (here, not in Other providers) */
+  const groupShown = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], idleGrid: boolean) =>
+    g.list.some((p) => shape(p, false).hit) || ((!idleGrid || !usedHarnesses.has(g.harness)) && leftOf(g.harness).length > 0)
+  // Other providers: those a provider of which is drawn, and the CLIs whose line of what the lists leave out is only drawn there
+  const idleCount = idle.filter((p) => shape(p, false).hit).length
+  const idleShown = idleCount > 0 || harnessGroups(idle).some((g) => groupShown(g, true))
+  const providersShown = v.providers.some((p) => shape(p, false).hit) || [...new Set(v.providers.map((p) => p.harness))].some((h) => leftOf(h).length > 0)
+  /** a CLI's closed line for what its list of available models leaves out, drawn with its providers in use (or, for a CLI whose providers
+   *  are all under Other providers, there) */
+  const leftLine = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], idleGrid: boolean, className?: string) =>
+    idleGrid && usedHarnesses.has(g.harness) ? null : (
+      <LeftOut
+        name={g.name}
+        entries={leftOf(g.harness)}
+        open={leftOpen.includes(g.harness)}
+        searching={!!q}
+        onToggle={() => setLeftOut(leftOpen.includes(g.harness) ? leftOpen.filter((h) => h !== g.harness) : [...leftOpen, g.harness])}
+        cap={{ caps: v.caps, open: capOpen, onOpen: setCapOpen, onSaved: () => askNow.current() }}
+        phone={phone}
+        className={className}
+      />
+    )
   /** a CLI's line for its models with no limit: how many, and the button that lists them */
   const quietLine = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], className?: string) => {
     const n = g.list.reduce((sum, p) => sum + shape(p, false).quiet, 0)
@@ -678,39 +706,45 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
     )
   }
   // a phone's cards, under a heading for each harness that runs several providers
-  const providerCards = (list: LimitProvider[]) =>
-    harnessGroups(list).map((g) => (
-      <Fragment key={g.harness}>
-        {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
-        {g.list.map((p) => {
-          const sh = shape(p, listed.includes(g.harness))
-          if (!sh.hit) return null
-          return (
-            <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
-              <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-                <h3 className="min-w-0 flex-1 truncate font-medium">{p.name}</h3>
-                {p.local ? <Small>local</Small> : null}
-              </div>
-              <div className="flex flex-col gap-1 px-4 pb-2">
-                <Small className="text-fg2">Max at once</Small>
-                <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
-              </div>
-              {sh.models.map((m) => (
-                <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
-                  <span className="truncate text-fg2">{m.label}</span>
-                  <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                  <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
+  const providerCards = (list: LimitProvider[], idleGrid = false) =>
+    harnessGroups(list)
+      .filter((g) => groupShown(g, idleGrid))
+      .map((g) => (
+        <Fragment key={g.harness}>
+          {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
+          {g.list.map((p) => {
+            const sh = shape(p, listed.includes(g.harness))
+            if (!sh.hit) return null
+            return (
+              <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
+                <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+                  <h3 className="min-w-0 flex-1 truncate font-medium">{p.name}</h3>
+                  {p.local ? <Small>local</Small> : null}
                 </div>
-              ))}
-            </section>
-          )
-        })}
-        {quietLine(g, 'px-4!')}
-      </Fragment>
-    ))
+                <div className="flex flex-col gap-1 px-4 pb-2">
+                  <Small className="text-fg2">Max at once</Small>
+                  <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+                  <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
+                </div>
+                {sh.models.map((m) => (
+                  <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
+                    <span className="truncate text-fg2">
+                      {m.label}
+                      {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
+                    </span>
+                    <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+                    <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
+                  </div>
+                ))}
+              </section>
+            )
+          })}
+          {quietLine(g, 'px-4!')}
+          {leftLine(g, idleGrid, 'px-4!')}
+        </Fragment>
+      ))
   // the desktop table: a heading row for each harness that runs several providers, its providers and their models under it
-  const providerGrid = (label: string, list: LimitProvider[]) => (
+  const providerGrid = (label: string, list: LimitProvider[], idleGrid = false) => (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
       <colgroup>
         <col className="w-[22%]" />
@@ -733,41 +767,51 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         </tr>
       </thead>
       <tbody>
-        {harnessGroups(list).map((g) => {
-          const line = quietLine(g)
-          return (
-            <Fragment key={g.harness}>
-              {g.single ? null : <HarnessRow name={g.name} cols={6} />}
-              {g.list.map((p) => {
-                const sh = shape(p, listed.includes(g.harness))
-                return sh.hit ? (
-                  <ProviderRows
-                    key={p.provider}
-                    p={p}
-                    v={v}
-                    nested={!g.single}
-                    capOpen={capOpen}
-                    setCapOpen={setCapOpen}
-                    menu={menu}
-                    setMenu={setMenu}
-                    hasSubs={hasSubs(p.provider)}
-                    onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
-                    onSaved={() => askNow.current()}
-                    models={sh.models}
-                    now={now}
-                  />
-                ) : null
-              })}
-              {line ? (
-                <tr>
-                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
-                    {line}
-                  </td>
-                </tr>
-              ) : null}
-            </Fragment>
-          )
-        })}
+        {harnessGroups(list)
+          .filter((g) => groupShown(g, idleGrid))
+          .map((g) => {
+            const line = quietLine(g)
+            const left = leftLine(g, idleGrid)
+            return (
+              <Fragment key={g.harness}>
+                {g.single ? null : <HarnessRow name={g.name} cols={6} />}
+                {g.list.map((p) => {
+                  const sh = shape(p, listed.includes(g.harness))
+                  return sh.hit ? (
+                    <ProviderRows
+                      key={p.provider}
+                      p={p}
+                      v={v}
+                      nested={!g.single}
+                      capOpen={capOpen}
+                      setCapOpen={setCapOpen}
+                      menu={menu}
+                      setMenu={setMenu}
+                      hasSubs={hasSubs(p.provider)}
+                      onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
+                      onSaved={() => askNow.current()}
+                      models={sh.models}
+                      now={now}
+                    />
+                  ) : null
+                })}
+                {line ? (
+                  <tr>
+                    <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                      {line}
+                    </td>
+                  </tr>
+                ) : null}
+                {left ? (
+                  <tr>
+                    <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                      {left}
+                    </td>
+                  </tr>
+                ) : null}
+              </Fragment>
+            )
+          })}
       </tbody>
     </table>
   )
@@ -935,7 +979,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
                         <Anchored>
                           <Menu label="Add a column" onClose={() => setPicker(false)} className="max-h-96 min-w-64 overflow-y-auto text-left">
                             {v.known
-                              .filter((k) => !patterns.includes(k.pattern))
+                              .filter((k) => !patterns.includes(k.pattern) && !k.off)
                               .map((k: LimitKnown) => (
                                 <MenuItem key={k.pattern} hint={k.kind === 'provider' ? 'provider' : 'model'} onClick={() => addColumn(k.pattern)}>
                                   {k.name}
@@ -1002,9 +1046,9 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         <div className="flex flex-col">
           <h2 className="font-medium">Providers and models</h2>
           <Small className="text-pretty">
-            Every provider with a cap, an agent, a run or usage, and its models under it; the others a CLI offers are under Other providers, where a cap can be set before they are used. Max at once is
-            the machine's total for the row, set at this machine or Everywhere (the sub-limits of the spaces show under it). Usage is each provider's quota as it was read, or an estimate; the run-outs
-            and the rest of what was used are in the{' '}
+            Every provider with a cap, an agent, a run or usage, and its models under it; the others a CLI offers are under Other providers, where a cap can be set before they are used. What a CLI's
+            list of available models leaves out is not listed: it is behind that CLI's own line, unless something runs on it. Max at once is the machine's total for the row, set at this machine or
+            Everywhere (the sub-limits of the spaces show under it). Usage is each provider's quota as it was read, or an estimate; the run-outs and the rest of what was used are in the{' '}
             <button type="button" onClick={() => setModelsTab('summary')} className="press-dim rounded-row font-medium text-accent hover:underline">
               Summary
             </button>
@@ -1028,48 +1072,22 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         {phone ? (
           <div className="flex flex-col gap-3">
             {providerCards(used)}
-            {idle.length ? (
-              <OtherProviders count={idle.length} open>
-                <div className="flex flex-col gap-3">{providerCards(idle)}</div>
+            {idleShown ? (
+              <OtherProviders count={idleCount} open>
+                <div className="flex flex-col gap-3">{providerCards(idle, true)}</div>
               </OtherProviders>
             ) : null}
           </div>
         ) : (
           <div className="max-h-[min(70vh,44rem)] max-w-full overflow-auto overscroll-contain">
             {providerGrid('Providers and models', used)}
-            {idle.length ? (
-              <OtherProviders count={idle.length} open>
-                {providerGrid('Other providers', idle)}
+            {idleShown ? (
+              <OtherProviders count={idleCount} open>
+                {providerGrid('Other providers', idle, true)}
               </OtherProviders>
             ) : null}
           </div>
         )}
-        {off.length ? (
-          <details className="flex flex-col gap-2 pt-1">
-            <summary className="cursor-pointer text-fg2 select-none">Not on the available list ({off.length})</summary>
-            <Small className="text-pretty">
-              A cap, a slot, a run or usage still names these, but their CLI's list of available models leaves them out: no new agent starts on them. Models blocked with a 0 can be moved off the lists
-              from Available models, with Move blocked models here…
-            </Small>
-            <div>
-              <Ghost onClick={() => setModelsTab('available')} className="text-accent">
-                Open Available models
-              </Ghost>
-            </div>
-            <ul aria-label="Not on the available list" className="flex flex-col">
-              {off.map(({ p, m }) => (
-                <li key={m.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-1.5">
-                  <span className="min-w-0 truncate text-fg2" title={m.key}>
-                    {inHarness(p.harnessName, p.name)} · {m.label}
-                  </span>
-                  <span className="min-w-40">
-                    <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone={phone} openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        ) : null}
         <Small className="text-pretty">
           Local servers (spark, radeon, avell, dell) have no quota. A cap counts this machine's agents only: a request from another app on the same server is not seen.
         </Small>
@@ -1222,6 +1240,7 @@ function ProviderRows({
           <th scope="row" className={clsx('sticky left-0 z-10 bg-bg py-1 pr-4 text-left align-top font-normal', nested ? 'pl-10' : 'pl-6')}>
             <span className="block truncate text-fg2" title={m.key}>
               {m.label}
+              {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
             </span>
           </th>
           {cells(m.label, m.key, m.atOnce, m.byRole, m.tasks, m.runOuts, m.atOnce.held)}

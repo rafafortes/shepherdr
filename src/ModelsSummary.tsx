@@ -3,9 +3,11 @@
 // the work runs per provider and per model: what is configured and what runs and waits now, the tokens and calls of the
 // last 5 h, 24 h and 7 d (pi's cost is an estimate), the run-outs and whether it is out now, the share of the tokens of
 // a day and of a week, and the quota: each window with its bar, when it refills, where its figure came from and how old it
-// is, a failed read's reason, and the hint that asks for a key (QuotaView). A phone shows one card per provider.
+// is, a failed read's reason, and the hint that asks for a key (QuotaView). A phone shows one card per provider. What a CLI's list of
+// available models leaves out is not listed among them: it is behind that CLI's closed line, unless something runs on it (then it
+// is listed, marked), and a provider none of whose models is available is not listed (shared/off-list.ts).
 import clsx from 'clsx'
-import { Fragment, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import type {
   LimitSwitch,
   ModelsSummary as Summary,
@@ -26,7 +28,9 @@ import { openPage } from './settings-parts.tsx'
 import { hideWarning, shownWarnings, useHidden } from './summary-warnings.ts'
 import { ageWords, shareOf, tokens, windowWords } from '../shared/quota-words.ts'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
+import { fullyOff, leftOut, shownModels } from '../shared/off-list.ts'
 import { CapCell, type CapsText } from './CapCell.tsx'
+import LeftOut from './LeftOut.tsx'
 import { Ghost, Small } from './ui.tsx'
 
 const percent = (x: number) => `${Math.round(x * 100)}%`
@@ -151,6 +155,9 @@ export default function ModelsSummary({
 }) {
   const caps: CapsText = s.caps
   const cap = { caps, open: capOpen, onOpen: onCapOpen }
+  // the CLIs whose line of models left out of their list is open
+  const [leftOpen, setLeftOpen] = useState<string[]>([])
+  const left: LeftState = { all: s.providers, open: leftOpen, toggle: (h) => setLeftOpen((o) => (o.includes(h) ? o.filter((x) => x !== h) : [...o, h])), cap }
   // quota ages and refill times tick on the screen's clock, not on a snapshot the heartbeat keeps unchanged
   const now = useClock()
   return (
@@ -166,9 +173,9 @@ export default function ModelsSummary({
       {s.backfilled === undefined ? <Small className="text-pretty">Reading the logs once from their start: the numbers grow until it is done.</Small> : null}
       {s.providers.length ? (
         phone ? (
-          <Cards providers={s.providers} now={now} cap={cap} />
+          <Cards providers={s.providers} now={now} cap={cap} left={left} />
         ) : (
-          <Table providers={s.providers} now={now} cap={cap} />
+          <Table providers={s.providers} now={now} cap={cap} left={left} />
         )
       ) : (
         <Small className="text-pretty">Nothing configured, run or used yet.</Small>
@@ -185,6 +192,38 @@ interface CapState {
   caps: CapsText
   open: string | null
   onOpen: (id: string | null) => void
+}
+
+/** the closed lines of what the lists leave out: every provider, which lines are open, and the cap cells' state */
+interface LeftState {
+  all: SummaryProvider[]
+  open: string[]
+  toggle: (harness: string) => void
+  cap: CapState
+}
+
+/** the harnesses with a provider in use draw their line with it; one whose providers are all under Other providers draws it there */
+const leftHere = (left: LeftState, harness: string, idle: boolean) => !idle || !left.all.some((p) => !p.idle && p.harness === harness)
+
+/** a CLI's group is drawn when one of its providers is, or when its line of what the lists leave out is (drawn in this group) */
+const groupShown = (left: LeftState, g: { harness: string; list: SummaryProvider[] }, idle: boolean) =>
+  g.list.some((p) => !fullyOff(p)) || (leftHere(left, g.harness, idle) && leftOut(left.all, g.harness).length > 0)
+
+/** a CLI's line for what its list leaves out, in its group */
+function LeftLine({ left, harness, name, idle, phone, className }: { left: LeftState; harness: string; name: string; idle: boolean; phone: boolean; className?: string }) {
+  if (!leftHere(left, harness, idle)) return null
+  return (
+    <LeftOut
+      name={name}
+      entries={leftOut(left.all, harness)}
+      open={left.open.includes(harness)}
+      searching={false}
+      onToggle={() => left.toggle(harness)}
+      cap={left.cap}
+      phone={phone}
+      className={className}
+    />
+  )
 }
 
 /** one line per space: what the chats of its tasks, reviewers and coordinator used since they were counted */
@@ -222,15 +261,16 @@ export function OtherProviders({ count, open, children }: { count: number; open:
 }
 
 /** the table on a desktop: a provider's row, then its models under it; the providers nothing uses yet under Other providers */
-function Table({ providers, now, cap }: { providers: SummaryProvider[]; now: number; cap: CapState }) {
+function Table({ providers, now, cap, left }: { providers: SummaryProvider[]; now: number; cap: CapState; left: LeftState }) {
   const used = providers.filter((p) => !p.idle)
   const idle = providers.filter((p) => p.idle)
+  const idleShown = idle.some((p) => !fullyOff(p)) || harnessGroups(idle).some((g) => groupShown(left, g, true))
   return (
     <div className="max-w-full overflow-x-auto overscroll-contain">
-      <Grid label="Providers and models" providers={used} now={now} cap={cap} />
-      {idle.length ? (
-        <OtherProviders count={idle.length} open={false}>
-          <Grid label="Other providers" providers={idle} now={now} cap={cap} idle />
+      <Grid label="Providers and models" providers={used} now={now} cap={cap} left={left} />
+      {idleShown ? (
+        <OtherProviders count={idle.filter((p) => !fullyOff(p)).length} open={false}>
+          <Grid label="Other providers" providers={idle} now={now} cap={cap} left={left} idle />
         </OtherProviders>
       ) : null}
     </div>
@@ -239,7 +279,7 @@ function Table({ providers, now, cap }: { providers: SummaryProvider[]; now: num
 
 /** one table of providers and their models: the Provider column stays in view when the table is narrower than its content
  *  (a phone-sized window): sticky, opaque */
-function Grid({ label, providers, now, cap, idle }: { label: string; providers: SummaryProvider[]; now: number; cap: CapState; idle?: boolean }) {
+function Grid({ label, providers, now, cap, left, idle }: { label: string; providers: SummaryProvider[]; now: number; cap: CapState; left: LeftState; idle?: boolean }) {
   const head = ['Provider', 'Quota', 'Run-outs', 'Used', 'Configured, and now']
   return (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
@@ -260,32 +300,43 @@ function Grid({ label, providers, now, cap, idle }: { label: string; providers: 
         </tr>
       </thead>
       <tbody>
-        {harnessGroups(providers).map((g) => (
-          <Fragment key={g.harness}>
-            {g.single ? null : <HarnessRow name={g.name} cols={5} />}
-            {g.list.map((p) => (
-              <Fragment key={p.provider}>
-                <Line
-                  name={p.name}
-                  harness={p.harnessName}
-                  local={p.local}
-                  row={p}
-                  quota={p.quota}
-                  read={p.quotaRead}
-                  now={now}
-                  shares={<Shares row={p} />}
-                  bold
-                  depth={g.single ? 0 : 1}
-                  cap={{ ...cap, pattern: p.provider }}
-                  idle={idle}
-                />
-                {p.models.map((m) => (
-                  <Line key={m.key} name={m.label} title={m.key} row={m} now={now} depth={g.single ? 1 : 2} cap={{ ...cap, pattern: m.key }} idle={idle} />
+        {harnessGroups(providers)
+          .filter((g) => groupShown(left, g, !!idle))
+          .map((g) => (
+            <Fragment key={g.harness}>
+              {g.single ? null : <HarnessRow name={g.name} cols={5} />}
+              {g.list
+                .filter((p) => !fullyOff(p))
+                .map((p) => (
+                  <Fragment key={p.provider}>
+                    <Line
+                      name={p.name}
+                      harness={p.harnessName}
+                      local={p.local}
+                      row={p}
+                      quota={p.quota}
+                      read={p.quotaRead}
+                      now={now}
+                      shares={<Shares row={p} />}
+                      bold
+                      depth={g.single ? 0 : 1}
+                      cap={{ ...cap, pattern: p.provider }}
+                      idle={idle}
+                    />
+                    {shownModels(p.models).map((m) => (
+                      <Line key={m.key} name={m.label} title={m.key} row={m} now={now} depth={g.single ? 1 : 2} cap={{ ...cap, pattern: m.key }} idle={idle} off={!!m.unavailable} />
+                    ))}
+                  </Fragment>
                 ))}
-              </Fragment>
-            ))}
-          </Fragment>
-        ))}
+              {leftHere(left, g.harness, !!idle) && leftOut(left.all, g.harness).length ? (
+                <tr>
+                  <td colSpan={5} className={clsx('pb-1', !g.single && 'pl-5')}>
+                    <LeftLine left={left} harness={g.harness} name={g.name} idle={!!idle} phone={false} />
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
+          ))}
       </tbody>
     </table>
   )
@@ -346,6 +397,7 @@ function Line({
   depth = 0,
   cap,
   idle,
+  off,
 }: {
   name: string
   harness?: string
@@ -360,6 +412,8 @@ function Line({
   depth?: number
   cap: CapState & { pattern: string }
   idle?: boolean
+  /** the model's CLI's list of available models leaves it out, and something runs or waits on it */
+  off?: boolean
 }) {
   const conf = configuredWords(row.configured)
   const runs = runWords(row.runOuts, idle)
@@ -369,6 +423,7 @@ function Line({
         <span className={clsx('block truncate', bold ? 'font-medium' : 'text-fg2')} title={title ?? name}>
           {name}
           {local ? <span className="ml-1.5 text-fg3">local</span> : null}
+          {off ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
         </span>
         {shares}
       </th>
@@ -489,15 +544,16 @@ export function QuotaView({ quota, read, now, sw }: { quota?: QuotaFigure; read?
 }
 
 /** the phone: one card per provider, its models under it; the providers nothing uses yet under Other providers */
-function Cards({ providers, now, cap }: { providers: SummaryProvider[]; now: number; cap: CapState }) {
+function Cards({ providers, now, cap, left }: { providers: SummaryProvider[]; now: number; cap: CapState; left: LeftState }) {
   const used = providers.filter((p) => !p.idle)
   const idle = providers.filter((p) => p.idle)
+  const idleShown = idle.some((p) => !fullyOff(p)) || harnessGroups(idle).some((g) => groupShown(left, g, true))
   return (
     <>
-      <CardList providers={used} now={now} cap={cap} />
-      {idle.length ? (
-        <OtherProviders count={idle.length} open={false}>
-          <CardList providers={idle} now={now} cap={cap} idle />
+      <CardList providers={used} now={now} cap={cap} left={left} />
+      {idleShown ? (
+        <OtherProviders count={idle.filter((p) => !fullyOff(p)).length} open={false}>
+          <CardList providers={idle} now={now} cap={cap} left={left} idle />
         </OtherProviders>
       ) : null}
     </>
@@ -505,19 +561,24 @@ function Cards({ providers, now, cap }: { providers: SummaryProvider[]; now: num
 }
 
 /** the phone's cards, under a heading for each harness that runs several providers (a single-account CLI's card is its own) */
-function CardList({ providers, now, cap, idle }: { providers: SummaryProvider[]; now: number; cap: CapState; idle?: boolean }) {
+function CardList({ providers, now, cap, left, idle }: { providers: SummaryProvider[]; now: number; cap: CapState; left: LeftState; idle?: boolean }) {
   return (
     <div className="flex flex-col gap-3">
-      {harnessGroups(providers).map((g) => (
-        <Fragment key={g.harness}>
-          {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
-          <ul className="flex flex-col gap-3">
-            {g.list.map((p) => (
-              <Card key={p.provider} p={p} now={now} cap={cap} idle={idle} />
-            ))}
-          </ul>
-        </Fragment>
-      ))}
+      {harnessGroups(providers)
+        .filter((g) => groupShown(left, g, !!idle))
+        .map((g) => (
+          <Fragment key={g.harness}>
+            {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
+            <ul className="flex flex-col gap-3">
+              {g.list
+                .filter((p) => !fullyOff(p))
+                .map((p) => (
+                  <Card key={p.provider} p={p} now={now} cap={cap} idle={idle} />
+                ))}
+            </ul>
+            <LeftLine left={left} harness={g.harness} name={g.name} idle={!!idle} phone />
+          </Fragment>
+        ))}
     </div>
   )
 }
@@ -556,12 +617,15 @@ function Card({ p, now, cap, idle }: { p: SummaryProvider; now: number; cap: Cap
           </dd>
         </div>
       </dl>
-      {p.models.length ? (
+      {shownModels(p.models).length ? (
         <ul className="flex flex-col gap-1.5 border-t border-line pt-2">
-          {p.models.map((m) => (
+          {shownModels(p.models).map((m) => (
             <li key={m.key} className="flex flex-col gap-1 text-[0.8125rem] phone:text-[0.9375rem]">
               <span className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 truncate text-fg2">{m.label}</span>
+                <span className="min-w-0 truncate text-fg2">
+                  {m.label}
+                  {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
+                </span>
                 <span className="shrink-0 text-right tabular-nums">{idle ? '—' : `${tokens(m.usage.d7.tokens)} in 7 d`}</span>
               </span>
               <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={cap.caps} phone openId={cap.open} onOpen={cap.onOpen} />

@@ -737,8 +737,14 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     return { settings: this.stores[D.DEMO_HOST], host: D.DEMO_HOST, spaces: this.matrixSpaces(), running: this.runsNow().map((r) => r.key) }
   }
 
-  private summaryNow(providers: string[] = []) {
+  /** the summary as the live source builds it: a provider a cap entry names shows even with nothing else, and so does a capped model
+   *  (entryPatterns), where the menus filter it out and nothing uses it yet */
+  private summaryNow() {
     const spaces = this.matrixSpaces()
+    const patterns = entryPatterns(
+      this.stores[D.DEMO_HOST],
+      spaces.map((x) => x.key),
+    )
     const rows = modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, spaces).rows.map((r) => r.id)
     const agents: LiveAgent[] = this.tasks.filter((t) => t.status === 'work').map((t) => ({ key: `${t.id}/Agent`, kind: kindOf(t.agent?.cli ?? 'Claude Code') ?? 'claude', status: 'working' }))
     const tasks: TaskFact[] = this.tasks.map((t) => ({
@@ -761,7 +767,8 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       quota: demoQuota(this.usage, now),
       runs: this.runsNow(),
       held: this.heldNow().held.length,
-      providers,
+      providers: patterns.map(providerOf),
+      capped: patterns,
       quotaHold: (key, spaceKey) => this.quotaAt(key, { space: spaceKey }),
       quotaLast: (spaceKey) => switchLastOf(this.stores[D.DEMO_HOST].get('quota.switchLast', spaceKey)),
     })
@@ -819,14 +826,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   private roomInput(space: string, except: string): RoomInput {
     const s = this.stores[D.DEMO_HOST]
     const now = Date.now()
-    const quotas = new Map(
-      this.summaryNow(
-        entryPatterns(
-          s,
-          this.matrixSpaces().map((x) => x.key),
-        ).map(providerOf),
-      ).providers.map((p) => [p.provider, p.quota]),
-    )
+    const quotas = new Map(this.summaryNow().providers.map((p) => [p.provider, p.quota]))
     return {
       space,
       runs: this.runsNow().filter((r) => r.id !== except),
@@ -849,12 +849,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     const s = this.stores[D.DEMO_HOST]
     const spaces = this.matrixSpaces()
     const matrix = modelsMatrix(s, { host: D.DEMO_HOST, name: D.DEMO_HOST }, spaces)
-    const summary = this.summaryNow(
-      entryPatterns(
-        s,
-        spaces.map((x) => x.key),
-      ).map(providerOf),
-    )
+    const summary = this.summaryNow()
     const held = this.heldNow()
     return limitsView({
       now: Date.now(),
@@ -1178,12 +1173,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
-        return this.summaryNow(
-          entryPatterns(
-            this.stores[D.DEMO_HOST],
-            this.matrixSpaces().map((x) => x.key),
-          ).map(providerOf),
-        )
+        return this.summaryNow()
       case 'models-available':
         return availableView(this.availableInput())
       case 'models-move-blocked': {

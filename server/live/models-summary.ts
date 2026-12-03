@@ -31,7 +31,7 @@ import type {
 import { accountIds, accountOf } from './cli-accounts.ts'
 import { covers } from './engine/choose.ts'
 import type { Harness } from './engine/engine.ts'
-import { excludedKey, findModel, modelsOf, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
+import { excludedKey, findModel, modelsOf, notOffered, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
 import { placeId } from './places.ts'
 import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
@@ -420,7 +420,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
       ks.map((key) => ({
         key,
         label: labelOf(key),
-        ...(excludedKey(key) ? { unavailable: true as const } : {}),
+        ...(excludedKey(key) || notOffered(key) ? { unavailable: true as const } : {}),
         ...rowOf(f, (k) => k === key, conf, f.watch, provider, key),
       }))
     // the models a row lists: those in use, and each model its CLI offers. A provider nothing uses, or one with a cap of its
@@ -448,6 +448,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
       ...(quotaRead ? { quotaRead } : {}),
       ...row,
       idle,
+      offered: offered.filter((k) => providerOf(k) === provider).length,
       models: list,
     }
   })

@@ -1,6 +1,7 @@
 // Settings → Models → Limits & usage, kept short: the models with no limit, nothing running and nothing held fold into one line
 // per CLI ("2 models with no limit · Show"), a search finds any model or provider, and a model a cap still names that the
-// available list leaves out goes under one fold of its own that points at Available models.
+// available list leaves out goes behind a closed line of its own in its CLI's group ("1 model not on the available list · Show")
+// that points at Available models (what the lists leave out in every case: layout-limits-lists.test.ts).
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { setScope } from '../server/live/models.ts'
@@ -122,28 +123,40 @@ describe.skipIf(!browser)('the models with no limit, on a desktop', () => {
     }
   })
 
-  test('a model a cap still names that the available list leaves out is under one fold, Not on the available list, that points at Available models', async () => {
+  test("a model a cap still names that the available list leaves out is behind its CLI's line, Not on the available list, that points at Available models", async () => {
     // Claude Code offers only its Opus models, and a cap still names Haiku
     setScope('claude', ['claude-opus-*'])
     await caps('claude/claude-haiku-5-5=2')
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openLimits(page)
-      const fold = page.locator('details').filter({ hasText: /^Not on the available list \(\d+\)/ })
-      await fold.waitFor()
-      expect(await fold.locator('summary').textContent()).toBe('Not on the available list (1)')
-      expect(await fold.getAttribute('open')).toBeNull()
-      // it is not among the providers' own rows
+      const line = page.getByRole('button', { name: /^\d+ models? not on the available list/ })
+      await line.waitFor()
+      expect(await line.textContent()).toBe('1 model not on the available list · Show')
+      expect(await line.getAttribute('aria-expanded')).toBe('false')
+      // it is not among the providers' own rows, and nothing else of the page is in a fold of its own for it
       expect(await rowLabels(providers(page))).not.toContain('Haiku 5.5')
-      await fold.locator('summary').click()
-      const list = fold.getByRole('list', { name: 'Not on the available list' })
+      expect(
+        await page
+          .locator('details')
+          .filter({ hasText: /^Not on the available list/ })
+          .count(),
+      ).toBe(0)
+      await line.click()
+      expect(await line.textContent()).toBe('1 model not on the available list · Hide')
+      const list = page.getByRole('list', { name: 'Not on the available list · Claude Code' })
       expect(await list.getByRole('listitem').count()).toBe(1)
       expect(await list.textContent()).toContain('Haiku 5.5')
       // its cap is still there to change or take away
       expect(await list.getByRole('button', { name: /^Haiku 5\.5: .*2/ }).count()).toBe(1)
       // the words point at Move blocked models here…, which is on Available models
-      expect(await fold.textContent()).toContain('Move blocked models here…')
-      await fold.getByRole('button', { name: 'Open Available models', exact: true }).click()
+      const words =
+        (await page
+          .getByText(/Move blocked models here…/)
+          .first()
+          .textContent()) ?? ''
+      expect(words).toContain('Move blocked models here…')
+      await page.getByRole('button', { name: 'Open Available models', exact: true }).click()
       await page.getByRole('region', { name: 'Available models' }).waitFor()
       expect(await page.getByRole('tab', { name: /^Available models/ }).getAttribute('aria-selected')).toBe('true')
     } finally {
@@ -170,11 +183,12 @@ describe.skipIf(!browser)('the models with no limit, on a phone', () => {
         async () => card.locator('div.border-t').count(),
         (n) => n > before,
       )
+      // the line of what the list leaves out is under the CLI's cards, and a search that matches it lists it with its cap
+      const left = page.getByRole('button', { name: /^1 model not on the available list/ })
+      await left.scrollIntoViewIfNeeded()
+      expect(await left.textContent()).toBe('1 model not on the available list · Show')
       await page.getByRole('searchbox', { name: 'Search models' }).fill('haiku')
-      await page
-        .locator('details')
-        .filter({ hasText: /^Not on the available list/ })
-        .waitFor()
+      await page.getByRole('list', { name: 'Not on the available list · Claude Code' }).waitFor()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally {
       await page.close()

@@ -276,6 +276,35 @@ export function excludedKey(key: string): boolean {
   return !!scoped[base]?.excluded.has(dot < 0 ? k.slice(slash + 1) : `${provider.slice(dot + 1)}/${k.slice(slash + 1)}`)
 }
 
+/** whether a CLI that has a list of available models set (`<cli>.models`) does not offer a model key: the list leaves it out, or
+ *  it is outside what the list picks among (pi's models outside its enabledModels, a CLI's older models, a stale name a cap still
+ *  holds). A CLI whose list is all, or whose models are not read yet, offers whatever it has: nothing is off. This is the screens'
+ *  rule for what to list (shared/off-list.ts); a start is blocked only for the models the list leaves out (excludedKey). A key whose
+ *  model the logs never named (`unknown`) is the CLI's own default: never off */
+export function notOffered(key: string): boolean {
+  const k = key.toLowerCase()
+  const slash = k.indexOf('/')
+  if (slash < 0) return false
+  const provider = k.slice(0, slash)
+  const dot = provider.indexOf('.')
+  const base = baseKind(dot < 0 ? provider : provider.slice(0, dot))
+  if (!scopes[base]) return false
+  const id = dot < 0 ? k.slice(slash + 1) : `${provider.slice(dot + 1)}/${k.slice(slash + 1)}`
+  if (id === 'unknown') return false
+  const offered = modelsOf(base)?.models ?? []
+  return offered.length > 0 && !offeredIds(offered).has(id)
+}
+
+/** a list's ids, lowercase, kept while the list itself is (one pass of the summary asks this of every model it draws) */
+const lowered = new WeakMap<Model[], Set<string>>()
+function offeredIds(models: Model[]): Set<string> {
+  const kept = lowered.get(models)
+  if (kept) return kept
+  const ids = new Set(models.map((m) => m.id.toLowerCase()))
+  lowered.set(models, ids)
+  return ids
+}
+
 /** the patterns of a list written as text (`<cli>.models`): commas or spaces between them, any case; `all` or empty is
  *  every model (undefined). Throws on a pattern that is no model id or glob. */
 export function scopePatterns(text: string): string[] | undefined {

@@ -2,11 +2,13 @@
 // restart sheet, the Models table's choices, the Models summary (and its warning for patterns that match nothing), the
 // Limits page's + column. The lists offer the models the setting keeps; a model it leaves out still shows where it has a
 // cap, is configured or runs, and a pin or a recent pick of one never brings it back into a picker (opencode-scope-lists
-// holds OpenCode's own cases, which are unchanged).
+// holds OpenCode's own cases, which are unchanged). What the Limits & usage table, the Summary and the + column list of it
+// (shared/off-list.ts) is held for each CLI, with its list set and with all.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { knownOf, entryPatterns } from '../server/live/limits-view.ts'
+import { busyOff, fullyOff, leftOut, offModels, shownModels } from '../shared/off-list.ts'
 import { modelsMatrix } from '../server/live/models-matrix.ts'
 import { modelsSummary, type SummaryInput } from '../server/live/models-summary.ts'
 import { type CliModels, opencodeList, parseAgy, SCOPED_CLIS, setModels, setScope, scopePatterns } from '../server/live/models.ts'
@@ -80,7 +82,7 @@ const keyOfModel = (kind: Kind, id: string) => modelKey(kind, id)
 /** a cap of its own on the providers of a CLI's kept and left-out models: a provider with a cap lists every model its CLI offers */
 const wholeCaps = (kind: Kind) => [...new Set([CASES[kind].kept, CASES[kind].left].map((id) => keyOfModel(kind, id)).map((k) => k.slice(0, k.indexOf('/'))))].map((p) => `${p}=9`).join(', ')
 
-function summaryOf(machine: Record<string, string>) {
+function summaryOf(machine: Record<string, string>, running: { kind: string; model: string }[] = []) {
   const s = new Settings({ everywhere: {}, machine, spaces: {} })
   const capped = entryPatterns(s, ['~'])
   const input: SummaryInput = {
@@ -90,10 +92,12 @@ function summaryOf(machine: Record<string, string>) {
     spaces: SPACES,
     rows: [placeId.machine(HOST)],
     usage: new UsageLedger(tmp('models-scope-lists'), true),
-    agents: [],
+    agents: running.map((r, i) => ({ key: `T-${i}/Agent`, kind: r.kind, model: r.model, status: 'working' })),
     tasks: [],
     watch: [],
     capped,
+    // what counts toward the caps now: the agents running
+    runs: running.map((r) => ({ key: keyOfModel(r.kind as Kind, r.model), space: '~' })),
   }
   return { s, sum: modelsSummary(input) }
 }
@@ -128,17 +132,89 @@ for (const kind of Object.keys(CASES) as Kind[]) {
       const offered = catalog?.models.map((x) => x.id) ?? []
       expect(offered).toContain(c.kept)
       expect(offered).not.toContain(c.left)
+      // a model a cap names is a column of the Spaces table already: it keeps its words there, and the picker does not offer it
       const withCap = summaryOf({ 'models.maxAtOnce': `${keyOfModel(kind, c.left)}=2` })
-      expect(knownOf(modelsMatrix(withCap.s, { host: HOST, name: 'box' }, SPACES), withCap.sum).map((k) => k.pattern)).toContain(keyOfModel(kind, c.left).toLowerCase())
+      const capped = knownOf(modelsMatrix(withCap.s, { host: HOST, name: 'box' }, SPACES), withCap.sum)
+      expect(capped.find((k) => k.pattern === keyOfModel(kind, c.left).toLowerCase())).toMatchObject({ kind: 'model', off: true })
+      expect(capped.find((k) => k.pattern === keyOfModel(kind, c.kept).toLowerCase())?.off).toBeUndefined()
     })
 
-    test('with the list at all every model is listed and nothing changes', () => {
+    test("what the screens list: the model the list leaves out is behind its CLI's line, a provider the list offers nothing of is not drawn, and a run on it brings it back, marked", () => {
+      seed()
+      setScope(kind, scopePatterns(c.patterns))
+      const left = keyOfModel(kind, c.left)
+      const harness = kind
+      // only a cap names the model the list leaves out: it is not among the rows, and it is behind the CLI's line
+      const { sum } = summaryOf({ 'models.maxAtOnce': `${left}=2` })
+      const provider = must(sum.providers.find((p) => p.models.some((x) => x.key === left)))
+      expect(provider.models.find((x) => x.key === left)?.unavailable).toBe(true)
+      expect(shownModels(provider.models).map((x) => x.key)).not.toContain(left)
+      expect(offModels(provider.models).map((x) => x.key)).toEqual([left])
+      expect(leftOut(sum.providers, harness).map((x) => x.m?.key)).toEqual([left])
+      // a provider is not drawn when the list offers none of its models (pi's glm-5 is of a provider the list keeps nothing of)
+      expect(fullyOff(provider)).toBe(provider.offered === 0)
+      expect(provider.offered === 0).toBe(c.provider === 'pi.spark')
+      // the models it does offer are listed as before
+      const kept = must(sum.providers.find((p) => p.models.some((x) => x.key === keyOfModel(kind, c.kept)) || p.provider === c.provider))
+      expect(kept).toBeTruthy()
+      // a provider cap on a provider with no available model is something to say too, with the provider alone in the line
+      if (provider.offered === 0) {
+        const own = summaryOf({ 'models.maxAtOnce': `${left}=2, ${provider.provider}=3` }).sum
+        expect(leftOut(own.providers, harness).map((x) => [x.p.provider, x.m?.key])).toEqual([
+          [provider.provider, left],
+          [provider.provider, undefined],
+        ])
+      }
+      // an agent runs on it: it is listed again, marked, and nothing of it is behind the line
+      const busy = summaryOf({ 'models.maxAtOnce': `${left}=2` }, [{ kind, model: c.left }]).sum
+      const busyProvider = must(busy.providers.find((p) => p.models.some((x) => x.key === left)))
+      const row = must(busyProvider.models.find((x) => x.key === left))
+      expect(row.unavailable).toBe(true)
+      expect(busyOff(row)).toBe(true)
+      expect(shownModels(busyProvider.models).map((x) => x.key)).toContain(left)
+      expect(leftOut(busy.providers, harness)).toEqual([])
+      expect(fullyOff(busyProvider)).toBe(false)
+    })
+
+    test('a name no CLI lists any more, which a cap still holds, is off a list that is set, and listed as before when the list is all', () => {
+      seed()
+      const stale = keyOfModel(kind, kind === 'pi' || kind === 'opencode' ? `spark/stale-${kind}` : `stale-${kind}`)
+      const staleSum = () => summaryOf({ 'models.maxAtOnce': `${stale}=0` }).sum
+      const flagged = () =>
+        staleSum()
+          .providers.flatMap((p) => p.models)
+          .find((x) => x.key.toLowerCase() === stale.toLowerCase())?.unavailable
+      setScope(kind, scopePatterns(c.patterns))
+      expect(flagged()).toBe(true)
+      expect(leftOut(staleSum().providers, kind).map((x) => x.m?.key.toLowerCase())).toEqual([stale.toLowerCase()])
+      // the CLI's own default model is never off, whatever the list says
+      const own = keyOfModel(kind, 'default')
+      const flagsOwn = summaryOf({ 'models.maxAtOnce': `${own}=2` })
+        .sum.providers.flatMap((p) => p.models)
+        .find((x) => x.key === own)?.unavailable
+      expect(flagsOwn).toBeUndefined()
+      setScope(kind, undefined)
+      expect(flagged()).toBeUndefined()
+      expect(leftOut(staleSum().providers, kind)).toEqual([])
+    })
+
+    test('with the list at all every model is listed and nothing changes: no line, no provider hidden, nothing marked', () => {
       seed()
       const keys = () => summaryOf({ 'models.maxAtOnce': wholeCaps(kind) }).sum.providers.flatMap((p) => p.models.map((x) => x.key))
       const before = keys()
       setScope(kind, scopePatterns('all'))
       expect(keys()).toEqual(before)
       expect(before).toContain(keyOfModel(kind, c.left))
+      // what the screens list is what the summary lists
+      const { s, sum } = summaryOf({ 'models.maxAtOnce': `${keyOfModel(kind, c.left)}=2` })
+      expect(sum.providers.flatMap((p) => p.models).some((m) => m.unavailable)).toBe(false)
+      for (const p of sum.providers) {
+        expect(shownModels(p.models)).toEqual(p.models)
+        expect(fullyOff(p)).toBe(false)
+      }
+      expect(leftOut(sum.providers, kind)).toEqual([])
+      // and the + column marks none of its choices
+      expect(knownOf(modelsMatrix(s, { host: HOST, name: 'box' }, SPACES), sum).some((k) => k.off)).toBe(false)
     })
 
     test("the pickers offer the models the list keeps; a pin or a recent pick of one it leaves out does not bring it back, a slot's own model stays", () => {

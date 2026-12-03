@@ -28,6 +28,7 @@ import type {
   WaitingTask,
 } from '../../shared/types.ts'
 import { capFor, parseMaxAtOnce, type MaxEntry } from '../../shared/model-caps.ts'
+import { busyOff, fullyOff } from '../../shared/off-list.ts'
 import { busy, memPct, shortage, swapPct, type Sample } from './health.ts'
 import { placeId } from './places.ts'
 import { covers } from './engine/choose.ts'
@@ -306,15 +307,19 @@ export function entryPatterns(s: Settings, spaceKeys: string[]): string[] {
 }
 
 /** the + column's choices, named outside their groups ("pi · Spark (local)"): every provider the summary shows, every model it lists, and the models each CLI's own list
- *  has (the Models page's catalog), each once, lowercase as the entries are */
+ *  has (the Models page's catalog), each once, lowercase as the entries are; those a CLI's list of available models leaves out are `off` */
 export function knownOf(matrix: ModelsMatrix, summary: ModelsSummary): LimitKnown[] {
   const out = new Map<string, LimitKnown>()
-  const add = (pattern: string, name: string, kind: LimitKnown['kind']) => {
+  // a pattern its CLI's list leaves out is known by name (a column that names it keeps its words) and marked `off`, so the picker
+  // does not offer it; one the list offers, or that something runs on, is not off wherever it is met
+  const add = (pattern: string, name: string, kind: LimitKnown['kind'], off = false) => {
     const k = pattern.toLowerCase()
-    if (!out.has(k)) out.set(k, { pattern: k, name, kind })
+    const had = out.get(k)
+    if (!had) out.set(k, { pattern: k, name, kind, ...(off ? { off: true as const } : {}) })
+    else if (!off && had.off) delete had.off
   }
-  for (const p of summary.providers) add(p.provider, providerWords(p.provider), 'provider')
-  for (const p of summary.providers) for (const m of p.models) add(m.key, keyWords(m.key), 'model')
+  for (const p of summary.providers) add(p.provider, providerWords(p.provider), 'provider', fullyOff(p))
+  for (const p of summary.providers) for (const m of p.models) add(m.key, keyWords(m.key), 'model', !!m.unavailable && !busyOff(m))
   for (const [cli, cat] of Object.entries(matrix.catalog)) {
     const kind = kindOf(cli)
     if (!kind) continue

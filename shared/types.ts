@@ -1060,7 +1060,8 @@ export interface SummaryModel extends SummaryRow {
   /** the model key (provider/model) and the model's name in words */
   key: string
   label: string
-  /** the model is left out of its CLI's list of available models, though a cap, a slot, a run or usage still names it */
+  /** the model is not on its CLI's list of available models (the list is set and does not offer it: it leaves the model out, or the
+   *  model is outside what the list picks among), though a cap, a slot, a run or usage still names it */
   unavailable?: true
 }
 export interface SummaryProvider extends SummaryRow {
@@ -1075,6 +1076,9 @@ export interface SummaryProvider extends SummaryRow {
   /** nothing uses it yet: no slot, agent, run, run-out in the week, or cap. Such a provider is listed under Other providers,
    *  with the models its CLI offers and no numbers */
   idle: boolean
+  /** how many of its models its CLI's list of available models offers (the others it names are left out of it): a provider none
+   *  of whose models is on the list, and none of the ones it lists in use, is not drawn among the rows (shared/off-list.ts) */
+  offered: number
   /** its share of all tokens in the last 24 h and in the last 7 d (none when nothing was used) */
   share: { h24?: number; d7?: number }
   quota?: QuotaFigure
@@ -1288,11 +1292,14 @@ export interface WaitingNow {
   /** one line per space: what works, is held for room and is queued there now */
   spaceLines: { name: string; working: number; held: number; queued: number }[]
 }
-/** a pattern the + column can add: a provider, or a model key, with its words */
+/** a pattern the + column can add: a provider, or a model key, with its words. `off`: its CLI's list of available models leaves it
+ *  out (a provider none of whose models is available, or a model nothing runs on): the picker does not offer it, and a column
+ *  that already names it keeps its words */
 export interface LimitKnown {
   pattern: string
   name: string
   kind: 'provider' | 'model'
+  off?: true
 }
 export interface LimitsView {
   at: number
