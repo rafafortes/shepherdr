@@ -4465,7 +4465,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       case 'chain-default': {
         // a level's chain at Everywhere, and the levels that repeat it reset, in one write; planned again from the settings as
         // they are now, so what is applied is what the preview said at that moment
-        const r = chainDefault(this.chainSite(), a.role, a.place, a.reset)
+        const r = chainDefault(this.chainSite(), a.role, a.place, a.reset, a.keep)
         if ('error' in r) return { ok: false, error: r.error }
         if (!a.apply) return { ok: true, plan: r.plan }
         const done = this.settings.setMany(r.moves)

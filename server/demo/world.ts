@@ -1149,7 +1149,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         return { ok: true }
       }
       case 'chain-default': {
-        const r = chainDefault(this.chainSite(), a.role, a.place, a.reset)
+        const r = chainDefault(this.chainSite(), a.role, a.place, a.reset, a.keep)
         if ('error' in r) return { ok: false, error: r.error }
         if (!a.apply) return { ok: true, plan: r.plan }
         const done = this.writeAcross(r.moves)

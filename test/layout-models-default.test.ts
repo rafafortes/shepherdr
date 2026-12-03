@@ -1,6 +1,7 @@
 // Settings → Models → Routing, "Make this the default…": a level's chain of one role written at Everywhere, with a checkbox for every
-// level that sets a chain of its own (all checked, so they all read the default), what each loses and reads afterwards, the
-// warning when a level that is kept sits between Everywhere and the others, and the question about the waiting tasks.
+// level (this machine and each space, all checked, so they all read the default), what each loses and reads afterwards, a level
+// left unchecked that keeps what it runs now (its own chain, or the one it read, written as its own), the warning when a level
+// that is kept sits between Everywhere and the others, and the question about the waiting tasks.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { setScope } from '../server/live/models.ts'
@@ -100,7 +101,7 @@ describe.skipIf(!browser)('Make this the default…', () => {
       const dlg = await openDialog(page)
       expect(await dlg.getByRole('list', { name: 'The chain' }).getByRole('listitem').allTextContents()).toEqual(['Codex · GPT-6-Sol · high', 'Codex'])
       // the machine, the source and the other space, all checked, each with its chain now and its own removed
-      const levels = dlg.getByRole('list', { name: 'Levels with a chain of their own' }).getByRole('listitem')
+      const levels = dlg.getByRole('list', { name: 'Levels', exact: true }).getByRole('listitem')
       expect(await levels.count()).toBe(3)
       for (const name of ['vm-str', 'gtm', 'herdr-projects']) expect(await box(dlg, name).isChecked()).toBe(true)
       const machine = dlg.locator('[data-level="m:vm-str"]')
@@ -230,13 +231,15 @@ describe.skipIf(!browser)('Make this the default…', () => {
       await page.locator('[data-cell="p:vm-str:herdr-projects|task"]').click()
       await page.getByRole('dialog', { name: 'Edit this chain' }).getByRole('button', { name: 'Make this the default…', exact: true }).click()
       const dlg = page.getByRole('alertdialog', { name: "Make herdr-projects's Tasks chain the default" })
-      await dlg.getByRole('checkbox', { name: 'gtm', exact: true }).waitFor()
-      // gtm's own chain is the one choice, checked: the button names it
-      const apply = dlg.getByRole('button', { name: 'Make it the default for 1 level', exact: true })
+      await dlg.getByRole('checkbox').nth(2).waitFor()
+      // every level is listed, checked; gtm's own chain is the one thing the write would remove
+      const apply = dlg.getByRole('button', { name: 'Make it the default for 3 levels', exact: true })
       await apply.waitFor()
+      expect((await dlg.locator('[data-level="p:vm-str:gtm"]').textContent()) ?? '').toContain('Its own chain is removed.')
+      expect((await dlg.locator('[data-level="m:vm-str"]').textContent()) ?? '').toContain("Sets no chain of its own. Will read Everywhere's chain.")
       await box(dlg, 'gtm').uncheck()
       await dlg.getByRole('status').filter({ hasText: 'Nothing to change' }).waitFor()
-      expect(await dlg.getByRole('button', { name: 'Make it the default', exact: true }).isDisabled()).toBe(true)
+      expect(await dlg.getByRole('button', { name: 'Make it the default for 2 levels', exact: true }).isDisabled()).toBe(true)
       expect(await box(dlg, 'gtm').isChecked()).toBe(false)
       await dlg.getByRole('button', { name: 'Cancel', exact: true }).click()
       await dlg.waitFor({ state: 'detached' })
@@ -248,7 +251,7 @@ describe.skipIf(!browser)('Make this the default…', () => {
     }
   })
 
-  test('a level that sets no chain reads the new default too, and is named; a plan that cannot be asked for is said in the dialog', async () => {
+  test('a level that sets no chain is listed too: checked it reads the new default, unchecked it keeps what it runs now as its own; a plan that cannot be asked for is said in the dialog', async () => {
     await reset()
     // this machine and gtm each set a Tasks chain; herdr-projects sets none, so it reads this machine's and then the default
     vm().set('task.agent', 'Claude Code', 'machine')
@@ -265,13 +268,31 @@ describe.skipIf(!browser)('Make this the default…', () => {
     try {
       await openModels(page)
       await page.getByRole('button', { name: /^1 space follows/ }).waitFor()
-      const dlg = await openDialog(page, 2)
-      // the machine loses its chain: herdr-projects, which set none, now reads the default instead of the machine's
-      const reads = dlg.getByText(/^Read this chain too, as Everywhere's:/)
-      await reads.waitFor()
-      expect((await reads.textContent()) ?? '').toBe("Read this chain too, as Everywhere's: herdr-projects.")
-      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click()
+      const dlg = await openDialog(page)
+      // the machine loses its chain: herdr-projects, which set none, would read the default instead of the machine's
+      const follower = dlg.locator('[data-level="p:vm-str:herdr-projects"]')
+      expect(await box(dlg, 'herdr-projects').isChecked()).toBe(true)
+      expect((await follower.textContent()) ?? '').toContain("Sets no chain of its own. Will read Everywhere's chain.")
+      await dlg.getByRole('button', { name: 'Make it the default for 3 levels', exact: true }).waitFor()
+      // left unchecked it keeps the chain it runs now, the machine's, which the write gives it as its own
+      await box(dlg, 'herdr-projects').uncheck()
+      await follower.getByText(/Keeps what it runs now, written as its own chain/).waitFor()
+      expect((await follower.textContent()) ?? '').toContain('Keeps what it runs now, written as its own chain: Claude Code · Sonnet 5.5 · high → Codex. Reads its own chain.')
+      expect(await dlg.getByRole('alert').count()).toBe(0)
+      expect(vm().pick('task.agent', { space: 'herdr-projects' }).from).toBe('machine')
+      await dlg.getByRole('button', { name: 'Make it the default for 2 levels', exact: true }).click()
       await dlg.waitFor({ state: 'detached' })
+      // one write: the default is gtm's chain, the machine follows it, and herdr-projects runs what it ran
+      expect(vm().pick('task.agent', 'all')).toEqual({ value: 'Codex', from: 'all' })
+      expect(vm().pick('task.agent', 'machine').from).toBe('all')
+      expect(vm().pick('task.agent', { space: 'herdr-projects' })).toEqual({ value: 'Claude Code', from: 'space' })
+      expect(vm().pick('task.model', { space: 'herdr-projects' })).toEqual({ value: 'claude-sonnet-5-5', from: 'space' })
+      expect(vm().pick('task.agent', { space: 'gtm' }).from).toBe('all')
+      await answerOnlyNew(page)
+      await reset()
+      vm().set('task.agent', 'Claude Code', 'machine')
+      vm().set('task.model', 'gpt-6-sol', { space: 'gtm' })
+      await emit()
       // a plan that cannot be read says so where the plan would be, and nothing can be applied
       fails = true
       await page.locator('[data-cell="p:vm-str:gtm|task"]').click()

@@ -327,6 +327,138 @@ describe('Make this the default for the levels chosen: their own chain is remove
   })
 })
 
+describe('Make this the default with levels kept: a level left unchecked goes on running what it runs now', () => {
+  const NEW = { ...SAME, 'task.model': 'claude-sonnet-5-5', 'task.effort': 'xhigh' }
+  const SIX = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, name: key }))
+  /** the operator's host after the first default: Everywhere holds a chain, this machine and five spaces only follow it, and
+   *  the source changed its own since */
+  const host = () => fresh({ everywhere: { ...SAME }, spaces: { a: { ...NEW } } })
+  const MACHINE_ID = `m:${HOST}`
+  const space = (k: string) => `p:${HOST}:${k}`
+  const plan = (s: Settings, reset: string[] | 'all', keep?: string[]) => {
+    const r = chainDefault(site(s, SIX), 'task', space('a'), reset, keep)
+    if ('error' in r) throw new Error(r.error)
+    return r
+  }
+  const read = (p: ReturnType<typeof plan>, id: string) => p.plan.reads.find((x) => x.id === id)
+  const OLD = ['Claude Code · Opus 5.5 · high', 'Codex · GPT-6-Sol', 'pi']
+  const NEW_WORDS = ['Claude Code · Sonnet 5.5 · xhigh', 'Codex · GPT-6-Sol', 'pi']
+
+  test('every level is offered, the ones that only follow too, with the chain each runs now and whether it sets one', () => {
+    const p = plan(host(), 'all')
+    expect(p.plan.levels.map((x) => [x.name, !!x.own])).toEqual([['box', false], ['a', true], ...['b', 'c', 'd', 'e', 'f'].map((k) => [k, false])])
+    expect(p.plan.levels.find((x) => x.name === 'a')?.chain).toEqual(NEW_WORDS)
+    expect(p.plan.levels.find((x) => x.name === 'c')?.chain).toEqual(OLD)
+    // with every box checked nothing is kept: the write is the default and the source's reset, as it always was
+    expect(p.plan.pinned).toEqual([])
+    expect(plan(host(), [space('a')], []).moves).toEqual(p.moves)
+    expect(p.plan.change.map((x) => x.name)).toEqual(['box', 'b', 'c', 'd', 'e', 'f'])
+  })
+
+  test('two spaces kept: the chain they run now is written as their own, in the same write, and the rest read the new default', () => {
+    const s = host()
+    const before = { c: chain(s, 'task', 'c'), d: chain(s, 'task', 'd') }
+    const p = plan(s, [space('a')], [space('c'), space('d')])
+    expect(p.plan.pinned).toEqual([
+      { id: space('c'), name: 'c' },
+      { id: space('d'), name: 'd' },
+    ])
+    expect(p.plan.change.map((x) => x.name)).toEqual(['box', 'b', 'e', 'f'])
+    expect(read(p, space('c'))).toMatchObject({ from: 'own', chain: OLD })
+    expect(read(p, space('b'))).toMatchObject({ from: 'everywhere', chain: NEW_WORDS })
+    // the kept levels are written after Everywhere's keys, in the same write; the question about the waiting tasks is not
+    // asked for them, since what they read stays what it was
+    expect(places(p.moves).indexOf('c')).toBeGreaterThan(places(p.moves).lastIndexOf('all'))
+    expect(p.moves.some((m) => typeof m.level === 'object' && m.level.space === 'c' && m.key === 'task.model' && m.value === 'claude-opus-5-5')).toBe(true)
+    expect(p.plan.writes.some((w) => w.place === space('c') || w.place === space('d'))).toBe(false)
+    expect(p.plan.writes.some((w) => w.place === space('a') && w.key === 'task.model')).toBe(true)
+    // the preview wrote nothing
+    expect(s.pick('task.model', { space: 'c' }).from).toBe('all')
+    expect(s.setMany(p.moves)).toEqual({ ok: true })
+    expect(chain(s, 'task', 'c')).toEqual(before.c)
+    expect(chain(s, 'task', 'd')).toEqual(before.d)
+    expect(s.pick('task.model', { space: 'c' })).toEqual({ value: 'claude-opus-5-5', from: 'space' })
+    expect(chain(s, 'task', 'b')).toEqual(chain(s, 'task'))
+    expect(chain(s, 'task')[0]).toEqual({ cli: 'Claude Code', model: 'claude-sonnet-5-5', effort: 'xhigh' })
+    expect(s.pick('task.model', { space: 'a' }).from).toBe('all')
+  })
+
+  test('this machine kept: its chain is written as its own, and a space under it, kept or not, reads the machine with nothing written', () => {
+    const s = host()
+    const was = s.chainAt('task', 'machine')
+    const p = plan(s, [space('a')], [MACHINE_ID, space('c')])
+    // c reads the machine's chain, which is the one it ran: it is left as it is
+    expect(p.plan.pinned).toEqual([{ id: MACHINE_ID, name: 'box' }])
+    expect(read(p, MACHINE_ID)).toMatchObject({ from: 'own', chain: OLD })
+    for (const k of ['a', 'b', 'c']) expect(read(p, space(k))).toMatchObject({ from: 'machine', chain: OLD })
+    expect(p.plan.reads.some((x) => x.from === 'everywhere')).toBe(false)
+    s.setMany(p.moves)
+    expect(s.chainAt('task', 'machine')).toEqual(was)
+    expect(s.pick('task.model', { space: 'c' }).from).toBe('machine')
+    expect(chain(s, 'task')[0]?.model).toBe('claude-sonnet-5-5')
+  })
+
+  test('a level that sets only some keys and is kept has its whole chain written, so the default changes nothing for it', () => {
+    const s = fresh({ everywhere: { ...SAME }, machine: { 'task.effort': 'low' }, spaces: { a: { ...NEW }, b: { 'task.fallback2': 'OpenCode' } } })
+    const was = { machine: s.chainAt('task', 'machine'), b: chain(s, 'task', 'b') }
+    const two = SIX.slice(0, 2)
+    // unkept, each reads the new model through the keys it does not set
+    const loose = chainDefault(site(s, two), 'task', space('a'), [space('a')])
+    if ('error' in loose) throw new Error(loose.error)
+    expect(loose.plan.change).toEqual([
+      { id: MACHINE_ID, name: 'box', own: true },
+      { id: space('b'), name: 'b', own: true },
+    ])
+    // the space alone kept: its whole chain is its own from then on, and the machine still reads the new model
+    const one = chainDefault(site(s, two), 'task', space('a'), [space('a')], [space('b')])
+    if ('error' in one) throw new Error(one.error)
+    expect(one.plan.pinned.map((x) => x.name)).toEqual(['b'])
+    expect(one.plan.change).toEqual([{ id: MACHINE_ID, name: 'box', own: true }])
+    expect(one.plan.keep.map((x) => x.name)).toEqual(['b'])
+    // both kept: the machine's chain is written whole, and the space under it reads what it did with nothing more written
+    const p = chainDefault(site(s, two), 'task', space('a'), [space('a')], [MACHINE_ID, space('b')])
+    if ('error' in p) throw new Error(p.error)
+    expect(p.plan.pinned.map((x) => x.name)).toEqual(['box'])
+    expect(p.plan.change).toEqual([])
+    expect(p.plan.keep.map((x) => x.name)).toEqual(['box', 'b'])
+    s.setMany(p.moves)
+    expect(s.chainAt('task', 'machine')).toEqual(was.machine)
+    expect(chain(s, 'task', 'b')).toEqual(was.b)
+    expect(s.pick('task.model', 'machine')).toEqual({ value: 'claude-opus-5-5', from: 'machine' })
+    expect(s.pick('task.model', { space: 'b' }).from).toBe('machine')
+  })
+
+  test('a level that keeps a chain of its own is left as it is, one that is reset is not kept, and an unknown one is no level', () => {
+    const s = fresh({ everywhere: { ...SAME }, spaces: { a: { ...NEW }, b: { ...SAME, 'task.effort': 'low' } } })
+    const two = SIX.slice(0, 2)
+    // b sets every key it runs: nothing of the default reaches it, so nothing is written for it
+    const own = chainDefault(site(s, two), 'task', space('a'), [space('a')], [space('b')])
+    if ('error' in own) throw new Error(own.error)
+    expect(own.plan.pinned).toEqual([])
+    expect(own.moves.some((m) => typeof m.level === 'object' && m.level.space === 'b')).toBe(false)
+    // named in both lists, b is reset: a box cannot be checked and unchecked
+    const both = chainDefault(site(s, two), 'task', space('a'), [space('a'), space('b')], [space('b')])
+    if ('error' in both) throw new Error(both.error)
+    expect(both.plan.pinned).toEqual([])
+    expect(both.plan.follow.map((x) => x.name)).toEqual(['a', 'b'])
+    expect(chainDefault(site(s, two), 'task', space('a'), 'all', [space('nope')])).toEqual({ error: 'No such level.' })
+    expect(chainDefault(site(s, two), 'task', space('a'), 'all', ['all'])).toEqual({ error: 'No such level.' })
+    expect(chainDefault(site(s, two), 'task', space('a'), 'all', 'all' as never)).toEqual({ error: 'No such level.' })
+  })
+
+  test('a kept level whose chain the settings no longer take is refused with the reason, and nothing is written', () => {
+    // Everywhere names a pi model that pi has since dropped: it still reads there, and cannot be written anew
+    const s = fresh({ everywhere: { 'task.agent': 'pi', 'task.model': 'spark/gone' }, spaces: { a: { ...NEW } } })
+    setModels('pi', { models: [{ id: 'spark/qwen3', label: 'spark/qwen3', efforts: ['off', 'low'] }], efforts: ['off', 'low'] })
+    const before = JSON.stringify([s.everywhere(), chain(s, 'task', 'b')])
+    const r = chainDefault(site(s, SIX.slice(0, 2)), 'task', space('a'), [space('a')], [space('b')])
+    expect(r).toMatchObject({ error: expect.stringContaining('spark/gone') })
+    expect(JSON.stringify([s.everywhere(), chain(s, 'task', 'b')])).toBe(before)
+    // unkept, the same default is written
+    expect('plan' in chainDefault(site(s, SIX.slice(0, 2)), 'task', space('a'), [space('a')])).toBe(true)
+  })
+})
+
 describe('Replace a model…: the slots that set it take another, each at its own level', () => {
   /** Opus is set in three levels and four slots; one space only inherits it */
   const named = () =>

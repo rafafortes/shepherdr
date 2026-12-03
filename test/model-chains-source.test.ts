@@ -133,8 +133,20 @@ describe('Make this the default, for the levels chosen', () => {
       expect(released.length).toBeGreaterThan(0)
       // an unknown level is refused with nothing written
       expect(await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: ['p:nowhere:nope'], apply: true })).toEqual({ ok: false, error: 'No such level.' })
+      // a level left unchecked keeps what it runs now: the source changes its model, and b, which only follows, has the chain
+      // it ran written as its own in the same write as the new default
+      await setAt('task.model', 'claude-opus-5-5', a.place)
+      const kept = (await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: [a.place], keep: [b.place], apply: true })) as ChainDefaultResult
+      expect(kept.ok).toBe(true)
+      expect(kept.plan?.pinned).toEqual([{ id: b.place, name: b.name }])
+      expect(kept.plan?.writes.some((w) => w.place === b.place)).toBe(false)
+      expect(src.settings.pick('task.model', 'all').value).toBe('claude-opus-5-5')
+      expect(src.settings.pick('task.model', { space: b.name })).toEqual({ value: 'claude-sonnet-5-5', from: 'space' })
+      expect(src.settings.pick('task.model', { space: a.name }).from).toBe('all')
+      expect(await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: 'all', keep: ['p:nowhere:nope'] })).toEqual({ ok: false, error: 'No such level.' })
     } finally {
       src.engine.release = release
+      src.settings.resetChain('task', { space: b.name })
       for (const k of Object.keys(SAME)) await setAt(k, null, 'all')
       for (const k of Object.keys(SAME)) for (const place of [mid, a.place, b.place]) await setAt(k, null, place)
     }

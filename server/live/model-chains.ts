@@ -47,8 +47,13 @@ const chainWords = (entries: { cli: string; model: string; effort: string }[]) =
  * and none is the plan's own choice (above). For every level the plan says what it runs now and where its chain comes from
  * afterwards (`reads`), so a default that nothing reads, or that a level in between keeps from the levels under it (a machine
  * that sets a chain, over its spaces), is said before it is written.
+ *
+ * `keep` names the levels that go on running the chain they run now, as the dialog's unchecked boxes do: where the write
+ * would change what such a level reads (it sets no chain of its own, or only some keys of one), the chain it runs now is
+ * written as its own, in the same write. A level whose chain the write does not change is left as it is, and one that is
+ * reset is not kept. The machine is looked at first: a space under a machine that keeps its chain reads the machine's.
  */
-export function chainDefault(site: ChainSite, role: Chain, from: string, reset?: string[] | 'all'): { plan: ChainDefaultPlan; moves: Move[] } | { error: string } {
+export function chainDefault(site: ChainSite, role: Chain, from: string, reset?: string[] | 'all', keep?: string[]): { plan: ChainDefaultPlan; moves: Move[] } | { error: string } {
   const s = site.settings
   if (!ROLES.includes(role)) return { error: 'No such model chain.' }
   const levels = matrixLevels(s, site.machine, site.spaces, from)
@@ -58,6 +63,7 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
   // what a request names is the levels' ids or `all`: any other word is refused, never read as every level
   if (reset !== undefined && reset !== 'all' && !Array.isArray(reset)) return { error: 'No such level.' }
   if (Array.isArray(reset) && reset.some((id) => !levels.some((l) => l.id === id && l.kind !== 'all'))) return { error: 'No such level.' }
+  if (keep !== undefined && (!Array.isArray(keep) || keep.some((id) => !levels.some((l) => l.id === id && l.kind !== 'all')))) return { error: 'No such level.' }
   const entries = s.chainAt(role, src.level)
   const written = s.chainWrites(role, entries, 'all')
   const trial = s.copy()
@@ -82,13 +88,25 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
       after = without(resetting)
     }
   }
+  // a level asked to keep what it runs now, whose chain the write would change: that chain is written as its own (the table's
+  // order has the machine before its spaces, so a space under a machine that was just kept is found unchanged and left alone)
+  const pinned: MatrixLevel[] = []
+  const pins: Move[] = []
+  for (const l of levels.filter((x) => x.kind !== 'all' && keep?.includes(x.id) && !resetting.includes(x))) {
+    if (chainOf(after, role, l.level) === before.get(l.id)) continue
+    const own = s.chainWrites(role, s.chainAt(role, l.level), l.level)
+    const kept = after.setMany(own)
+    if (!kept.ok) return { error: kept.error ?? `${l.name}'s chain can't be written as its own.` }
+    pinned.push(l)
+    pins.push(...own)
+  }
   // a level that is not reset reads the new chain for every key it does not set: when that changes what it reads it is named
   // (with whether it sets some keys itself), and the ones that set their own and read the very same chain still keep it
   const change = levels.filter((l) => l.kind !== 'all' && !resetting.includes(l) && chainOf(after, role, l.level) !== before.get(l.id))
-  const keep = candidates.filter((l) => !resetting.includes(l) && !change.includes(l))
+  const keeping = candidates.filter((l) => !resetting.includes(l) && !change.includes(l))
   if (chainOf(after, role, 'all') === before.get('all') && !resetting.length) return { error: 'Nothing to change: Everywhere has this chain already, and no level sets the same one of its own.' }
   const resets: Move[] = resetting.flatMap((l) => ownKeys(s, role, l.level).map((key) => ({ key, value: null, level: l.level })))
-  const moves = [...written, ...resets]
+  const moves = [...written, ...resets, ...pins]
   const named = (list: MatrixLevel[]) => list.map((l) => ({ id: l.id, name: l.name }))
   const placeOf = (l: Level) => levels.find((x) => x.level === l)?.id ?? 'all'
   // where each level's chain comes from once the write is made: a key of its own among its steps, else one of this machine's
@@ -109,11 +127,14 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
       from: src.name,
       chain: chainWords(entries),
       follow: named(resetting),
-      keep: named(keep),
+      keep: named(keeping),
       change: change.map((l) => ({ id: l.id, name: l.name, ...(candidates.includes(l) ? { own: true as const } : {}) })),
       own: candidates.map((l) => ({ id: l.id, name: l.name, chain: chainWords(s.chainAt(role, l.level)), reset: resetting.includes(l) })),
+      levels: levels.filter((l) => l.kind !== 'all').map((l) => ({ id: l.id, name: l.name, chain: chainWords(s.chainAt(role, l.level)), ...(candidates.includes(l) ? { own: true as const } : {}) })),
+      pinned: named(pinned),
       reads,
-      writes: moves.map((m) => ({ key: m.key, place: placeOf(m.level) })),
+      // (not a kept level's: its chain is written to stay what it was, so its waiting tasks have nothing to be asked about)
+      writes: [...written, ...resets].map((m) => ({ key: m.key, place: placeOf(m.level) })),
     },
     moves,
   }

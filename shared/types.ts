@@ -873,8 +873,9 @@ export interface MatrixCatalog {
 export type ChainOp = { op: 'move'; from: number; to: number } | { op: 'insert'; at: number; cli: string } | { op: 'remove'; at: number } | { op: 'reset' }
 
 /** "Make this the default" for a role's chain (model-chains.ts): the chain is written at Everywhere, and the own chain of the
- *  levels chosen is removed, so they read it. The preview names who follows, who keeps its own chain, who already followed
- *  Everywhere and so reads the new chain too, and, for every level, what it runs now and where its chain comes from afterwards */
+ *  levels chosen is removed, so they read it; a level asked to keep what it runs now has that chain written as its own where
+ *  the default would change it. The preview names who follows, who keeps its own chain, who already followed Everywhere and
+ *  so reads the new chain too, and, for every level, what it runs now and where its chain comes from afterwards */
 export interface ChainDefaultPlan {
   role: MatrixRole
   /** the role in words (Tasks) and the level the chain comes from */
@@ -891,10 +892,17 @@ export interface ChainDefaultPlan {
   /** every level that sets a chain of its own for the role (this machine, each space, the source level too), in the table's
    *  order, with the chain it runs now and whether this plan removes it: the dialog's checkboxes */
   own: { id: string; name: string; chain: string[]; reset: boolean }[]
+  /** every level but Everywhere, in the table's order, with the chain it runs now and whether it sets keys of its own for the
+   *  role (`own`): the dialog's checkboxes, one per level */
+  levels: { id: string; name: string; chain: string[]; own?: true }[]
+  /** levels asked to keep what they run now whose chain the write would have changed: the chain each runs now is written as
+   *  its own, in the same write */
+  pinned: { id: string; name: string }[]
   /** every level but Everywhere, once the plan is written: the chain it runs and where its keys come from (its own, this
    *  machine's under a space, or Everywhere's) */
   reads: { id: string; name: string; from: 'own' | 'machine' | 'everywhere'; chain: string[] }[]
-  /** every key the plan writes, at the place it is written (for the question about the waiting tasks) */
+  /** every key the plan writes that changes what a level reads, at the place it is written (for the question about the waiting
+   *  tasks): Everywhere's and the reset levels', not a kept level's, whose chain stays what it was */
   writes: { key: string; place: string }[]
 }
 /** a model some slot names, as "Replace a model…" offers it to be replaced: the agent and the model as Settings takes them
@@ -1833,8 +1841,10 @@ export type Action =
   | { type: 'models-summary' }
   /** Settings → Models, "Make this the default": a level's chain of one role written at Everywhere, and the own chain of the
    *  levels in `reset` (their ids; `all`: every level that sets one) removed so they read it, in one write. With no `reset` it
-   *  removes the chains of the levels that would read the very same one. Without `apply` it only answers what it would do */
-  | { type: 'chain-default'; role: MatrixRole; place: string; apply?: boolean; reset?: string[] | 'all' }
+   *  removes the chains of the levels that would read the very same one. The levels in `keep` go on running what they run now:
+   *  where the write would change one's chain, the chain it runs now is written as its own, in the same write. Without `apply`
+   *  it only answers what it would do */
+  | { type: 'chain-default'; role: MatrixRole; place: string; apply?: boolean; reset?: string[] | 'all'; keep?: string[] }
   /** Settings → Models, "Replace a model…": every slot that sets `from` (an agent and a model as the screen lists them) takes
    *  `to` instead, at its own level, in one write. Without `from` it only lists the models slots set; without `apply` it only
    *  answers what it would change */
