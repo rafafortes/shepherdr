@@ -474,33 +474,57 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
 Settings → How Shepherdr runs → **Models** (after Agents) shows every level's agent settings in one table, so a space's
 models can be seen and changed next to the others. Rows: **Everywhere**, this machine, and each of its spaces (the home
 space only when it sets one of these keys itself: its settings are then in Settings → Agents, and it gets its row here).
-Columns, per role: **Tasks**, **Coordinators**, **Reviewer** and **Advisor**, each with its **Primary** and its backups
-(**Backup 1**, and the next as far as any row has one), a **+** that adds the next backup of that row (on the CLI of the one
-before it, as Agents' Add a backup does), and at the end **Max tasks** (`space.maxTasks`) and **Merge train**
-(`merge.train`).
+Columns: **Tasks**, **Coordinators**, **Reviewer** and **Advisor**, one cell each holding the role's **whole chain**, then
+**Max tasks** (`space.maxTasks`) and **Merge train** (`merge.train`). The columns have fixed widths and a chain's lines wrap
+inside its cell, so five backups in all four roles never make the table scroll sideways (a phone's cards neither).
 
-- **A cell** reads in words what its slot runs on: `pi · opencode-go/deepseek-v4.1-flash · high`, `Codex`, `off`. A value
-  the row sets is strong; one it inherits is faint, with where it comes from (Everywhere, this machine, or default). A
-  long model id is cut short on screen, with the whole id in its tooltip.
-- **A cell's popover** (a phone: the same controls under its line) holds the CLI, Model and Effort of the slot, and for
-  Max tasks and Merge train their one control. A change writes the same keys Settings writes (`task.agent`,
-  `task.model`, `task.effort`, `task.fallback2…`, …) at **that row's level**, so a change in a space's row is that
-  space's own. **Reset to inherited** removes the keys the row sets. A CLI change also resets a model or effort the new
-  CLI lacks, to default, so it is never refused for what the screen moved itself. A change of a task or reviewer key
-  asks **Apply to the tasks already created?** when a waiting task would change, as Settings does.
-- **Reorder or insert a chain entry**. Drag an entry with a mouse across its role's columns, or hold it with a finger and
-  slide it down the phone's list. Its ⋯ menu also offers **Move up**, **Move down** and **Insert above**. A move carries
-  the whole entry (CLI, model and effort); moving one to the top makes it the Primary. Insert above starts the new entry
-  on the CLI of the row whose menu was opened, as **+** and Agents' **Add a backup** do. The chain is read as that row
-  sees it and written at **that row's level in one change**: inherited entries become that scope's own, and Everywhere,
-  this machine and the other spaces are untouched. A chain with all six positions on cannot take another entry.
-  `shepherdr set` still changes one key at a time, so it has no atomic reorder command; use this screen to move a chain.
-- **Set for every space…** (a column's ⋯): one slot's CLI, model and effort for every space. Either **each space's own**
+- **A chain cell** lists the entries that are on, the Primary first and each backup after it, one to a line:
+  `pi · opencode-go/deepseek-v4.1-flash · high`, `Codex`. What the row sets is strong and what it inherits is faint, part by
+  part (a row that sets only the model of an entry shows just that model strong), and where the rest comes from is said once
+  under the chain: `from Everywhere`, `rest from vm-str and defaults`, `defaults`. An entry that cannot start is marked on
+  its line: **not available** (its CLI's list of [available models](#available-models) leaves it out), **blocked** (0 allowed
+  in the caps) or **out until …** (its provider has run out). A chain that is exactly what the level above gives, set in
+  this row, says **Same as vm-str** (or Everywhere) with a **Reset**.
+- **Spaces that set nothing fold** into one line under the rows (`2 spaces follow vm-str and Everywhere: a, b`), which opens
+  them as rows of their own, each still editable. A space leaves the fold once it sets something; a reset that leaves it with
+  nothing keeps its row in view until its editor is closed. This machine's own row never folds.
+- **The chain editor** opens from a cell (a popover on a desktop, under the line on a phone): one entry to a line,
+  **Primary**, **Backup 1** … **Backup 5**, each with its **Agent**, **Model** and **Effort**, which are the controls
+  Settings has (a CLI's own models and efforts, as its list offers them). A change writes the same keys Settings writes
+  (`task.agent`, `task.model`, `task.effort`, `task.fallback2…`, …) at **that row's level**, so a change in a space's row is
+  that space's own. A CLI change also resets a model or effort the new CLI lacks, to default, so it is never refused for
+  what the screen moved itself. A change of a task or reviewer key asks **Apply to the tasks already created?** when a waiting
+  task would change, as Settings does; the question is drawn above the editor.
+- **Reorder, insert, remove.** Drag an entry by its handle (the lines at its left) with a mouse, or hold the handle with a
+  finger and slide it. Its ⋯ menu also offers **Move up**, **Move down**, **Insert above**, **Remove** and **Set for every
+  space…**. A move carries the whole entry (CLI, model and effort); moving one to the top makes it the Primary. Insert above
+  starts the new entry on the CLI of the entry whose menu was opened. **Remove** takes the entry out and compacts the chain:
+  the later ones move up, so no off entry is left between them; the Primary of a chain is not removed (change its agent), but
+  the advisor's may be. **Add a backup**, under the entries, starts the next one on the CLI of the one before it. The chain is
+  read as that row sees it and written at **that row's level in one change** (inherited entries become that scope's own), and
+  Everywhere, this machine and the other spaces are untouched. A chain with all six positions on cannot take another entry.
+  `shepherdr set` still changes one key at a time; the web app's `model-chain` action (move, insert, remove, reset) is the atomic one.
+- **Reset to inherited** (in the editor) removes every key of the whole chain the row sets, in one change, so the row reads
+  the levels above again.
+- **Make this the default…** (in the editor, for a space or this machine): the chain this level reads is written at
+  Everywhere, and every level that sets exactly that chain of its own is reset, so it follows Everywhere again, all in one
+  write. The preview names the levels that **follow Everywhere from then on**, those that **read the new chain too** (they
+  set none of it, or only some keys), and those that **keep a chain of their own** that differs. Nothing is written until
+  you confirm; a chain Everywhere has already, with no level to reset, is refused with the reason.
+- **Replace a model…** (above the table): pick a model that slots set themselves (`Codex · GPT-6-Sol · 3 slots`) and what
+  takes its place (agent, model, and effort: each slot's own where the new model takes it, or one level for all). The preview
+  lists every slot that changes, as `level · role · position: was → becomes`, and one write changes them all, each at its own
+  level (a slot that sets neither its agent nor its model is left to the level that does). The question about the waiting tasks follows.
+  Each CLI offers its own models and efforts here, as everywhere else.
+- **Set for every space…** (an entry's ⋯): one slot's CLI, model and effort for every space. Either **each space's own**
   (written at each space, replacing its value), or **Everywhere, and reset the spaces** (Everywhere gets the value, and
   this machine and each space lose their own, so every space reads Everywhere's). It closes once written, and the
   waiting-tasks question comes after it, once for all the spaces it reaches.
+- **Max tasks and Merge train** cells open a small popover with their one control, as before.
 - **Copy this space's models to…** (a space's ⋯): every slot of the four roles, with its backups, written at the level
   of each chosen space, where the space doesn't already set the same value. Max tasks and Merge train are not copied.
+- A warning's **Change…** in the Summary opens the chain of the row it names (unfolding the row if it was folded), with
+  the entry it names marked.
 - Everything here is the same settings as in Agents, How tasks work and Space: nothing new is stored, and a value a
   table writes is the value Settings shows for that level. The table reads every level at once (`models-matrix`, a
   read action; the summary phase reads the same table).

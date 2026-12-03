@@ -1321,3 +1321,18 @@ the list or its agent changes. Size M.
 Per CLI, the block has tests of its own for each of Claude Code, Codex, pi, OpenCode and Antigravity (first start, held,
 restart, relaunch, takeover, a run that keeps running), and for Claude Code's extra accounts, a CLI's older models and
 pi's models outside `enabledModels` (never blocked).
+
+## Models: a role's chain as one compact unit (Settings → Models)
+
+Checked on 2026-12-03 against `upstream/main` (`428acab2`) and `upstream/v2.0` (`ebb17d58`): code (`git grep` for
+`Same as`, `Set here`, `chain`), history and the earlier rows, read only.
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **One summary line per setting per level, "Same as Everything" or "Set here" with a Reset** (`70491f50` SHEP-333 #1312, `b89a356d` #623; `web/src/settings.tsx`, `service/settings.ts`) | Under a space's value, small print says it is the same as the level above, or set here with a Reset beside it | **idea ported, code ours** | Our Models table now draws each role's whole chain as one cell with where the rest comes from said once (`from Everywhere`, `rest from vm-str and defaults`), and a chain that is exactly what the level above gives says `Same as vm-str` with a **Reset** (`src/ModelChains.tsx`, `src/chain-view.ts`); the reset is one atomic `model-chain` write. Upstream's is per row of its own Settings and ours is per chain of a table, so nothing else of its code comes | None: the Reset removes only keys that level set | M |
+| **Chains as one editable unit** (none: upstream has chains of agents only as a per-task list, no per-level chain) | Nothing in upstream | **not from upstream** (ours: `model-chain` move, insert, remove, reset; "Make this the default…"; "Replace a model…"; [docs/settings.md](settings.md#models)) | Each is one atomic write at the level (or levels) it names, tried on a copy of Settings first, with the same computation as its preview | None | L |
+
+Not tied to one agent CLI: the table, the editor and the two bulk writes work on Settings' keys and on the lists each CLI
+reports, so the model and effort pickers in the editor and in "Replace a model…" offer each CLI its own (`m.catalog`, one
+entry per CLI: Claude Code's efforts differ from Codex's, pi and OpenCode have no list until asked, Antigravity's ids are
+its own). Checked in the browser tests with the CLIs' lists the demo has (Claude Code, Codex, pi, OpenCode, Antigravity).
