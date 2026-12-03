@@ -24,8 +24,8 @@ async function openModels(page: Page) {
   await settled(page)
   return settings
 }
-/** the cell button of a row's role, by its accessible name ("gtm · Tasks: Codex · high, then …"), or of a plain column ("gtm · Max tasks: 2") */
-const cell = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}:`) }).first()
+/** the button that opens a row's role editor ("Edit gtm · Tasks"), or a plain column's cell ("gtm · Max tasks: 2") */
+const cell = (page: Page, name: string) => page.getByRole('button', { name: new RegExp(`^(Edit )?${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:|$)`) }).first()
 /** the open chain editor, and a plain cell's popover */
 const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit this chain' })
 const popover = (page: Page) => page.getByRole('dialog', { name: 'Edit this setting' })
@@ -96,6 +96,10 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       // a chain is one cell: its steps in order, a key its row sets strong and one it inherits faint
       const steps = page.locator('[data-cell="p:vm-str:gtm|task"] [data-step]')
       expect(await steps.allTextContents()).toEqual(['Codex · high', 'Codex'])
+      // a chain is an ordered list, its number (1 is the primary) in the margin so a wrapped step is told from the next
+      const chain = page.getByRole('list', { name: 'gtm · Tasks', exact: true })
+      expect(await chain.evaluate((el) => [el.tagName, getComputedStyle(el).listStyleType, getComputedStyle(el).paddingLeft])).toEqual(['OL', 'decimal', '20px'])
+      expect(await chain.getByRole('listitem').count()).toBe(2)
       const parts = steps.first().locator(':scope > span')
       const weights = await parts.evaluateAll((els) => els.map((el) => getComputedStyle(el).fontWeight))
       // gtm sets the CLI itself; the effort comes from this machine
@@ -457,9 +461,10 @@ describe.skipIf(!browser)('Settings → Models on a phone', () => {
       const gtm = page.locator('section[aria-label="gtm"]')
       expect(await gtm.getByRole('heading', { level: 4 }).allTextContents()).toEqual(['Tasks', 'Coordinators', 'Reviewer', 'Advisor'])
       // the Tasks' line is its whole chain: gtm's primary runs Codex
-      const line = gtm.getByRole('button', { name: /^gtm · Tasks: Codex/ })
-      expect(await line.locator('[data-step]').count()).toBe(2)
-      await line.tap()
+      const chain = gtm.getByRole('list', { name: 'gtm · Tasks', exact: true })
+      expect(await chain.getByRole('listitem').count()).toBe(2)
+      expect(await chain.evaluate((el) => [el.tagName, getComputedStyle(el).listStyleType])).toEqual(['OL', 'decimal'])
+      await gtm.getByRole('button', { name: 'Edit gtm · Tasks', exact: true }).tap()
       // a phone's editor opens under its line, in the card
       await gtm.getByRole('button', { name: 'Primary agent: Codex', exact: true }).tap()
       await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).tap()

@@ -384,12 +384,12 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
       {/* fixed columns: a chain's lines wrap inside its cell, so the table is never wider than its page */}
       <table aria-label="Models by level" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
         <colgroup>
-          <col className="w-40" />
+          <col className="w-36" />
           {roles.map((x) => (
             <col key={x.role} />
           ))}
           {m.plain.map((p) => (
-            <col key={p.key} className="w-24" />
+            <col key={p.key} className="w-18" />
           ))}
         </colgroup>
         <thead>

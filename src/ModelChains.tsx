@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
-import { aboveOf, chainWords, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
+import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
 import { press } from './drag.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
@@ -26,35 +26,39 @@ function Part({ on, children }: { on: boolean; children: ReactNode }) {
   return <span className={on ? 'font-medium text-fg' : 'text-fg3'}>{children}</span>
 }
 
-/** a chain's steps in order, one to a line; a line wraps inside its cell, so five backups never widen the table */
-export function ChainSteps({ chain }: { chain: MatrixChain }) {
-  if (!chain.steps.length) return <span className="text-fg3">off</span>
+/** a chain's steps as an ordered list: a faint number (1 is the primary) hangs in the margin, so a step that wraps is told
+ *  from the next one, and its lines wrap inside the cell, so five backups never widen the table */
+export function ChainSteps({ chain, label }: { chain: MatrixChain; label: string }) {
   return (
-    <span className="flex flex-col gap-0.5">
-      {chain.steps.map((st) => (
-        <span key={st.slot} data-step={st.slot} className="block wrap-anywhere phone:text-[0.875rem]/5">
-          <Part on={st.set.cli}>{st.cli}</Part>
-          {st.model ? (
-            <>
-              <span className="text-fg3"> · </span>
-              <Part on={st.set.model}>{st.model}</Part>
-            </>
-          ) : null}
-          {st.effort ? (
-            <>
-              <span className="text-fg3"> · </span>
-              <Part on={st.set.effort}>{st.effort}</Part>
-            </>
-          ) : null}
-          {st.mark ? (
-            <span data-mark={st.mark.why} className="text-need-fg">
-              {' '}
-              · {markWords(st.mark)}
-            </span>
-          ) : null}
-        </span>
-      ))}
-    </span>
+    <ol aria-label={label} className="flex list-decimal flex-col gap-0.5 pl-5 marker:text-[0.75rem] marker:text-fg3 marker:tabular-nums">
+      {chain.steps.length ? (
+        chain.steps.map((st) => (
+          <li key={st.slot} data-step={st.slot} className="wrap-anywhere phone:text-[0.875rem]/5">
+            <Part on={st.set.cli}>{st.cli}</Part>
+            {st.model ? (
+              <>
+                <span className="text-fg3"> · </span>
+                <Part on={st.set.model}>{st.model}</Part>
+              </>
+            ) : null}
+            {st.effort ? (
+              <>
+                <span className="text-fg3"> · </span>
+                <Part on={st.set.effort}>{st.effort}</Part>
+              </>
+            ) : null}
+            {st.mark ? (
+              <span data-mark={st.mark.why} className="text-need-fg">
+                {' '}
+                · {markWords(st.mark)}
+              </span>
+            ) : null}
+          </li>
+        ))
+      ) : (
+        <li className="list-none text-fg3">off</li>
+      )}
+    </ol>
   )
 }
 
@@ -86,18 +90,12 @@ export function ChainCell({
 }) {
   const chain = row.chains[role]
   const note = chain.same ? '' : sourceOf(m, row, chain)
+  // the list is the cell's words; the button that opens the editor is stretched over it, so the list stays a list
   const button = (
-    <button
-      type="button"
-      data-cell={`${row.id}|${role}`}
-      aria-label={`${row.name} · ${title}: ${chainWords(chain) || 'off'}`}
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      onClick={onOpen}
-      className={clsx('block w-full min-w-0 text-left', phone ? 'press min-h-11 py-2' : 'press-dim rounded-row px-1.5 py-0.5 hover:bg-hover aria-expanded:bg-sel')}
-    >
-      <ChainSteps chain={chain} />
-    </button>
+    <div data-cell={`${row.id}|${role}`} className={clsx('relative rounded-row', phone ? 'min-h-11 py-2' : 'px-1.5 py-0.5 hover:bg-hover has-aria-expanded:bg-sel')}>
+      <ChainSteps chain={chain} label={`${row.name} · ${title}`} />
+      <button type="button" aria-label={`Edit ${row.name} · ${title}`} aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} className="press-dim absolute inset-0 rounded-row" />
+    </div>
   )
   const notes = (
     <>

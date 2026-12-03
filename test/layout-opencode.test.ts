@@ -37,10 +37,7 @@ describe.skipIf(!browser)('OpenCode on the Models and Limits screens', () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openSection(page, 'Models')
-      await page
-        .getByRole('button', { name: /^Everywhere · Tasks:/ })
-        .first()
-        .click()
+      await page.getByRole('button', { name: 'Edit Everywhere · Tasks', exact: true }).first().click()
       const pop = page.getByRole('dialog', { name: 'Edit this chain' })
       await pop.getByRole('button', { name: 'Backup 1 agent: Codex', exact: true }).click()
       await page.getByRole('menuitemradio', { name: 'OpenCode', exact: true }).click()
