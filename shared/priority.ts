@@ -13,6 +13,9 @@ export type PriorityLevel = (typeof PRIORITY_LEVELS)[number]
 /** the level a record or a task row carries: `normal` is never written, absence means it */
 export type RaisedLevel = Exclude<PriorityLevel, 'normal'>
 
+/** the levels above normal, lowest first: the ones Settings may name models for (Settings → Models by priority) */
+export const RAISED_LEVELS: readonly RaisedLevel[] = ['high', 'critical']
+
 /** how many changes of a task's level its log keeps, newest last */
 export const PRIORITY_LOG_MAX = 20
 

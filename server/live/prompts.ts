@@ -269,11 +269,14 @@ export function settingsLines(id: string, t: Told): { said: Said | 'priority'; t
     { said: 'rounds', text: roundsLine(w.rounds) },
   ]
   lines.push({ said: 'merge', text: `Merge: ${merge}` })
-  if (t.agent) lines.push({ said: 'agent', text: `Agent: ${onWords(t.agent)}. Only so you know what you run on.` })
+  if (t.agent) lines.push({ said: 'agent', text: agentLine(t.agent) })
   if (t.priority) lines.push({ said: 'priority', text: priorityLine(t.priority) })
   // the priority line says who set it itself, and is no setting of Settings' to mark
   return lines.map((l) => ({ ...l, text: l.said === 'priority' ? l.text : marked(l.text, t.by?.[l.said]) }))
 }
+
+/** the block's Agent line: what the task's agent runs on, only so it knows */
+const agentLine = (agent: Reviewer) => `Agent: ${onWords(agent)}. Only so you know what you run on.`
 
 /** the line a non-normal task's Settings block gets: its level, who set it and why, in one line (a reason's own line
  *  breaks are gone, or the block would end there). It says what rides on the task, not how to work */
@@ -304,14 +307,48 @@ export function splitBrief(desc: string): [work: string, how: string] {
  * Reviewer line in it, comes back as it is.
  */
 export function rebriefReviewer(desc: string, r: { id: string; reviewer: Reviewer; fallback?: Reviewer | Reviewer[]; review: boolean; by?: SetBy }): string {
+  return rebriefBlock(desc, { id: r.id, reviewer: { h: r.reviewer, fallback: r.fallback, review: r.review, by: r.by } })
+}
+
+/**
+ * A brief with some lines of its Settings block said again, for a task whose priority changed while it waited (its agent and
+ * its reviewer are those of its new priority, and its Priority line says it): the Reviewer line as rebriefReviewer says it,
+ * the Agent line, and the Priority line, put in place, added at the block's end where there is none, or (null) taken out. A
+ * Reviewer or Agent line the block has none of is not added (a brief from before it had one), and every other line, and the
+ * words above the block, stay byte for byte. A brief with no block comes back as it is.
+ */
+export function rebriefBlock(
+  desc: string,
+  r: {
+    id: string
+    reviewer?: { h: Reviewer; fallback?: Reviewer | Reviewer[]; review: boolean; by?: SetBy }
+    agent?: { h: Reviewer; by?: SetBy }
+    priority?: Told['priority'] | null
+  },
+): string {
   const i = blockAt(desc)
   if (i < 0) return desc
   const lines = desc.slice(i).split('\n')
-  const n = blockEnd(lines)
-  const k = lines.findIndex((l, j) => j > 0 && j < n && l.startsWith('- Reviewer: '))
-  if (k < 0) return desc
-  const review = briefReview(desc) ?? r.review
-  lines[k] = `- ${marked(reviewerLine(r.reviewer, review ? r.fallback : undefined, r.id), r.by)}`
+  let end = blockEnd(lines)
+  const at = (label: string) => lines.findIndex((l, j) => j > 0 && j < end && l.startsWith(`- ${label}: `))
+  if (r.reviewer && at('Reviewer') >= 0) {
+    const review = briefReview(desc) ?? r.reviewer.review
+    lines[at('Reviewer')] = `- ${marked(reviewerLine(r.reviewer.h, review ? r.reviewer.fallback : undefined, r.id), r.reviewer.by)}`
+  }
+  if (r.agent && at('Agent') >= 0) lines[at('Agent')] = `- ${marked(agentLine(r.agent.h), r.agent.by)}`
+  if (r.priority !== undefined) {
+    const k = at('Priority')
+    if (r.priority === null) {
+      if (k >= 0) {
+        lines.splice(k, 1)
+        end--
+      }
+    } else if (k >= 0) lines[k] = `- ${priorityLine(r.priority)}`
+    else {
+      lines.splice(end, 0, `- ${priorityLine(r.priority)}`)
+      end++
+    }
+  }
   return desc.slice(0, i) + lines.join('\n')
 }
 
@@ -343,6 +380,14 @@ export function briefMustFix(desc: string): string | undefined {
  *  before, so this says what the brief's Settings block says now */
 export function reviewerChangedLine(line: string) {
   return `Your reviewer changed while you waited; your brief's Settings block now says: "${line}" Review with that reviewer from now on.`
+}
+
+/** the line a waiting task's agent hears with its go when its priority changed while it waited: its brief was read before, so
+ *  this says what the brief's Settings block says now (none: it is back to normal, which that block has no line for) */
+export function priorityChangedLine(level: RaisedLevel | undefined) {
+  return level
+    ? `Your task's priority changed while you waited: it is ${level} now, as your brief's Settings block says.`
+    : "Your task's priority changed while you waited: it is normal now, so your brief's Settings block has no Priority line."
 }
 
 /**

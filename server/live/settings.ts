@@ -13,6 +13,8 @@ import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/apply-waiting.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
+import { type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
+import { LEVEL_ROLES, levelKeyOf, levelPair, levelPairs, type LevelRole, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
 import type { ChainOp, SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
@@ -167,9 +169,18 @@ type ExtraName = `${Chain}${(typeof EXTRA)[number]}`
 const FIRST_BACKUP = { task: 'backup', coordinator: 'coordinatorBackup', reviewer: 'reviewBackup', advisor: 'advisorBackup' } as const
 const extraPair = (c: Chain, n: number): Pair => ({ cli: `${c}.fallback${n}`, model: `${c}.fallback${n}Model`, effort: `${c}.fallback${n}Effort` })
 
-type PairName = Role | 'reviewBackup' | 'coordinatorBackup' | 'advisor' | 'advisorBackup' | ExtraName
+/** a place in a priority level's chain (shared/priority-keys.ts): `task.high.0` is its primary, `task.high.1` to `.5` its backups */
+type LevelPairName = `${LevelRole}.${RaisedLevel}.${0 | 1 | 2 | 3 | 4 | 5}`
+const levelPairName = (role: LevelRole, level: RaisedLevel, n: number) => `${role}.${level}.${n}` as LevelPairName
+
+type PairName = Role | 'reviewBackup' | 'coordinatorBackup' | 'advisor' | 'advisorBackup' | ExtraName | LevelPairName
 const PAIRS: Record<PairName, Pair> = {
   ...(Object.fromEntries(CHAINS.flatMap((c) => EXTRA.map((n) => [`${c}${n}`, extraPair(c, n)]))) as Record<ExtraName, Pair>),
+  // the levels' chains: each takes the CLI its own agent key names, so a model is checked like any other pair's
+  ...(Object.fromEntries(LEVEL_ROLES.flatMap((role) => RAISED_LEVELS.flatMap((level) => levelPairs(role, level).map((pair, n) => [levelPairName(role, level, n), pair])))) as Record<
+    LevelPairName,
+    Pair
+  >),
   task: { cli: 'task.agent', model: 'task.model', effort: 'task.effort' },
   coordinator: { cli: 'coordinator.agent', model: 'coordinator.model', effort: 'coordinator.effort' },
   reviewer: { cli: 'reviewer.agent', model: 'reviewer.model', effort: 'reviewer.effort' },
@@ -408,6 +419,46 @@ const BASE_QUOTA_ROWS: Row[] = [
   },
 ]
 
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
+
+/** the rows of one level's chain for a role (Models by priority): the primary's agent (Same as Normal until a CLI is picked),
+ *  model and effort, then its five backups, each with its own model and effort. Nothing of it is read while the agent is
+ *  Same as Normal: the level's tasks run on Normal's chain, backups included */
+const levelRows = (role: LevelRole, level: RaisedLevel, clis: readonly string[]): Row[] => {
+  const group = `${role === 'task' ? 'Tasks' : 'Reviewer'} · ${capital(level)}`
+  const who = role === 'task' ? "a task's agent" : "a task's reviewer"
+  const [primary, ...backups] = levelPairs(role, level)
+  return [
+    {
+      group,
+      label: 'Agent',
+      key: primary.cli,
+      value: SAME_AS_NORMAL,
+      options: [SAME_AS_NORMAL, ...clis],
+      hint: `Same as Normal: ${level} sets no chain, so ${who} runs as it does at Normal, backups included, and the rows below are ignored. A CLI: ${level} tasks use this chain, its own backups only, never Normal's.`,
+    },
+    { group, label: 'Model', key: primary.model, value: 'default', text: true },
+    { group, label: 'Effort', key: primary.effort, value: 'default', options: [...EFFORTS] },
+    ...backups.flatMap((pair, i): Row[] => {
+      const n = i + 1
+      const name = n === 1 ? 'Backup' : `Backup ${n}`
+      return [
+        {
+          group,
+          sub: BACKUPS,
+          label: name,
+          key: pair.cli,
+          value: 'off',
+          options: ['off', ...clis],
+          ...(n === 1 ? { hint: 'Off takes it out. Each backup takes over where the one before it cannot go on.' } : {}),
+        },
+        { group, sub: BACKUPS, label: `${name} model`, key: pair.model, value: 'default', text: true },
+        { group, sub: BACKUPS, label: `${name} effort`, key: pair.effort, value: 'default', options: [...EFFORTS] },
+      ]
+    }),
+  ]
+}
+
 export const CATALOG: Section[] = [
   {
     name: 'Private instructions',
@@ -603,6 +654,15 @@ export const CATALOG: Section[] = [
         hint: 'Applies to every backup above. Asks the primary model now and then whether it answers again. Go back: each agent still on a backup starts again on it once idle, never mid-turn. Tell me: only says so in their chats. Off: never asks.',
       },
     ],
+  },
+  {
+    // which agent and which reviewer a task of a raised priority runs on (engine.ts: a task's chain, its reviewer's chain): per
+    // level, a whole chain of its own or none (Same as Normal), never half of Normal's. Read through Settings.harness and
+    // the level's backups, so the caps, the model lists and the quota switch apply to these models like any other
+    name: 'Models by priority',
+    about:
+      "The models a task's agent and its reviewer run on at a raised priority (shepherdr task priority). A priority with an agent of its own sets a whole chain: that agent, its model and effort, and its own backups, never borrowing Normal's. Same as Normal sets none: its tasks run on Normal's chain, as Agents and How tasks work say. A task's own choice (task add --agent, Start with…) still wins over its priority. Model lists, caps and the quota switch apply to these models as to any other.",
+    rows: LEVEL_ROLES.flatMap((role) => RAISED_LEVELS.flatMap((level) => levelRows(role, level, role === 'task' ? BASE_CHAT_CLIS : BASE_REVIEWERS))),
   },
   {
     // OpenCode's models the menus offer (models.ts scopeModels): this machine's OpenCode, so a machine's own or Everywhere
@@ -938,7 +998,10 @@ const roleKind = (role: PairName, get: (key: string) => string): string | undefi
 export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kind: string) => { pinned: string[]; recent: string[] } = picksOf): Row {
   // a CLI that offers no model (its list is none) is not offered for a new choice, as a model its list leaves out is not: the
   // one the row names already stays, with its words
-  if (r.options && (CHAT_AGENT_KEYS.has(r.key) || isFallback(r.key) || REVIEWER_PICK_KEYS.has(r.key) || REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key)))
+  if (
+    r.options &&
+    (CHAT_AGENT_KEYS.has(r.key) || isFallback(r.key) || REVIEWER_PICK_KEYS.has(r.key) || REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key) || levelKeyOf(r.key)?.what === 'cli')
+  )
     return {
       ...r,
       options: r.options.filter((o) => {
@@ -951,6 +1014,8 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
   if (!own) return r
   const kind = kindOf(get(own.pair.cli))
   const c = kind ? modelsOf(kind) : undefined
+  // a level whose agent is Same as Normal has no chain to pick a model or effort for: it says so, where a backup says off
+  if (!kind && levelKeyOf(own.pair.cli)?.n === 0) return { ...r, value: SAME_AS_NORMAL, fixed: true, text: false, hint: undefined }
   // nothing to choose: a row too, and no hint about what it would follow (there is no CLI to follow it on)
   if (!kind || !c) return { ...r, value: kind ? `${CLI_NAME[kind] ?? kind}'s own` : 'off', fixed: true, text: false, hint: undefined }
   const what = own.what
@@ -1019,6 +1084,11 @@ export function syncAccountLists() {
       else if (isFallback(r.key)) r.options = ['off', ...CHAT_CLIS]
       else if (REVIEWER_PICK_KEYS.has(r.key)) r.options = [...REVIEWERS]
       else if (REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key)) r.options = ['off', ...REVIEWERS]
+      else {
+        // a level's chain: its primary is Same as Normal or a CLI, its backups off or a CLI (a task's agent: a chat CLI; its reviewer: a headless one)
+        const lk = levelKeyOf(r.key)
+        if (lk?.what === 'cli') r.options = [lk.n === 0 ? SAME_AS_NORMAL : 'off', ...(lk.role === 'task' ? CHAT_CLIS : REVIEWERS)]
+      }
     }
   }
 
@@ -1062,6 +1132,10 @@ const levelsOf = (key: string): LevelKind[] => {
 }
 
 type Values = Record<string, string>
+
+/** a value that says Same as Normal, however it was written */
+const isSame = (value: string) => value.trim().toLowerCase() === SAME_AS_NORMAL.toLowerCase()
+
 export interface Stored {
   everywhere: Values
   machine: Values
@@ -1188,7 +1262,10 @@ export class Settings {
     /** what the human is told of a value kept otherwise than written (a model's limit lowered to its provider's) */
     let note: string | undefined
     if (value !== null) {
-      const chat = key === 'task.agent' || key === 'coordinator.agent' || (isFallback(key) && value.trim().toLowerCase() !== 'off')
+      const lk = levelKeyOf(key)
+      // a task's level chain starts chat agents, as its Normal chain does: its CLIs need a chat reader (a level's reviewers are headless)
+      const levelChat = lk?.role === 'task' && lk.what === 'cli' && !isSame(value) && value.trim().toLowerCase() !== 'off'
+      const chat = key === 'task.agent' || key === 'coordinator.agent' || (isFallback(key) && value.trim().toLowerCase() !== 'off') || levelChat
       const err = refuse(key, value) ?? (chat ? chatProblem(kindOf(value) ?? value) : undefined) ?? this.unfit(key, value, l)
       if (err) return { ok: false, error: err }
       const num = numOf(key)
@@ -1213,6 +1290,8 @@ export class Settings {
         const p = parseHostRulesByModel(value)
         value = p.ok ? formatByModel(p.entries) || 'off' : value
       }
+      // a level's agent is kept as Same as Normal, or by its CLI's name; its backups as off, or by their CLI's name
+      else if (lk?.what === 'cli') value = isSame(value) ? SAME_AS_NORMAL : value.trim().toLowerCase() === 'off' ? 'off' : (CLI_NAME[kindOf(value) ?? ''] ?? value)
       // a CLI is kept by its name, however it was written
       else if (isBackupCli(key) && value.trim().toLowerCase() === 'off') value = 'off'
       else if (key.endsWith('.agent') || isBackupCli(key)) value = CLI_NAME[kindOf(value)!]
@@ -1492,11 +1571,11 @@ export class Settings {
 
   /** who set each line of a brief's Settings block that differs from Shepherdr's own default, for a space (none: this
    *  machine): the coordinator for this one task (set), else the most specific level it comes from */
-  setBy(space?: string, set: Values = {}): Partial<Record<Said, SetBy>> {
-    return this.setByAt(space ? { space } : 'machine', set)
+  setBy(space?: string, set: Values = {}, level?: PriorityLevel): Partial<Record<Said, SetBy>> {
+    return this.setByAt(space ? { space } : 'machine', set, level)
   }
 
-  private setByAt(l: Level, set: Values = {}): Partial<Record<Said, SetBy>> {
+  private setByAt(l: Level, set: Values = {}, level?: PriorityLevel): Partial<Record<Said, SetBy>> {
     const by = (...keys: string[]): SetBy | undefined => {
       if (keys.some((k) => k in set)) return 'task'
       const froms = keys
@@ -1505,24 +1584,30 @@ export class Settings {
         .map((p) => p.from)
       return (['space', 'machine', 'all'] as const).find((f) => froms.includes(f))
     }
+    // a raised priority with a chain of its own names the agent and the reviewer: the level they come from is the level of
+    // those keys, and the role's own are no part of it
+    const levelChain = (role: LevelRole) =>
+      this.levelOwnsAt(role, level, l) ? levelPairs(role, level).flatMap((p, n) => (n === 0 || kindOf(this.pick(p.cli, l).value) ? [p.cli, p.model, p.effort] : [])) : undefined
     const all: Record<Said, SetBy | undefined> = {
       review: by('brief.review'),
       // a backup reviewer's three keys mark the line only where the line shows one: with it off, and with Review off,
       // the Reviewer line reads as the plain one
       reviewer: by(
-        'reviewer.agent',
-        'reviewer.model',
-        'reviewer.effort',
-        ...(this.waysAt(l, set).review
-          ? chainNames('reviewer')
-              .filter((n) => kindOf(set[PAIRS[n].cli] ?? this.pick(PAIRS[n].cli, l).value))
-              .flatMap((n) => Object.values(PAIRS[n]))
-          : []),
+        ...(levelChain('reviewer') ?? [
+          'reviewer.agent',
+          'reviewer.model',
+          'reviewer.effort',
+          ...(this.waysAt(l, set).review
+            ? chainNames('reviewer')
+                .filter((n) => kindOf(set[PAIRS[n].cli] ?? this.pick(PAIRS[n].cli, l).value))
+                .flatMap((n) => Object.values(PAIRS[n]))
+            : []),
+        ]),
       ),
       mustFix: by('review.mustFix'),
       rounds: by('review.rounds'),
       merge: by('brief.merge'),
-      agent: by('task.agent', 'task.model', 'task.effort'),
+      agent: by(...(levelChain('task') ?? ['task.agent', 'task.model', 'task.effort'])),
     }
     return Object.fromEntries(Object.entries(all).filter(([, v]) => v)) as Partial<Record<Said, SetBy>>
   }
@@ -1620,12 +1705,58 @@ export class Settings {
   }
 
   /** the CLI, model and effort tasks or coordinators start with, or tasks are reviewed by, for a space (none: this
-   *  machine); nothing for a CLI's own default. A task's or coordinator's harness also carries that CLI's extra flags. */
-  harness(role: 'task' | 'coordinator' | 'reviewer', space?: string): { kind: string; model?: string; effort?: string; flags?: string[] } {
-    return this.harnessAt(role, space ? { space } : 'machine')
+   *  machine); nothing for a CLI's own default. A task's or coordinator's harness also carries that CLI's extra flags.
+   *  `level`: the priority of the task it is for. A level that sets a chain of its own (Models by priority) names it for
+   *  the tasks and the reviewers of that priority; one that sets none (Same as Normal), normal, and the coordinator
+   *  read the role's own keys, as they always did */
+  harness(role: 'task' | 'coordinator' | 'reviewer', space?: string, level?: PriorityLevel): { kind: string; model?: string; effort?: string; flags?: string[] } {
+    return this.harnessAt(role, space ? { space } : 'machine', level)
   }
 
-  private harnessAt(role: 'task' | 'coordinator' | 'reviewer', l: Level) {
+  /** whether a priority level sets a chain of its own for a role at a space (none: this machine): its agent names a CLI. One
+   *  that is Same as Normal sets none, and its tasks read Normal's keys, backups included */
+  levelOwns(role: LevelRole, level: PriorityLevel | undefined, space?: string): boolean {
+    return this.levelOwnsAt(role, level, space ? { space } : 'machine')
+  }
+
+  private levelOwnsAt(role: LevelRole, level: PriorityLevel | undefined, l: Level): level is RaisedLevel {
+    const raised = raisedLevelOf(level)
+    return !!raised && !!kindOf(this.pick(levelPair(role, raised, 0).cli, l).value)
+  }
+
+  /** the backups of a level's chain for a role that are on, in turn, each with the model and effort it starts on */
+  private levelBackupsAt(role: LevelRole, level: RaisedLevel, l: Level): { kind: string; model?: string; effort?: string }[] {
+    return levelPairs(role, level)
+      .slice(1)
+      .flatMap((pair) => {
+        const kind = kindOf(this.pick(pair.cli, l).value)
+        return kind ? [{ kind, ...this.modelIn(pair, kind, l) }] : []
+      })
+  }
+
+  /** a pair of keys' model and effort as its CLI takes them, for a space (none: this machine), reading `get` (the values a
+   *  task keeps for itself first, as backupsFor passes them): a backup of a level's chain, whose pair is not one of PAIRS' names */
+  pairModel(pair: { cli: string; model: string; effort: string }, kind: string, space?: string, get?: (key: string) => string): { model?: string; effort?: string } {
+    const l: Level = space ? { space } : 'machine'
+    return this.modelIn(pair, kind, l, get ?? ((key: string) => this.pick(key, l).value))
+  }
+
+  /** a level's chain for a role, read as a task of that level at a space reads it: its backups, in turn (the primary is
+   *  harness); none while the level sets no chain of its own */
+  levelBackups(role: LevelRole, level: PriorityLevel | undefined, space?: string): { kind: string; model?: string; effort?: string }[] {
+    const l: Level = space ? { space } : 'machine'
+    return this.levelOwnsAt(role, level, l) ? this.levelBackupsAt(role, level, l) : []
+  }
+
+  private harnessAt(role: 'task' | 'coordinator' | 'reviewer', l: Level, level?: PriorityLevel) {
+    // a raised priority with a chain of its own: its primary is the level's, with that CLI's extra flags as a task's have them
+    if (role !== 'coordinator' && this.levelOwnsAt(role, level, l)) {
+      const pair = levelPair(role, level, 0)
+      // levelOwnsAt has just read it: a CLI
+      const own = kindOf(this.pick(pair.cli, l).value) as string
+      const extra = role === 'task' ? this.flagsAt(own, l) : []
+      return { kind: own, ...this.modelIn(pair, own, l), ...(extra.length ? { flags: extra } : {}) }
+    }
     const kind = this.kindOf(role, l)!
     // no flags slot on a harness that has none: an older record, a test's exact object and a restart's words stay as
     // they were, while a space's flag row still reaches the launch through the one field it fills.
@@ -1686,11 +1817,14 @@ export class Settings {
 
   /** the backup reviewers, in turn (the chain's ones that are on), for a space (none: this machine), with what the
    *  coordinator set for this task first */
-  reviewerBackups(space?: string, set: Values = {}): { kind: string; model?: string; effort?: string }[] {
-    return this.reviewerBackupsAt(space ? { space } : 'machine', set)
+  reviewerBackups(space?: string, set: Values = {}, level?: PriorityLevel): { kind: string; model?: string; effort?: string }[] {
+    return this.reviewerBackupsAt(space ? { space } : 'machine', set, level)
   }
 
-  private reviewerBackupsAt(l: Level, set: Values = {}): { kind: string; model?: string; effort?: string }[] {
+  private reviewerBackupsAt(l: Level, set: Values = {}, level?: PriorityLevel): { kind: string; model?: string; effort?: string }[] {
+    // a level with a chain of its own has its own backups only, never Normal's; a backup reviewer this one task keeps for
+    // itself (task add --set reviewer.fallback…) is its own choice, which wins over its priority
+    if (this.levelOwnsAt('reviewer', level, l) && !Object.keys(set).some((k) => k.startsWith('reviewer.fallback'))) return this.levelBackupsAt('reviewer', level, l)
     const get = (key: string) => set[key] ?? this.pick(key, l).value
     return chainNames('reviewer').flatMap((n) => {
       const kind = kindOf(get(PAIRS[n].cli))
@@ -1796,7 +1930,7 @@ export class Settings {
       // a chain's 2nd to 10th backups only once they are on: the rest say nothing
       CATALOG.filter((s) => !!(s.told || s.prompt) === told).flatMap((s) =>
         s.rows
-          .filter((r) => r.key !== 'alerts' && !(r.chain && r.chain.n > 1 && !kindOf(this.readAt(extraPair(r.chain.of as Chain, r.chain.n).cli, l).value)))
+          .filter((r) => r.key !== 'alerts' && !(r.chain && r.chain.n > 1 && !kindOf(this.readAt(extraPair(r.chain.of as Chain, r.chain.n).cli, l).value)) && !this.levelSilent(r.key, l))
           .map((r) => {
             const p = this.readAt(r.key, l)
             // a backup's own key at default reads the tasks' pair's, which the line says
@@ -1807,6 +1941,15 @@ export class Settings {
           }),
       )
     return `What agents are told (private launch instructions and new briefs):\n${keys(true).join('\n')}\n\nHow Shepherdr runs:\n${keys(false).join('\n')}`
+  }
+
+  /** a level's key that says nothing now, so shepherdr show leaves it out: every key of its chain but the agent while that is
+   *  Same as Normal (nothing of it is read), and a 2nd to 5th backup until it is on */
+  private levelSilent(key: string, l: Level): boolean {
+    const lk = levelKeyOf(key)
+    if (!lk || (lk.n === 0 && lk.what === 'cli')) return false
+    if (!this.levelOwnsAt(lk.role, lk.level, l)) return true
+    return lk.n > 1 && !kindOf(this.pick(levelPair(lk.role, lk.level, lk.n).cli, l).value)
   }
 
   /** a trigger setting in plain words, on a line after its value; nothing for the others */
@@ -2019,6 +2162,14 @@ export function refuse(key: string, value: string): string | undefined {
   if (key.endsWith('.instructions') && (value.length > 16000 || value.includes('\0'))) return 'Use at most 16,000 characters, without null characters. Keep secrets in Secrets.'
   const cli = key === 'task.agent' || key === 'coordinator.agent' || (isFallback(key) && value.trim().toLowerCase() !== 'off')
   if (cli && !kindOf(value)) return `${value} is not an agent herdr can start.`
+  // a level's chain: its primary is Same as Normal or a CLI, its backups off or a CLI (a task's: one herdr can start, a reviewer's: one Shepherdr runs headless)
+  const level = levelKeyOf(key)
+  if (level?.what === 'cli') {
+    const free = level.n === 0 ? isSame(value) : value.trim().toLowerCase() === 'off'
+    const none = level.n === 0 ? SAME_AS_NORMAL : 'off'
+    if (!free && level.role === 'task' && !kindOf(value)) return `${value} is not an agent herdr can start. Pick ${none} or one of: ${CHAT_CLIS.join(' · ')}.`
+    if (!free && level.role === 'reviewer' && !REVIEWERS.includes(CLI_NAME[kindOf(value) ?? ''] ?? '')) return `Pick one of: ${none} · ${REVIEWERS.join(' · ')}.`
+  }
   if (key === 'reviewer.agent' && !REVIEWERS.includes(CLI_NAME[kindOf(value) ?? ''] ?? '')) return `Pick one of: ${REVIEWERS.join(' · ')}.`
   // a backup reviewer: one of the reviewer CLIs, or off (there is none)
   if (REVIEWER_BACKUP_KEYS.includes(key) && value.trim().toLowerCase() !== 'off' && !REVIEWERS.includes(CLI_NAME[kindOf(value) ?? ''] ?? '')) return `Pick one of: off · ${REVIEWERS.join(' · ')}.`
@@ -2081,7 +2232,7 @@ export function refuse(key: string, value: string): string | undefined {
   // an effort word is checked against the levels its model takes (unfit): OpenCode's variants are its own lowercase words
   // (thinking, none…), not LEVELS, so only a word that is not lowercase is refused here
   const variant = pairOfKey(key)?.what === 'effort' && value === value.trim().toLowerCase()
-  if (options && !cli && key !== 'reviewer.agent' && !isBackupCli(key) && key !== 'alerts' && key !== 'dictate.language' && !variant && !options.includes(value))
+  if (options && !cli && level?.what !== 'cli' && key !== 'reviewer.agent' && !isBackupCli(key) && key !== 'alerts' && key !== 'dictate.language' && !variant && !options.includes(value))
     return `Pick one of: ${options.join(' · ')}.`
   return undefined
 }

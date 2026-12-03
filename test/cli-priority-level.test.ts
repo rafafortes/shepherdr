@@ -61,13 +61,14 @@ describe('task priority <id> <level>', () => {
     const id = await add('Plain')
     const high = await cli(['task', 'priority', id, 'high'])
     expect(high.code).toBe(0)
-    expect(high.out.trim()).toBe(`${id}'s priority is high now (it was normal).`)
+    // a task that has not started says what it will run on: Settings name no chain for the level, so it is Normal's
+    expect(high.out.trim()).toBe(`${id}'s priority is high now (it was normal). It will run on Claude Code and its reviewer will be Codex.`)
     expect(task(id).priorityLevel).toBe('high')
     expect(task(id).priorityLog).toEqual([{ at: expect.any(Number), by: 'the human', from: 'normal', to: 'high' }])
     // the level is a key of its own: the older mark is untouched, and a level is written in any case
     expect(task(id).priority).toBeUndefined()
     expect((await cli(['task', 'priority', id, 'HIGH'])).out.trim()).toBe(`${id}'s priority is high already.`)
-    expect((await cli(['task', 'priority', id, 'normal'])).out.trim()).toBe(`${id}'s priority is normal now (it was high).`)
+    expect((await cli(['task', 'priority', id, 'normal'])).out.trim()).toStartWith(`${id}'s priority is normal now (it was high).`)
     expect(task(id)).not.toHaveProperty('priorityLevel')
     expect((await cli(['task', 'priority', id, 'normal'])).out.trim()).toBe(`${id}'s priority is normal already.`)
   })
@@ -78,8 +79,8 @@ describe('task priority <id> <level>', () => {
     const id = await add('Second', '--after', after)
     const crit = (await cli(['task', 'priority', id, 'critical'])).out.trim()
     expect(crit).toStartWith(`${id}'s priority is critical now (it was normal). Critical is first in line as well: it starts at the next free slot, past the machine's load`)
-    expect(crit).toEndWith(`once ${after} is done.`)
-    expect((await cli(['task', 'priority', id, 'high'])).out.trim()).toBe(`${id}'s priority is high now (it was critical). It is back in line by its age.`)
+    expect(crit).toContain(`once ${after} is done. It will run on Claude Code`)
+    expect((await cli(['task', 'priority', id, 'high'])).out.trim()).toStartWith(`${id}'s priority is high now (it was critical). It is back in line by its age. It will run on`)
     // marked first in line too: the level never takes the mark away
     await cli(['task', 'priority', id])
     await cli(['task', 'priority', id, 'critical'])
@@ -164,7 +165,7 @@ describe('task priority <id> <level>', () => {
     const { cli, add, task } = await space('lvl-now')
     const id = await add('Plain')
     const r = await cli(['task', 'priority', id, 'high', '--now'])
-    expect(r.out.trim()).toBe(`${id}'s priority is high now (it was normal). --now has nothing to move yet: a priority changes no model.`)
+    expect(r.out.trim()).toBe(`${id}'s priority is high now (it was normal). It will run on Claude Code and its reviewer will be Codex. --now has no running agent to move: it has not started.`)
     // before the level, a bare --now does not eat it as its value
     expect((await cli(['task', 'priority', id, '--now', 'critical'])).out).toContain(`${id}'s priority is critical now (it was high).`)
     expect(Object.keys(task(id)).filter((k) => /now/i.test(k))).toEqual([])
@@ -271,8 +272,8 @@ describe('what task show and task list say', () => {
     expect(json).toMatchObject({ id, desc: expect.any(String), status: expect.any(String), priorityLevel: 'critical' })
     expect(json.priorityLog.map((c: { from: string; to: string }) => `${c.from}>${c.to}`)).toEqual(['normal>high', 'high>critical', 'critical>high', 'high>critical'])
     expect(json.priorityLog[0]).toMatchObject({ by: 'lvl-show coordinator', why: 'a customer waits', at: expect.any(Number) })
-    // the brief a started agent reads is not rewritten by a later change
-    expect(readBrief(task(id).desc)?.lines.map((l) => l.label)).not.toContain('Priority')
+    // a task that has not started has its brief's Priority line written again at each change, with who set it (and why)
+    expect(readBrief(task(id).desc)?.lines.find((l) => l.label === 'Priority')?.text).toStartWith('critical, set by the human')
   })
 
   test('list --json gains priorityLevel for the tasks that are not normal, and keeps its other fields; the text list is as it was', async () => {

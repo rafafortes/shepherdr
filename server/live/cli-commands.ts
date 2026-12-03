@@ -12,7 +12,7 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
-import { firstInLine, PRIORITY_LEVELS, type PriorityLevel } from '../../shared/priority.ts'
+import { firstInLine, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, raisedLevelOf } from '../../shared/priority.ts'
 import { placeOrder } from '../../shared/space-order.ts'
 import { type Action, type Alert, doneNewestFirst, type ModelRanking, type Peer, type Place, type RankingQuery, type RestartInfo, ROW_MAX, STATUS_MAX, type TaskRating } from '../../shared/types.ts'
 import { clockWords, startsWords, whenFrom } from '../../shared/when.ts'
@@ -33,7 +33,7 @@ import type { Chats } from './chats.ts'
 import { accountIds } from './cli-accounts.ts'
 import { HELD_NAMED, HOME_NO_PLACE, minutesOf, statusLine } from './cli-shared.ts'
 import { swallowedReport } from './debug.ts'
-import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
+import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type LevelRuns, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
 import { validateBase } from './engine/git.ts'
 import { clockOf, HOLD_DEFAULT, HOLD_MAX } from './engine/line-hold.ts'
 import type { LineView } from './engine/merge.ts'
@@ -947,7 +947,10 @@ export class CliCommands {
         if (EXECUTABLE_KEYS.has(a1) && !ctx.local) throw new Error('Set it in Settings: a command here can only be changed from the Settings page.')
         const waiting = p.flags.has('apply-waiting')
         if (waiting && a0 === 'set' && a1.startsWith('advisor.')) throw new Error(`${ADVISOR_AT_ONCE} Set it without --apply-waiting.`)
-        if (waiting && (a0 !== 'set' || !waitingKind(a1))) throw new Error('--apply-waiting goes with shepherdr set task.agent, task.model, task.effort, a reviewer.* or a backup key (task.fallback…)')
+        if (waiting && (a0 !== 'set' || !waitingKind(a1)))
+          throw new Error(
+            '--apply-waiting goes with shepherdr set task.agent, task.model, task.effort, a reviewer.* or a backup key (task.fallback…), or the same keys of a priority (task.high.model…)',
+          )
         // Everywhere unless it says --machine (this machine's own) or --space NAME (that space's own)
         const named = one(p, 'space')
         const pr = named ? (this.places.find(named)?.id === placeId.home() ? '~' : this.projectFor(p, ctx).name) : undefined
@@ -1496,10 +1499,12 @@ export class CliCommands {
       const within = one(p, 'in')
       const when = at !== undefined || within !== undefined ? whenFrom(at, within, this.settings.zone()) : undefined
       const after = p.opts.after ?? []
-      const agent = harnessOf(p, this.settings)
+      // a task added at a priority reads that priority's chain where Settings name one (Models by priority)
+      const reads: Reads = raisedLevelOf(level) ? { space: pr.name, level } : {}
+      const agent = harnessOf(p, this.settings, reads)
       // --flags (or --set flags=) is checked against the CLI this task will actually run, once, here
-      const flags = flagsOf(p, this.settings, pr.name)
-      const reviewer = reviewerOf(p, this.settings)
+      const flags = flagsOf(p, this.settings, pr.name, reads.level)
+      const reviewer = reviewerOf(p, this.settings, reads)
       // --pr: an open pull request this task takes. Resolved here, before the task and its worktree exist, so a wrong
       // number, a fork, another repo or base, or another task's pull request is refused before anything is pushed.
       const taken = one(p, 'pr') ? await this.engine.prToTake(pr.name, one(p, 'pr')!, one(p, 'base') ?? pr.base) : undefined
@@ -1628,7 +1633,7 @@ export class CliCommands {
         // --pr on a waiting task takes an open pull request before its worktree is made
         if (p.flags.has('pr')) throw new Error('--pr needs a pull request number, or "" to let go')
         if (one(p, 'pr') !== undefined) await this.engine.takePr(t.id, one(p, 'pr')!)
-        const on = harnessOf(p, this.settings)
+        const on = harnessOf(p, this.settings, raisedLevelOf(t.priorityLevel) ? { space: this.places.space(t.project)?.name, level: priorityLevelOf(t.priorityLevel) } : {})
         const r = await this.engine.startNow(t.id, on.kind ? (on as Harness) : undefined)
         this.emit('snapshot')
         return r.held
@@ -1656,13 +1661,18 @@ export class CliCommands {
                   ? ` It stays first in line, as it was marked: shepherdr task priority ${t.id} off puts it back in line by its age.`
                   : ' It is back in line by its age.'
                 : ''
-          // a priority moves no model yet: a running agent stays on what it runs on, so there is nothing for --now to move
-          const now = p.flags.has('now') ? ' --now has nothing to move yet: a priority changes no model.' : ''
-          return `${t.id}'s priority is ${level} now (it was ${r.from}).${tail}${now}`
+          // what the task runs on now, or that its agent stays: a waiting task takes its priority's agent and reviewer, a started
+          // one keeps its agent and has the new reviewer from its next round
+          // --now is for a running agent, which nothing moves yet: it keeps what it runs on
+          const now = p.flags.has('now') ? (r.runs.waiting ? ' --now has no running agent to move: it has not started.' : ' --now does not move a running agent yet: it stays on what it runs on.') : ''
+          return `${t.id}'s priority is ${level} now (it was ${r.from}).${tail} ${levelRunsWords(r.runs)}${now}`
         }
-        if (rest[1] !== undefined && !/^(off|no|none)$/i.test(rest[1]))
+        // the bare form: first in line. `on` and `yes` say so in words (a coordinator that reads "on" for a switch); `off`,
+        // `no` and `none` put it back in line by its age; any other word is refused
+        const marks = /^(on|yes)$/i.test(rest[1] ?? '')
+        if (rest[1] !== undefined && !marks && !/^(off|no|none)$/i.test(rest[1]))
           throw new Error(`shepherdr task priority <id> [off], or shepherdr task priority <id> <${PRIORITY_LEVELS.join('|')}> [--why "<the reason>"]: not "${rest[1]}"`)
-        const off = rest[1] !== undefined
+        const off = rest[1] !== undefined && !marks
         this.engine.setPriority(t.id, !off)
         this.emit('snapshot')
         // a critical task stays first in line: the mark and the level are two things
@@ -1904,16 +1914,16 @@ function automationSet(p: Parsed, local?: boolean): Record<string, string> {
 /** task add's --flags (or --set flags=): extra flags for this one task's agent CLI. Validated here, at set time,
  *  against the CLI it will run (an explicit --agent, else the space's task agent). "none" means no flags; an empty
  *  value or "default" leaves the space's Settings row to apply. */
-function flagsOf(p: Parsed, settings: Settings, space?: string): string[] | undefined {
+function flagsOf(p: Parsed, settings: Settings, space?: string, level?: PriorityLevel): string[] | undefined {
   const given = one(p, 'flags')
   if (given === undefined) return undefined
   const v = given.trim()
   if (!v || /^default$/i.test(v)) return undefined
   if (/^none$/i.test(v)) return []
   const cli = one(p, 'agent')
-  // validate against the CLI this task will really run: its own --agent, else the TARGET space's task agent. A
-  // machine-level lookup would check a Claude flag for a space that runs Codex (SHEP-266)
-  const kind = cli === undefined ? settings.harness('task', space).kind : (kindOf(cli) ?? cli)
+  // validate against the CLI this task will really run: its own --agent, else the TARGET space's task agent (its priority's,
+  // where that sets a chain of its own). A machine-level lookup would check a Claude flag for a space that runs Codex (SHEP-266)
+  const kind = cli === undefined ? settings.harness('task', space, level).kind : (kindOf(cli) ?? cli)
   try {
     return parseFlags(kind, v)
   } catch (e) {
@@ -1921,8 +1931,12 @@ function flagsOf(p: Parsed, settings: Settings, space?: string): string[] | unde
   }
 }
 
+/** where a task's own flags are checked against Settings: a task of a priority with a chain of its own is checked against its
+ *  space's and its priority's keys, any other against the machine's, as it always was */
+type Reads = { space?: string; level?: PriorityLevel }
+
 /** task add's --agent, --model and --effort: what it sets for this one task, refused when it makes no sense */
-function harnessOf(p: Parsed, settings: Settings): { kind?: string; model?: string; effort?: string; flags?: string[] } {
+function harnessOf(p: Parsed, settings: Settings, at: Reads = {}): { kind?: string; model?: string; effort?: string; flags?: string[] } {
   const cli = one(p, 'agent')
   const kind = cli === undefined ? undefined : kindOf(cli)
   if (cli !== undefined && !kind) throw new Error(`No CLI called ${cli}; herdr starts ${CLIS.join(', ')}`)
@@ -1930,17 +1944,17 @@ function harnessOf(p: Parsed, settings: Settings): { kind?: string; model?: stri
     const problem = harnessProblem({ kind })
     if (problem) throw new Error(problem)
   }
-  const h = settings.harness('task')
+  const h = settings.harness('task', at.space, at.level)
   return { ...(kind ? { kind } : {}), ...fit(p, '', kind ?? h.kind, kind && kind !== h.kind ? undefined : h.model) }
 }
 
 /** task add's --reviewer, --reviewer-model and --reviewer-effort: who reviews this one task's change, refused when it
  *  makes no sense */
-function reviewerOf(p: Parsed, settings: Settings): { kind?: string; model?: string; effort?: string } {
+function reviewerOf(p: Parsed, settings: Settings, at: Reads = {}): { kind?: string; model?: string; effort?: string } {
   const cli = one(p, 'reviewer')
   if (cli !== undefined && refuse('reviewer.agent', cli)) throw new Error(`--reviewer ${cli}: ${refuse('reviewer.agent', cli)}`)
   const kind = cli === undefined ? undefined : kindOf(cli)
-  const h = settings.harness('reviewer')
+  const h = settings.harness('reviewer', at.space, at.level)
   return { ...(kind ? { kind } : {}), ...fit(p, 'reviewer-', kind ?? h.kind, kind && kind !== h.kind ? undefined : h.model) }
 }
 
@@ -2019,6 +2033,21 @@ function rankingTable(ranking: ModelRanking): string {
 const WEIGHT_WORDS = (ranking: ModelRanking) => (['delivery', 'quality', 'gate', 'stability', 'efficiency'] as const).map((k) => `${k} ${ranking.weights[k]}`).join(', ')
 
 /** a priority level a command names (task add --priority=high): normal, high or critical, never a guess from another word */
+/** what a priority change did to what the task runs on, in a sentence: a waiting task's agent and reviewer follow its new
+ *  priority (a chosen agent stays), a started one keeps its agent and is reviewed by the new reviewer from its next round */
+export function levelRunsWords(runs: LevelRuns): string {
+  const on = (h: Harness) => harnessWords(fitHarness(h))
+  const agent = runs.waiting
+    ? runs.agentChosen
+      ? `Its agent stays on what task add or Start with… chose${runs.agent ? ` (${on(runs.agent)})` : ''}`
+      : runs.agent
+        ? `It will run on ${on(runs.agent)}${runs.unbuilt ? ', read again when it starts' : ''}`
+        : 'Its agent is chosen when it starts'
+    : `Its agent stays on what it runs on${runs.agent ? ` (${on(runs.agent)})` : ''}`
+  const review = runs.reviewer ? `${runs.waiting ? ' and its reviewer will be' : '; its reviewer is'} ${on(runs.reviewer)}${runs.waiting ? '' : ' from its next review round'}` : ''
+  return `${agent}${review}.`
+}
+
 function levelArg(word: string): PriorityLevel {
   const level = word.trim().toLowerCase()
   if (!PRIORITY_LEVELS.includes(level as PriorityLevel)) throw new Error(`--priority=${word} is not a priority: normal, high or critical (--priority alone puts the task first in line)`)

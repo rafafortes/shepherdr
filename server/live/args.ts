@@ -24,7 +24,7 @@ const FLAGS = new Set([
   'all',
   'yes',
   'priority',
-  // task priority <id> <level> --now: bare, so the word after it is never taken for its value (it moves nothing yet)
+  // task priority <id> <level> --now: bare, so the word after it is never taken for its value
   'now',
   'apply-waiting',
   'limits',
@@ -144,7 +144,9 @@ export const TOPIC = {
                                                  --priority alone puts it first in line (task priority, below);
                                                  --priority=high or --priority=critical gives it that priority level
                                                  (normal otherwise), and --why says why: it shows in task show and in the
-                                                 brief's Settings block.
+                                                 brief's Settings block. Where Settings → Models by priority name models
+                                                 for that level, its agent and reviewer run on them (--agent, --reviewer
+                                                 and the like still win); a level that names none follows Normal.
                                                  --agent, --model and --effort pick the CLI (claude, codex, pi, …),
                                                  model and effort for this task instead of Settings': only what
                                                  that CLI and model take (shepherdr models), or default.
@@ -218,16 +220,21 @@ export const TOPIC = {
                                                  its worker for this task alone; --pr N takes an open pull request on its worktree's branch, checked before it starts
   shepherdr task priority <id> [off]             first in line: ahead of the other held tasks and past the machine's
                                                  load, pressure and spacing, within its slots (for a fix of a red main
-                                                 or merge gate); off: back in line by its age. task add --priority
-                                                 marks a new one so
-  shepherdr task priority <id> <normal|high|critical> [--why "<reason>"]
+                                                 or merge gate); off: back in line by its age (on and yes mean the bare
+                                                 form). task add --priority marks a new one so
+  shepherdr task priority <id> <normal|high|critical> [--why "<reason>"] [--now]
                                                  the task's priority level, normal unless set. A coordinator says why
                                                  (--why is required; the human is never asked), and the change is
-                                                 logged with who made it. Critical is first in line as well; apart
-                                                 from that a level changes nothing yet (no order, no model, no running
-                                                 agent). A task's agent never sets one. task show says the level and
-                                                 its log; task list --json gives priorityLevel for the tasks that are
-                                                 not normal
+                                                 logged with who made it. Critical is first in line as well. The level
+                                                 picks the models: where Settings → Models by priority (task.high.agent,
+                                                 reviewer.critical.model…) name a chain for it, a task that has not
+                                                 started takes that agent and reviewer now (what task add or Start
+                                                 with… chose stays), and one that has started keeps its agent and is
+                                                 reviewed by the new reviewer from its next review round; a level that
+                                                 names none follows Normal. The answer says what it runs on. --now is
+                                                 for a running agent, which nothing moves yet. A task's agent never
+                                                 sets one. task show says the level and its log; the JSON of task list
+                                                 gives priorityLevel for the tasks that are not normal
   shepherdr task park [<id> …] [--yes]           the waiting tasks (queued after others, or held for room) that hold
                                                  an agent and a worktree from before a waiting task got none, and
                                                  which keep theirs (work in them, your words to them, an agent at
@@ -436,7 +443,8 @@ export const TOPIC = {
                                                  models.maxAtOnce is a list, provider=N or model=N, comma-separated:
                                                  "pi.spark=4, claude/claude-opus-5-5=2" (this machine or Everywhere).
                                                  --apply-waiting (task.agent, task.model, task.effort, a reviewer.*
-                                                 or a backup key, task.fallback…): the waiting tasks it reaches (of
+                                                 or a backup key, task.fallback…; a priority's own keys, task.high.model…,
+                                                 reach only the waiting tasks of that priority): the waiting tasks it reaches (of
                                                  that space; else of each space of this machine that doesn't set it
                                                  itself) start on what Settings name now, as Start with… gives each
                                                  (a reviewer: their brief names it, and each one's agent hears it at

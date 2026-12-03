@@ -3,8 +3,13 @@
 // task.effort) change the CLI a waiting task starts on; a reviewer's (reviewer.*, the backup reviewers' keys too) change
 // the reviewer its brief's Settings block names; a task's backups (task.fallback…, backup.*) are read from Settings when
 // a task starts or falls back, so a waiting task with backups of its own (task add --set) is the one that takes them.
+// A priority level's keys (Settings → Models by priority) reach the waiting tasks of that level alone, the same way: its task
+// chain's agent keys the CLI a waiting task of that level starts on, its backups the backups it falls back on, its reviewer
+// chain the reviewer its brief names (shared/priority-keys.ts).
 // The advisor's applies at once: each question is advised with the advisor Settings name when it is asked, so no
 // waiting task has anything to take.
+
+import { levelKeyOf } from './priority-keys.ts'
 
 /** the backups of a role's chain after its first, by number: Backup 2 to Backup 10, each with three keys of its own
  *  (`<role>.fallback<n>`, `<role>.fallback<n>Model`, `<role>.fallback<n>Effort`). The one place that says how long a chain may be:
@@ -39,6 +44,9 @@ export function waitingKind(key: string): WaitingKind | undefined {
   if (TASK_AGENT_KEYS.includes(key)) return 'agent'
   if (REVIEWER_KEYS.includes(key)) return 'reviewer'
   if (BACKUP_KEYS.includes(key)) return 'backup'
+  // a level's own: the same three kinds, for its tasks alone (a level's keys stay out of the lists above, which are Normal's)
+  const level = levelKeyOf(key)
+  if (level) return level.role === 'reviewer' ? 'reviewer' : level.n === 0 ? 'agent' : 'backup'
   return undefined
 }
 

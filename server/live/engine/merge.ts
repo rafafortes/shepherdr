@@ -12,6 +12,7 @@
 // status, reviews) and hands this module what it reads of it (MergeHost), so a change to merge rules touches one file.
 import { existsSync } from '../mfs.ts'
 import { hidden, type Agents } from '../agents.ts'
+import { priorityLevelOf } from '../../../shared/priority.ts'
 import { prNewsLine, splitBrief } from '../prompts.ts'
 import { placeId, type Places, type Space } from '../places.ts'
 import { CLI_NAME, type Settings } from '../settings.ts'
@@ -245,7 +246,7 @@ export class MergeRunner {
    *  it lives with the task in Shepherdr too. Between the marks, so a later ready rewrites only this part and keeps
    *  a person's words around it; the title is touched only when the pull request opens, so a hand-edited one is left alone. */
   private prBody(t: TaskRec) {
-    const kind = this.e.agents.record(this.e.key(t))?.kind ?? t.agent?.kind ?? this.e.settings.harness('task', this.e.nameOf(t)).kind
+    const kind = this.e.agents.record(this.e.key(t))?.kind ?? t.agent?.kind ?? this.e.settings.harness('task', this.e.nameOf(t), priorityLevelOf(t.priorityLevel)).kind
     // the coordinator's words, not the default way of working Shepherdr ended the brief with
     const brief = (splitBrief(t.desc)[0] || t.title).trim()
     const gist = brief.length > 700 ? `${brief.slice(0, 700).replace(/\s+\S*$/, '')} …` : brief

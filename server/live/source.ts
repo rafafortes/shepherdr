@@ -14,7 +14,8 @@ import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
 import { providerOfKey } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
-import { firstInLine } from '../../shared/priority.ts'
+import { firstInLine, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
+import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
 import {
   type Action,
   type ActivityAnswer,
@@ -470,16 +471,21 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.engine.noteTookOver = (t, ran, to, why) => {
       const space = this.places.space(t.project)?.name
       if (!space) return
-      const primary = this.settings.harness('task', space)
+      // a task of a priority with a chain of its own has that chain's primary (and its own outage: its priority's)
+      const level = this.chainLevelOf(t)
+      const primary = this.settings.harness('task', space, level)
       // only a role whose agent ran the harness Settings name: one of its own (`task add --agent …`) that ran out is no
       // primary coming back — a restart would take it to Settings' pair, not to what it ran
       // a backup that went in is no model out: a new task may start, and one this outage took back may come back again
-      if (sameHarness(ran, primary)) this.returns.note({ role: 'task', space, primary, to, why, at: Date.now() }, { key: `${t.id}/Agent`, allOut: false, resetAt: this.resetOfTakeover(why, primary) })
+      if (sameHarness(ran, primary))
+        this.returns.note({ role: 'task', space, primary, to, why, at: Date.now(), ...(level ? { level } : {}) }, { key: `${t.id}/Agent`, allOut: false, resetAt: this.resetOfTakeover(why, primary) })
     }
     // a task cut off for good waits for the human: started again once its provider answers (return.ts)
     this.engine.noteStuck = (t, ran, why) => {
       const space = this.places.space(t.project)?.name
-      if (space !== undefined) this.noteStuck('task', space, ran, why, this.engine.backupHarnesses('task', space, t.set), `${t.id}/Agent`)
+      if (space === undefined) return
+      const level = this.chainLevelOf(t)
+      this.noteStuck('task', space, ran, why, this.engine.backupHarnesses('task', space, t.set, level), `${t.id}/Agent`, level)
     }
     // a space whose models all ran out starts no task (each would be cut off too), and its cut-off tasks go back to
     // work before a new one takes a slot
@@ -2400,8 +2406,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     if (key === 'tasks.archiveAfter') this.engine.autoArchive()
     // a limit that changed may free a held task (or hold one): the held ones are looked at again
     if (key.startsWith('machine.') || key.startsWith('quota.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
-    // an agent's CLI, model or effort: the restart hint of the chats open now, and the way back re-reads what Settings name
-    if (/^(task|coordinator)\.(agent|model|effort)$/.test(key)) {
+    // an agent's CLI, model or effort (a priority's task primary too: task.high.model…): the restart hint of the chats open
+    // now, and the way back re-reads what Settings name
+    const level = levelKeyOf(key)
+    if (/^(task|coordinator)\.(agent|model|effort)$/.test(key) || (level?.role === 'task' && level.n === 0)) {
       this.reconcileReturns()
       this.refreshGoingBack()
       this.engine.release()
@@ -2465,7 +2473,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private applyWaiting(key: string, level: Level, dry = false): Retune {
     const scope = typeof level === 'object' ? { space: level.space } : { key }
     const kind = waitingKind(key)
-    const r = kind === 'reviewer' ? this.engine.retuneReviewers(scope, dry) : kind === 'backup' ? this.engine.retuneBackups(scope, dry) : this.engine.retuneWaiting(scope, dry)
+    // a priority's own keys (task.high.model…) reach only the waiting tasks of that priority
+    const raised = levelKeyOf(key)?.level
+    const r = kind === 'reviewer' ? this.engine.retuneReviewers(scope, dry, raised) : kind === 'backup' ? this.engine.retuneBackups(scope, dry, raised) : this.engine.retuneWaiting(scope, dry, raised)
     if (!dry && r.changed) this.emit('snapshot')
     return r
   }
@@ -2664,7 +2674,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       .filter(
         (o) =>
           providerOf(keyOf(o.primary.kind, o.primary.model)) === provider &&
-          !(o.back === undefined && o.role !== 'reviewer' && !sameModel(o.primary, this.settings.harness(o.role, o.space || undefined))),
+          !(o.back === undefined && o.role !== 'reviewer' && !sameModel(o.primary, this.settings.harness(o.role, o.space || undefined, o.level))),
       )
     // a probe that answered is as much an answer as a full way back, even when the run-out had a reset time: the
     // provider answered now, so the reset it promised no longer holds new starts off it
@@ -2734,7 +2744,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       if (!t.onBackup || t.held || ended(t) || t.stopped || t.paused || t.archived || !t.worktree) continue
       const space = this.places.space(t.project)?.name
       if (space === undefined || returnMode(this.settings.get('backup.watchReturn', space)) !== 'go back' || !this.idleForBack(`${t.id}/Agent`)) continue
-      const primary = t.agent ?? this.settings.harness('task', space)
+      // a task of a priority with a chain of its own goes back to that chain's primary
+      const primary = t.agent ?? this.settings.harness('task', space, this.chainLevelOf(t))
       const c = this.engine.decide(space, this.engine.chainOptions([{ h: primary }]), t.id, extra, undefined, 'strict')
       if ('wait' in c) continue
       extra.push({ key: keyOf(primary.kind, primary.model), space, role: 'task', id: t.id })
@@ -2807,18 +2818,26 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       .map((t) => `${t.id} ${t.title}`)
   }
 
+  /** the priority whose own chain a task's agent reads (Settings → Models by priority): none for Normal's chain, and for a
+   *  priority that sets none and so follows it. The way back keeps an outage per chain: one task's primary is its priority's */
+  private chainLevelOf(t: TaskRec): RaisedLevel | undefined {
+    return raisedLevelOf(this.engine.chainLevel(t, 'task'))
+  }
+
   /** a coordinator (its place id) or a task's agent (ID/Agent) restarted: its role and space, what it runs on, what
-   *  Settings say for it now and what Settings said when it last started on them */
+   *  Settings say for it now (a task's: its priority's chain where it has one) and what Settings said when it last
+   *  started on them */
   private restartable(key: string) {
     const t = key.includes('/') ? this.engine.task(key.split('/')[0]) : undefined
     if (key.includes('/') && !t) throw new Error('No such task.')
     if (!t && !this.places.coordinator(key)) throw new Error('No such place.')
     const role = t ? ('task' as const) : ('coordinator' as const)
     const space = t ? this.places.space(t.project)?.name : this.spaceKey(key)
-    const want = this.settings.harness(role, space)
+    const level = t ? this.chainLevelOf(t) : undefined
+    const want = this.settings.harness(role, space, level)
     const r = this.agents.record(key)
     const on: Harness = r ? { kind: r.kind, model: r.model, effort: r.effort, flags: r.flags } : (t?.agent ?? want)
-    return { t, role, space, want, on, set: r?.set }
+    return { t, role, space, want, on, set: r?.set, level }
   }
 
   /** what the restart sheet's rooms are read from (rooms.ts): the runs now without the chat's own (`except`: a task's id or
@@ -2913,15 +2932,17 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     if (hold) throw new Error(this.engine.capRefusal('Not restarted', hold))
     if (save) {
       const at = x.space ? { space: x.space } : ('machine' as const)
+      // the keys that name this role's primary: a task of a priority with a chain of its own saves that chain's primary
+      const keys = x.level ? levelPair('task', x.level, 0) : { cli: `${x.role}.agent`, model: `${x.role}.model`, effort: `${x.role}.effort` }
       for (const [k, v] of [
-        ['agent', CLI_NAME[h.kind] ?? h.kind],
-        ['model', h.model ?? 'default'],
-        ['effort', h.effort ?? 'default'],
+        [keys.cli, CLI_NAME[h.kind] ?? h.kind],
+        [keys.model, h.model ?? 'default'],
+        [keys.effort, h.effort ?? 'default'],
       ])
-        if (this.settings.pick(`${x.role}.${k}`, at).value !== v) {
-          const r = this.settings.set(`${x.role}.${k}`, v, at)
-          if (!r.ok) throw new Error(r.error ?? `Couldn't save ${x.role}.${k}`)
-          this.settingChanged(`${x.role}.${k}`)
+        if (this.settings.pick(k, at).value !== v) {
+          const r = this.settings.set(k, v, at)
+          if (!r.ok) throw new Error(r.error ?? `Couldn't save ${k}`)
+          this.settingChanged(k)
         }
     }
     const words = x.t ? await this.engine.restart(x.t.id, h, back) : await this.restartCoordinator(key, h, undefined, back)
@@ -3432,27 +3453,28 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    * an agent on what Settings name for its role, or on one of its backups: one on a harness of its own is not the
    * primary's to bring back. A note that can't be written never changes what happens to the agent.
    */
-  private noteStuck(role: 'task' | 'coordinator', space: string, ran: Harness, why: string, backups: Harness[], key: string) {
+  private noteStuck(role: 'task' | 'coordinator', space: string, ran: Harness, why: string, backups: Harness[], key: string, level?: RaisedLevel) {
     try {
-      const primary = this.settings.harness(role, space || undefined)
+      const primary = this.settings.harness(role, space || undefined, level)
       if (!sameHarness(ran, primary) && !backups.some((b) => sameHarness(ran, b))) return
       // its last backup was cut off too, or there is none: every model of that role ran out here
       const allOut = noneLeft(ran, primary, backups)
-      const o = this.returns.get(role, space)
+      const o = this.returns.get(role, space, level)
       // an open outage is the cut-off's own only while it is still about the model Settings name now: a primary that
       // changed under it is a new count on the one that ran, and the stale one is left to reconcileReturns
       if (o && !o.back && sameModel(o.primary, primary)) {
-        if (!sameHarness(o.primary, primary)) this.returns.retarget(role, space, primary)
+        if (!sameHarness(o.primary, primary)) this.returns.retarget(role, space, primary, level)
         // a cut-off on the backup says nothing of the primary: only one on the primary puts its answer off
         this.returns.cut(role, space, Date.now(), {
           key,
           allOut,
           onPrimary: sameHarness(ran, primary),
           resetAt: sameHarness(ran, primary) ? this.resetOfTakeover(why, primary) : undefined,
+          ...(level ? { level } : {}),
         })
       }
       // a cut-off on the new primary starts a fresh outage for it: the stale one is forgotten by reconcileReturns
-      else this.returns.note({ role, space, primary, to: ran, why, at: Date.now() }, { key, allOut, resetAt: this.resetOfTakeover(why, primary) })
+      else this.returns.note({ role, space, primary, to: ran, why, at: Date.now(), ...(level ? { level } : {}) }, { key, allOut, resetAt: this.resetOfTakeover(why, primary) })
       // it shows in line at once, not as needing the human until the watch's next pass
       this.refreshGoingBack()
     } catch (e) {
@@ -3499,9 +3521,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private reconcileReturns() {
     for (const o of this.returns.list()) {
       if (o.back || o.role === 'reviewer') continue
-      const primary = this.settings.harness(o.role, o.space || undefined)
-      if (!sameModel(o.primary, primary)) this.returns.forget(o.role, o.space)
-      else if (!sameHarness(o.primary, primary)) this.returns.retarget(o.role, o.space, primary)
+      // a priority's outage is about the chain of its own: once that priority follows Normal again, its tasks are Normal's
+      // (and read Normal's outage), so what was kept for it is no one's
+      if (o.level && !this.settings.levelOwns('task', o.level, o.space || undefined)) {
+        this.returns.forget(o.role, o.space, o.level)
+        continue
+      }
+      const primary = this.settings.harness(o.role, o.space || undefined, o.level)
+      if (!sameModel(o.primary, primary)) this.returns.forget(o.role, o.space, o.level)
+      else if (!sameHarness(o.primary, primary)) this.returns.retarget(o.role, o.space, primary, o.level)
     }
   }
 
@@ -3527,7 +3555,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const to = this.backTo(o)
       // nothing of this machine's is on that backup or cut off any more: there is nothing to come back to
       if (!to) {
-        this.returns.over(o.role, o.space, now)
+        this.returns.over(o.role, o.space, now, o.level)
         continue
       }
       // a reviewer has nothing to move (every review asks the primary reviewer first), and a role that went back by
@@ -3544,7 +3572,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         const busy = this.answersNow(to.primary)
         if (now - (o.lastCut ?? o.at) >= QUIET && busy && this.lastCutOf(to.primary) <= now) {
           // the machine's own work on the primary is its answer: the outage itself counts it, and its siblings hear it too
-          this.returns.ok(o.role, o.space, now, false)
+          this.returns.ok(o.role, o.space, now, false, o.level)
           this.answeredModel(to.primary, now, { asker: o, quiet: true })
         }
         // a turn of this machine still runs on it: a probe never asks beside work on the model it asks, and the next pass
@@ -3574,19 +3602,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
             if (!probe.ok) console.error(`shepherdr: ${to.primary.kind} doesn't answer yet: ${probe.said.slice(0, 80)}${probe.said.length > 80 ? '… (excerpt)' : ''}`)
           }
           if (!probe.ok) {
-            this.returns.failed(o.role, o.space, now)
+            this.returns.failed(o.role, o.space, now, o.level)
             continue
           }
           // a cut on that model while this pass was asking (one probe may take up to its timeout) is the provider refusing
           // again: its answer is older than that cut, so nothing is answered by it, in this space or another
           if (this.lastCutOf(to.primary) > now) continue
           // the one that asked counts this answer; its siblings hear of it unasked, each on its own schedule
-          this.returns.ok(o.role, o.space, now, !askedBefore)
+          this.returns.ok(o.role, o.space, now, !askedBefore, o.level)
           if (!askedBefore) this.answeredModel(to.primary, now, { asker: o })
         }
       }
       if (!moves) {
-        this.returns.answered(o.role, o.space, now)
+        this.returns.answered(o.role, o.space, now, o.level)
         this.sayBack(o, to, !alerted.has(o.role), often)
         alerted.add(o.role)
         continue
@@ -3599,9 +3627,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       if (!moved.length) continue
       // one alert per return: the chats that follow on later passes go back quietly, their cards only
       const first = !o.went
-      this.returns.wentBack(o.role, o.space, now)
+      this.returns.wentBack(o.role, o.space, now, o.level)
       // every chat went back: it is over (a later pass finds none left either, and says nothing)
-      if (moved.length === to.chats.length) this.returns.answered(o.role, o.space, now)
+      if (moved.length === to.chats.length) this.returns.answered(o.role, o.space, now, o.level)
       if (first && !alerted.has(o.role)) {
         alerted.add(o.role)
         const names = moved.map((k) => this.chatName(k))
@@ -3651,7 +3679,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       // an answer that only work gives is not this outage's until its own quiet is over: a chat cut a moment ago is not
       // freed by another space's clean turn
       if (also.quiet && at - (o.lastCut ?? o.at) < QUIET) continue
-      this.returns.ok(o.role, o.space, at, false)
+      this.returns.ok(o.role, o.space, at, false, o.level)
     }
   }
 
@@ -3674,7 +3702,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     for (const t of this.engine.tasks) {
       if (ended(t) || t.stopped || t.archived || !t.worktree) continue
       const space = this.places.space(t.project)?.name
-      if (space !== undefined) this.adopt('task', space, `${t.id}/Agent`, t.tookOver, this.engine.backupHarnesses('task', space, t.set), now)
+      if (space === undefined) continue
+      const level = this.chainLevelOf(t)
+      this.adopt('task', space, `${t.id}/Agent`, t.tookOver, this.engine.backupHarnesses('task', space, t.set, level), now, level)
     }
     for (const { id } of this.places.shown()) {
       if (!this.places.coordinator(id)) continue
@@ -3691,13 +3721,13 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     return r ? `${key}:cut:${r.cut}` : `${key}:took:${took ?? ''}`
   }
 
-  private adopt(role: 'task' | 'coordinator', space: string, key: string, took: { at: number; blocked?: boolean } | undefined, backups: Harness[], now: number) {
-    const o = this.returns.get(role, space)
+  private adopt(role: 'task' | 'coordinator', space: string, key: string, took: { at: number; blocked?: boolean } | undefined, backups: Harness[], now: number, level?: RaisedLevel) {
+    const o = this.returns.get(role, space, level)
     if (o && !o.back) return
     const rec = this.agents.record(key)
     if (!rec) return
     const ran: Harness = { kind: rec.kind, model: rec.model, effort: rec.effort }
-    const primary = this.settings.harness(role, space || undefined)
+    const primary = this.settings.harness(role, space || undefined, level)
     const r = this.retries.get(key)
     const onBackup = backups.some((b) => !sameHarness(b, primary) && sameHarness(ran, b))
     const cut = !!r?.over && !!r.lasting && (sameHarness(ran, primary) || onBackup)
@@ -3713,7 +3743,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const allOut = cut && noneLeft(ran, primary, backups)
     const why = r?.reason ? r.reason.charAt(0).toLowerCase() + r.reason.slice(1) : 'its backup took it over'
     // noted as old as it is: its first question due now (past its first wait and its random fifth), no quiet to wait for
-    this.returns.note({ role, space, primary, to: ran, why, at: now - 2 * FIRST_WAIT }, { key, allOut, resetAt: this.resetOfTakeover(why, primary, now) })
+    this.returns.note({ role, space, primary, to: ran, why, at: now - 2 * FIRST_WAIT, ...(level ? { level } : {}) }, { key, allOut, resetAt: this.resetOfTakeover(why, primary, now) })
   }
 
   /** the task chats the way back takes again, and what each waits for: a free slot (its primary answers) or its model */
@@ -3837,7 +3867,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         console.error(`shepherdr: couldn't start ${c.key} again on its primary model: ${(e as Error).message}`)
       }
     }
-    this.returns.moved(o.role, o.space, tried)
+    this.returns.moved(o.role, o.space, tried, o.level)
     return { moved, waiting, capped, cappedModels }
   }
 
@@ -3861,10 +3891,12 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     // a model or provider whose cap (models.maxAtOnce) holds cut-off tasks: its new tasks wait for them too
     const key = this.engine.modelOfTask(t).toLowerCase()
     if (this.resumingModels.has(key) || this.resumingModels.has(providerOfKey(key))) return 'resume'
-    const o = this.returns.get('task', space)
+    // the outage of the chain this task reads: its priority's where that has one of its own, else Normal's
+    const level = this.chainLevelOf(t)
+    const o = this.returns.get('task', space, level)
     if (!o || o.back || returnMode(this.settings.get('backup.watchReturn', space)) === 'off') return undefined
     // an outage kept before its primary changed is no longer the model it remembers: it says nothing of this task
-    if (!sameModel(o.primary, this.settings.harness('task', space))) return undefined
+    if (!sameModel(o.primary, this.settings.harness('task', space, level))) return undefined
     return o.allOut && !o.ok ? 'models' : undefined
   }
 
@@ -3903,10 +3935,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    * none is left.
    */
   private backTo(o: Outage): { primary: Harness; chats: { key: string; task?: string; stuck?: boolean }[] } | undefined {
-    const primary = this.settings.harness(o.role, o.space || undefined)
+    const primary = this.settings.harness(o.role, o.space || undefined, o.level)
     // its agents ran on a backup (else it had none: only the ones cut off come back)
     const away = !sameHarness(primary, o.to)
-    const backups = o.role === 'reviewer' ? [] : this.engine.backupHarnesses(o.role, o.space || undefined)
+    const backups = o.role === 'reviewer' ? [] : this.engine.backupHarnesses(o.role, o.space || undefined, undefined, o.level)
     const on = (key: string) => {
       const r = this.agents.record(key)
       return r ? ({ kind: r.kind, model: r.model, effort: r.effort } as Harness) : undefined
@@ -3925,6 +3957,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     if (o.role === 'task') {
       for (const t of this.engine.tasks) {
         if ((this.places.space(t.project)?.name ?? '') !== o.space || ended(t) || t.stopped || t.archived) continue
+        // only the tasks that read this outage's chain: a priority's own, or Normal's (a priority that follows Normal included)
+        if (this.chainLevelOf(t) !== o.level) continue
         const p = pick(`${t.id}/Agent`)
         if (p) chats.push({ key: `${t.id}/Agent`, task: t.id, ...p })
       }

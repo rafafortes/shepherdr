@@ -184,13 +184,29 @@
   line means above, and `high` changes no order. A coordinator sets one with
   `shepherdr task priority <id> <normal|high|critical> --why "<reason>"` (the reason is required from a coordinator, never
   asked of you), or adds a task with `--priority=high` or `--priority=critical` and `--why`; a bare `--priority` is still
-  first in line and nothing more. A task's own agent never sets one. Marking and priority stay apart: `task priority <id>
+  first in line and nothing more (`task priority <id> on` and `yes` mean that bare form too). A task's own agent never
+  sets one. Marking and priority stay apart: `task priority <id>
   off` ends the mark and never a level, so a `critical` task stays first in line until its priority is lowered. Each
   change is logged (when, who, from, to, why; the last 20): `shepherdr task show <id>` prints the priority and its log
   (`--json` adds `priorityLevel` and `priorityLog`), `shepherdr task list --json` gives `priorityLevel` for the tasks that
   are not `normal`, and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
-  nothing, so a task from before reads as normal, and so does a level this release does not know. A priority changes no
-  model yet.
+  nothing, so a task from before reads as normal, and so does a level this release does not know.
+- **Models by priority.** A priority picks the models: Settings → Models by priority ([settings](settings.md)) name, for
+  `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to five
+  backups each), or say **Same as Normal**, which is every level's default and changes nothing: a task of that priority
+  runs exactly as a `normal` one does, backups included. A level that names a chain has its own backups and never borrows
+  Normal's. What `task add` or **Start with…** chose for one task (`--agent`, `--model`, `--effort`, `--reviewer`,
+  `--set`) wins over its priority's models, which win over Settings'. The choice, the model lists, the caps
+  (`models.maxAtOnce`), the quota switch and the way back after an outage treat a priority's models like any other: a
+  task whose priority has a chain goes back to *that* chain's primary, not to Normal's.
+  - A task added at a priority starts on that priority's models. Changing the priority of a task that **has not started**
+    (held, queued, scheduled or To do) picks its agent and reviewer again, unless `task add` or **Start with…** chose
+    them: its brief's Agent, Reviewer and Priority lines are written again, a task added for a time reads all of it when
+    it starts, and the command says what it will run on. Changing the priority of a task that **has started** keeps its
+    agent where it is (the command says so) and gives its reviewer from its next review round; lowering a priority never
+    moves a running agent.
+  - A change to a priority's own Settings reaches only the waiting tasks of that priority (`--apply-waiting`, or yes to
+    the question), as a change to Normal's reaches the waiting tasks that read Normal's chain.
 - **The order between spaces.** When tasks of different spaces wait for the machine's room, or for a free reviewer, they
   stand in one queue. The first in line (above) goes first; then the space's `space.priority` (Settings → Models → Limits & usage →
   Spaces, `space.priority`, a whole number set at one space only: 1 first, spaces with no number after all numbered

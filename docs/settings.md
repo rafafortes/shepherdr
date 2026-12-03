@@ -1126,6 +1126,43 @@ own `task add --set task.fallback2=…` wins in its chain, as for Backup 1. `she
 way back still asks the primary alone: an agent on any backup of the chain starts again on the primary once it answers,
 and its chain is whole again for the next time; every model of a role has run out once its last backup is cut off too.
 
+## Models by priority
+
+A task's priority (`normal`, `high` or `critical`: [tasks](tasks.md)) can pick the models that run it. For `high` and
+`critical` this section holds a whole chain of its own for the tasks' agents and another for their reviewers: a primary and
+up to five backups, each with its CLI, Model and Effort, the shape every role's chain has ([a chain of backups](#a-chain-of-backups)).
+`normal` has no keys here: its chain is the Tasks and Reviewer rows above, which every task follows that no priority names
+a chain for. The keys, by role and priority:
+
+- Tasks · High: primary CLI `task.high.agent`, model `task.high.model`, effort `task.high.effort`; Backup 1 CLI `task.high.fallback`, model `task.high.fallbackModel`, effort `task.high.fallbackEffort`; Backups 2 to 5: CLI `task.high.fallback2`, `task.high.fallback3`, `task.high.fallback4`, `task.high.fallback5`; model `task.high.fallback2Model`, `task.high.fallback3Model`, `task.high.fallback4Model`, `task.high.fallback5Model`; effort `task.high.fallback2Effort`, `task.high.fallback3Effort`, `task.high.fallback4Effort`, `task.high.fallback5Effort`.
+- Tasks · Critical: primary CLI `task.critical.agent`, model `task.critical.model`, effort `task.critical.effort`; Backup 1 CLI `task.critical.fallback`, model `task.critical.fallbackModel`, effort `task.critical.fallbackEffort`; Backups 2 to 5: CLI `task.critical.fallback2`, `task.critical.fallback3`, `task.critical.fallback4`, `task.critical.fallback5`; model `task.critical.fallback2Model`, `task.critical.fallback3Model`, `task.critical.fallback4Model`, `task.critical.fallback5Model`; effort `task.critical.fallback2Effort`, `task.critical.fallback3Effort`, `task.critical.fallback4Effort`, `task.critical.fallback5Effort`.
+- Reviewer · High: primary CLI `reviewer.high.agent`, model `reviewer.high.model`, effort `reviewer.high.effort`; Backup 1 CLI `reviewer.high.fallback`, model `reviewer.high.fallbackModel`, effort `reviewer.high.fallbackEffort`; Backups 2 to 5: CLI `reviewer.high.fallback2`, `reviewer.high.fallback3`, `reviewer.high.fallback4`, `reviewer.high.fallback5`; model `reviewer.high.fallback2Model`, `reviewer.high.fallback3Model`, `reviewer.high.fallback4Model`, `reviewer.high.fallback5Model`; effort `reviewer.high.fallback2Effort`, `reviewer.high.fallback3Effort`, `reviewer.high.fallback4Effort`, `reviewer.high.fallback5Effort`.
+- Reviewer · Critical: primary CLI `reviewer.critical.agent`, model `reviewer.critical.model`, effort `reviewer.critical.effort`; Backup 1 CLI `reviewer.critical.fallback`, model `reviewer.critical.fallbackModel`, effort `reviewer.critical.fallbackEffort`; Backups 2 to 5: CLI `reviewer.critical.fallback2`, `reviewer.critical.fallback3`, `reviewer.critical.fallback4`, `reviewer.critical.fallback5`; model `reviewer.critical.fallback2Model`, `reviewer.critical.fallback3Model`, `reviewer.critical.fallback4Model`, `reviewer.critical.fallback5Model`; effort `reviewer.critical.fallback2Effort`, `reviewer.critical.fallback3Effort`, `reviewer.critical.fallback4Effort`, `reviewer.critical.fallback5Effort`.
+
+Each is set at Everywhere, a machine or a space, and shows where its value comes from, with Reset to the inherited one,
+like every other setting.
+
+- **Same as Normal** is each priority's default and the value of its primary CLI (`task.high.agent`, `task.critical.agent`,
+  `reviewer.high.agent`, `reviewer.critical.agent`) until you pick a CLI. While it is, the priority names no chain: the
+  rest of its keys are ignored (`shepherdr show` leaves them out) and its tasks run exactly as `normal` ones do, Normal's
+  backups included. Pick a CLI and the priority has a chain of its own, and then it has **its own backups only** — one that
+  is off is off, never Normal's.
+- A backup's CLI is **off** unless you pick one, and the primary's model and effort are `default` (the CLI's own), as in
+  every other chain. A model or effort is refused when the CLI it goes with does not have it, as for any other role; the
+  CLI of the tasks' primary must be one a task can run on, and the reviewer's one of the reviewers.
+- **What wins.** What `task add` or **Start with…** chose for one task (`--agent`, `--model`, `--effort`, `--reviewer`,
+  `--reviewer-model`, `--reviewer-effort`, `--set`) beats its priority's chain, which beats Settings' own for its space,
+  machine and Everywhere. A task's own backup keys (`--set task.fallback=…`) beat its priority's backups.
+- A task whose agent is resolved while it waits (held, queued, scheduled or To do) follows a change of its priority and a
+  change to its priority's keys; one that has started keeps its agent, and its reviewer follows from its next review
+  round. Answer yes to the question after a change here (or `shepherdr set … --apply-waiting`) and it reaches only the
+  waiting tasks of **that** priority, never a `normal` task or one of another priority; a change to Normal's own rows
+  reaches the waiting tasks that read Normal's chain, those of a priority that follows Normal included.
+- The model lists (`<cli>.models`, `none` too), `models.maxAtOnce` and the quota switch apply to a priority's models as
+  to any other, and the way back ([When the primary is back](#when-the-primary-is-back)) keeps an outage per chain: a task
+  on a priority's chain goes back to *that* chain's primary. Models → Matrix, Summary and Profiles still show Normal's
+  rows and keys only; this section's are set here or with `shepherdr set`.
+
 ## When the primary is back
 
 A backup takes over by itself when the primary can't go on; this is the way back. Settings → Agents → **When the

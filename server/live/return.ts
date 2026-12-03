@@ -10,6 +10,7 @@
 // provider are the machine's too, not a space's: one answer for a model frees every space and role waiting on it, and is
 // asked once (source.ts returnPass).
 import { tmpdir } from 'node:os'
+import type { RaisedLevel } from '../../shared/priority.ts'
 import { readJson, writeJson } from '../store.ts'
 import { agyHeadlessDir, agyModelId, headlessOutcome } from './agy.ts'
 import { isClaude, spawnAccountEnv } from './cli-accounts.ts'
@@ -36,6 +37,9 @@ export interface Outage {
   role: ReturnRole
   /** the space it happened in, by the name it was added under ('~' for a home space); '' when there is none */
   space: string
+  /** the priority whose own chain this primary is (Settings → Models by priority): the tasks of that priority go back to it.
+   *  None: Normal's chain, which every task whose priority sets none reads, and every record from before priorities has */
+  level?: RaisedLevel
   /** the harness Settings named as the primary when the backup went in, and the one that took over */
   primary: Harness
   to: Harness
@@ -215,8 +219,9 @@ export async function probeHarness(h: Harness, timeoutMs = PROBE_TIMEOUT): Promi
   }
 }
 
-/** a role's own key: the harness each role's agents start with is Settings' own pair, read per space */
-export const keyOf = (role: ReturnRole, space: string) => `${role}:${space}`
+/** a role's own key: the harness each role's agents start with is Settings' own pair, read per space; a priority with a chain of
+ *  its own has a primary, and so an outage, of its own (the key of Normal's stays what it was, so what is kept still reads) */
+export const keyOf = (role: ReturnRole, space: string, level?: RaisedLevel) => (level ? `${role}:${space}#${level}` : `${role}:${space}`)
 
 /**
  * What ran out, per role and space, until its primary answers again. Written by a lasting takeover (never by one that
@@ -231,15 +236,15 @@ export class Returns {
     return Object.values(this.data)
   }
 
-  get(role: ReturnRole, space: string): Outage | undefined {
-    return this.data[keyOf(role, space)]
+  get(role: ReturnRole, space: string, level?: RaisedLevel): Outage | undefined {
+    return this.data[keyOf(role, space, level)]
   }
 
   /** a backup took that role's agent over for a reason waiting can't fix: from now on, until it answers, its primary is
    *  asked now and then whether it is back. A new takeover starts a new count. `also.resetAt`: the reset the provider
    *  named for the run-out that cut it off, kept with the outage */
-  note(o: Pick<Outage, 'role' | 'space' | 'primary' | 'to' | 'why' | 'at'>, also: { key?: string; allOut?: boolean; resetAt?: number } = {}) {
-    const was = this.get(o.role, o.space)
+  note(o: Pick<Outage, 'role' | 'space' | 'primary' | 'to' | 'why' | 'at' | 'level'>, also: { key?: string; allOut?: boolean; resetAt?: number } = {}) {
+    const was = this.get(o.role, o.space, o.level)
     // the returns of the day before it stay: a primary that runs out again right after going back counts
     const returned = (was?.returned ?? []).filter((at) => o.at - at < DAY)
     const fresh: Outage = {
@@ -259,7 +264,7 @@ export class Returns {
     // that is still about the model Settings name now: a change of primary model is a new count on the one that took
     // over, and the stale one is forgotten (source.ts reconcileReturns)
     if (was && !was.back && !was.ok && sameModel(was.primary, fresh.primary)) {
-      this.data[keyOf(o.role, o.space)] = {
+      this.data[keyOf(o.role, o.space, o.level)] = {
         ...was,
         // only an effort or flags change may arrive here: keep the outage, on what Settings name now
         primary: fresh.primary,
@@ -270,15 +275,15 @@ export class Returns {
         allOut: also.allOut ?? was.allOut,
       }
       this.again(was, also.key)
-    } else this.data[keyOf(o.role, o.space)] = fresh
+    } else this.data[keyOf(o.role, o.space, o.level)] = fresh
     this.save()
   }
 
   /** one more agent of that role cut off for good while its outage is open. On the primary (onPrimary), it says the primary
    *  refuses again: its answer is not fresh any more, and an agent at work on it counts only after a quiet while (QUIET);
    *  on the backup it says nothing of the primary. allOut: its backup was cut off too, or it has none */
-  cut(role: ReturnRole, space: string, at = Date.now(), also: { key?: string; allOut?: boolean; onPrimary?: boolean; resetAt?: number } = {}) {
-    const o = this.get(role, space)
+  cut(role: ReturnRole, space: string, at = Date.now(), also: { key?: string; allOut?: boolean; onPrimary?: boolean; resetAt?: number; level?: RaisedLevel } = {}) {
+    const o = this.get(role, space, also.level)
     if (!o || o.back) return
     if (also.onPrimary) {
       o.lastCut = at
@@ -297,8 +302,8 @@ export class Returns {
   }
 
   /** what this outage started again (or tried to): each chat once */
-  moved(role: ReturnRole, space: string, keys: string[]) {
-    const o = this.get(role, space)
+  moved(role: ReturnRole, space: string, keys: string[], level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o || !keys.length) return
     o.moved = [...new Set([...(o.moved ?? []), ...keys])]
     this.save()
@@ -306,8 +311,8 @@ export class Returns {
 
   /** its provider answered a probe: going back, what is still busy follows while the answer is fresh, and the primary is
    *  asked again after that — a quarter of an hour, then twice as long each time it answers, up to the longest wait */
-  ok(role: ReturnRole, space: string, at = Date.now(), probed = true) {
-    const o = this.get(role, space)
+  ok(role: ReturnRole, space: string, at = Date.now(), probed = true, level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o) return
     o.ok = at
     // an agent seen at work on it asked nothing: only a probe that answered makes the next one wait longer
@@ -317,8 +322,8 @@ export class Returns {
   }
 
   /** its agents began going back by themselves: one return of the day, however many chats it took */
-  wentBack(role: ReturnRole, space: string, at = Date.now()) {
-    const o = this.get(role, space)
+  wentBack(role: ReturnRole, space: string, at = Date.now(), level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o || o.went) return
     o.went = at
     o.returned = [...(o.returned ?? []).filter((x) => at - x < DAY), at]
@@ -331,8 +336,8 @@ export class Returns {
   }
 
   /** its provider answered: nothing more is asked or posted for it (a new takeover notes it again) */
-  answered(role: ReturnRole, space: string, at = Date.now()) {
-    const o = this.get(role, space)
+  answered(role: ReturnRole, space: string, at = Date.now(), level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o) return
     o.back = at
     o.due = undefined
@@ -341,16 +346,16 @@ export class Returns {
   }
 
   /** what it would come back to, set again while it has not answered yet (no new card by that alone) */
-  retarget(role: ReturnRole, space: string, primary: Harness) {
-    const o = this.get(role, space)
+  retarget(role: ReturnRole, space: string, primary: Harness, level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o || o.back) return
     o.primary = fitHarness(primary)
     this.save()
   }
 
   /** it didn't answer: it is asked again later, the wait doubling until the longest one */
-  failed(role: ReturnRole, space: string, at = Date.now()) {
-    const o = this.get(role, space)
+  failed(role: ReturnRole, space: string, at = Date.now(), level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o) return
     o.tries = (o.tries ?? 0) + 1
     o.probed = at
@@ -360,16 +365,16 @@ export class Returns {
 
   /** nothing is on that backup any more: it is over, though a role that went back by itself today keeps its count (as
    *  answered) for the next takeover to read */
-  over(role: ReturnRole, space: string, at = Date.now()) {
-    const o = this.get(role, space)
+  over(role: ReturnRole, space: string, at = Date.now(), level?: RaisedLevel) {
+    const o = this.get(role, space, level)
     if (!o) return
-    if ((o.returned ?? []).some((x) => at - x < DAY)) return this.answered(role, space, at)
-    this.forget(role, space)
+    if ((o.returned ?? []).some((x) => at - x < DAY)) return this.answered(role, space, at, level)
+    this.forget(role, space, level)
   }
 
   /** nothing is on that backup any more (or the human set the watch off): there is nothing to come back to */
-  forget(role: ReturnRole, space: string) {
-    const k = keyOf(role, space)
+  forget(role: ReturnRole, space: string, level?: RaisedLevel) {
+    const k = keyOf(role, space, level)
     if (!(k in this.data)) return
     delete this.data[k]
     this.save()

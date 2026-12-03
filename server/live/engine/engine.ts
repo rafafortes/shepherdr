@@ -66,9 +66,11 @@ import {
   resumedLine,
   settingsBlock,
   queuedLine,
+  rebriefBlock,
   rebriefReviewer,
   briefMustFix,
   briefReview,
+  priorityChangedLine,
   reviewerChangedLine,
   reviewerLine,
   splitBrief,
@@ -81,6 +83,7 @@ import { earlierRound, focusWords, lastReviewedOf, reviewerPromptPath, writeRevi
 import { inMins, type Retry } from '../retry.ts'
 import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
+import { levelPairs, type LevelRole } from '../../../shared/priority-keys.ts'
 import { excludedKey, findModel, knowsModels, noModelsKey } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
@@ -377,6 +380,17 @@ export interface Retune {
 
 /** the states a task waits to start in (Start with… takes its worker) */
 const WAITING: TaskStatus[] = ['queued', 'todo', 'scheduled']
+
+/** what a task runs on once its priority is set (setPriorityLevel): whether it still waits, whether its agent is its own choice
+ *  (task add --agent) and so stays, the agent it starts on or keeps and the reviewer its next round names. `unbuilt`: a task
+ *  added for a time, which builds its agent, reviewer and brief only when it starts */
+export interface LevelRuns {
+  waiting: boolean
+  unbuilt: boolean
+  agentChosen: boolean
+  agent?: Harness
+  reviewer?: Harness
+}
 
 /** what a task that waits on you shows instead of its agent's message: a few words on why, never the message itself */
 export const NEED = {
@@ -1842,7 +1856,9 @@ export class Engine extends Emitter<Events> {
     const status = this.statusOf(t)
     const key = this.key(t)
     const rec = this.agents.record(key)
-    const cli = CLI_NAME[rec?.kind ?? t.agent?.kind ?? ''] ?? this.settings.get('task.agent', this.nameOf(t))
+    const raised = raisedLevelOf(t.priorityLevel)
+    // a task with no agent yet (one for a time) shows the CLI its priority starts it on
+    const cli = CLI_NAME[rec?.kind ?? t.agent?.kind ?? (raised ? this.settings.harness('task', this.nameOf(t), raised).kind : '')] ?? this.settings.get('task.agent', this.nameOf(t))
     const sub = this.subOf(t, status, false, line)
     // a row's line may be cut short: its title names what the line says in full (a held task's whole chain)
     const longSub = this.subOf(t, status, true, line)
@@ -2291,7 +2307,7 @@ export class Engine extends Emitter<Events> {
     const key = this.key(t)
     const rec = this.agents.record(key)
     if (rec && this.agents.status(key) !== 'gone') return keyOf(rec.kind, rec.model)
-    const h = t.agent ?? this.settings.harness('task', this.nameOf(t))
+    const h = t.agent ?? this.settings.harness('task', this.nameOf(t), priorityLevelOf(t.priorityLevel))
     return keyOf(h.kind, h.model)
   }
 
@@ -2428,8 +2444,9 @@ export class Engine extends Emitter<Events> {
   }
 
   /**
-   * A task's chain as it may start now: its own agent (task add --agent, else Settings' task agent) first, then its backups
-   * in order, as its coordinator's --set keeps them (task.fallback… of the task, else its space's, machine's and Everywhere's).
+   * A task's chain as it may start now: its own agent (task add --agent, else Settings' task agent, or its priority's own
+   * chain) first, then its backups in order, as its coordinator's --set keeps them (task.fallback… of the task, else its
+   * priority's own backups where that priority has a chain, else its space's, machine's and Everywhere's).
    * After a cut-off that waits for a slot (held.takeover), only the backups past the place it was cut off.
    */
   taskChain(t: TaskRec): { step: number; h: Harness }[] {
@@ -2439,9 +2456,10 @@ export class Engine extends Emitter<Events> {
     const rec = t.worktree && !t.held?.takeover ? this.agents.record(this.key(t)) : undefined
     if (t.switchTo && rec) return [{ step: 0, h: t.switchTo }]
     if (rec) return [{ step: this.stepOf(t), h: { kind: rec.kind, model: rec.model, effort: rec.effort } }]
-    const own = t.agent ?? this.settings.harness('task', space)
+    const level = priorityLevelOf(t.priorityLevel)
+    const own = t.agent ?? this.settings.harness('task', space, level)
     const chain = [{ step: 0, h: own }]
-    for (const p of this.backupsFor('task', space, t.set)) if (p.to) chain.push({ step: p.n, h: backupHarness(p.to, own) })
+    for (const p of this.backupsFor('task', space, t.set, level)) if (p.to) chain.push({ step: p.n, h: backupHarness(p.to, own) })
     const after = t.held?.takeover?.step
     return after === undefined ? chain : chain.filter((x) => x.step > after)
   }
@@ -2974,19 +2992,19 @@ export class Engine extends Emitter<Events> {
       return t
     }
     // its project's defaults: its own, else its machine's, else All machines'
-    const reviewer = this.harness(o.reviewer, 'reviewer', p.name)
-    const agent = this.harness(o.agent, 'task', p.name)
+    const reviewer = this.harness(o.reviewer, 'reviewer', p.name, raised)
+    const agent = this.harness(o.agent, 'task', p.name, raised)
     if (o.flags !== undefined) agent.flags = o.flags
     const set = o.set && Object.keys(o.set).length ? o.set : undefined
     // each line that differs from Shepherdr's own says who set it: the coordinator's flags, or a level of Settings
     const by = {
-      ...this.settings.setBy(p.name, set),
+      ...this.settings.setBy(p.name, set, raised),
       ...(Object.keys(o.reviewer ?? {}).length ? { reviewer: 'task' as const } : {}),
       ...(Object.keys(o.agent ?? {}).length ? { agent: 'task' as const } : {}),
     }
     const ways = this.settings.ways(p.name, set)
     // the backup reviewer, off unless the human set one (its own keys, or the coordinator's --set for this task)
-    const fallback = this.settings.reviewerBackups(p.name, set)
+    const fallback = this.settings.reviewerBackups(p.name, set, raised)
     const how = settingsBlock(id, { ways, reviewer, fallback, agent, by, priority: level })
     const desc = [work, o.later ? LATER : '', how].filter(Boolean).join('\n\n')
     const t: TaskRec = {
@@ -3031,9 +3049,10 @@ export class Engine extends Emitter<Events> {
 
   /** Settings' CLI, model and effort for tasks (or their reviewer), with what the coordinator chose for this one on
    *  top. Another CLI drops Settings' model, which names one of the first CLI's models; its effort goes in as the
-   *  nearest level the other CLI takes (models.ts). */
-  private harness(chosen: Partial<Harness> = {}, role: 'task' | 'reviewer' = 'task', project?: string): Harness {
-    const h = this.settings.harness(role, project)
+   *  nearest level the other CLI takes (models.ts). `level`: the task's priority, whose chain Settings may name for it
+   *  (Models by priority); what the coordinator chose still wins over it. */
+  private harness(chosen: Partial<Harness> = {}, role: 'task' | 'reviewer' = 'task', project?: string, level?: PriorityLevel): Harness {
+    const h = this.settings.harness(role, project, level)
     const changed = !!chosen.kind && chosen.kind !== h.kind
     const out: Harness = { ...h, ...(changed ? { model: undefined } : {}), ...chosen }
     // a switch to another CLI drops Settings' model AND its flags, and takes that CLI's own row instead: a Claude
@@ -3062,23 +3081,24 @@ export class Engine extends Emitter<Events> {
     const s = t.scheduled
     if (!s || s.desc === undefined) return
     const p = this.proj(t)
-    const reviewer = this.harness(s.reviewer, 'reviewer', p.name)
-    const agent = this.harness(s.agent, 'task', p.name)
+    // its priority, as it was when it was added or last changed while it waited: its agent and its reviewer are those of
+    // that priority's chain (or Normal's, where the priority sets none), unless task add chose them
+    const raised = raisedLevelOf(s.priorityLevel)
+    if (raised) t.priorityLevel = raised
+    else delete t.priorityLevel
+    const reviewer = this.harness(s.reviewer, 'reviewer', p.name, raised)
+    const agent = this.harness(s.agent, 'task', p.name, raised)
     if (s.flags !== undefined) agent.flags = s.flags
     const set = s.set && Object.keys(s.set).length ? s.set : undefined
     const by = {
-      ...this.settings.setBy(p.name, set),
+      ...this.settings.setBy(p.name, set, raised),
       ...(Object.keys(s.reviewer ?? {}).length ? { reviewer: 'task' as const } : {}),
       ...(Object.keys(s.agent ?? {}).length ? { agent: 'task' as const } : {}),
     }
     const ways = this.settings.ways(p.name, set)
-    // its priority, as it was when it was added or last changed while it waited
-    const raised = raisedLevelOf(s.priorityLevel)
-    if (raised) t.priorityLevel = raised
-    else delete t.priorityLevel
     const last = t.priorityLog?.at(-1)
     const priority = raised ? { level: raised, by: last?.to === raised ? last.by : undefined, why: last?.to === raised ? last.why : undefined } : undefined
-    t.desc = [s.desc, s.later ? LATER : '', settingsBlock(t.id, { ways, reviewer, fallback: this.settings.reviewerBackups(p.name, set), agent, by, priority })].filter(Boolean).join('\n\n')
+    t.desc = [s.desc, s.later ? LATER : '', settingsBlock(t.id, { ways, reviewer, fallback: this.settings.reviewerBackups(p.name, set, raised), agent, by, priority })].filter(Boolean).join('\n\n')
     t.agent = agent
     t.chosen = Object.keys(s.agent ?? {}).length ? true : undefined
     t.flagsChosen = s.flags !== undefined ? true : undefined
@@ -3345,7 +3365,7 @@ export class Engine extends Emitter<Events> {
         restart = async () => [await before(), moved].filter(Boolean).join('\n\n')
       } else first = first ? `${first}\n\n${moved}` : moved
     }
-    const set = this.settings.harness('task', this.nameOf(t))
+    const set = this.settings.harness('task', this.nameOf(t), priorityLevelOf(t.priorityLevel))
     // The harness this launch really uses, in one place: a restart or a backup's own choice, else what its record already
     // runs (a relaunch after a stop or a recovery), else the task's own --agent/--model/--effort, else Settings. Settings
     // only ever goes in `set` (the restart hint); it can never write kind/model/effort on a relaunch or a recovery, so
@@ -3476,16 +3496,20 @@ export class Engine extends Emitter<Events> {
    * Settings now name for their space, each as Start with… sets it (setWorker), so they run on it at their turn.
    * Scope: `space` (that space's waiting tasks, whatever its own setting), or `key` at the Everywhere or machine level
    * (every space of this machine that does not set that key itself: one that does keeps its own). Running tasks keep
-   * their agent, and so does one already on it. `dry`: count only, change nothing.
+   * their agent, and so does one already on it. `dry`: count only, change nothing. `level`: the priority whose own keys
+   * changed (task.high.model…): only the tasks of that priority are reached, each on what Settings now name for it (the
+   * priority's chain, or Normal's where it sets none); without it the keys are Normal's, and reach the tasks whose
+   * agent reads Normal's chain, never one on a priority's chain of its own.
    */
-  retuneWaiting(scope: { space: string } | { key: string }, dry = false): Retune {
+  retuneWaiting(scope: { space: string } | { key: string }, dry = false, level?: RaisedLevel): Retune {
     const out: Retune = { changed: 0, same: 0, follow: 0, pinned: 0, running: 0, started: 0, kept: [], spaces: [] }
     const want = 'space' in scope ? this.addedNameOf(scope.space) : undefined
     const plan: { t: TaskRec; on: Harness }[] = []
     const perSpace = new Map<string, { on: Harness; changed: number }>()
     for (const t of this.tasks) {
       const space = this.nameOf(t)
-      if (t.archived || ended(t) || !space || ('space' in scope && space !== want)) continue
+      if (t.archived || ended(t) || !space || ('space' in scope && space !== want) || !this.reachedBy(t, 'task', level)) continue
+      const taskLevel = priorityLevelOf(t.priorityLevel)
       const waiting = WAITING.includes(this.statusOf(t))
       if (!('space' in scope) && this.settings.pick(scope.key, { space }).from === 'space') {
         if (waiting && !out.kept.includes(space)) out.kept.push(space)
@@ -3498,12 +3522,12 @@ export class Engine extends Emitter<Events> {
       // a scheduled task takes Settings when it starts, over the flags task add gave it (if any): with none, it follows
       // Settings already; so does one the way back starts again on what Settings name
       const flags = t.scheduled?.agent
-      const cur = t.scheduled ? (flags && Object.keys(flags).length ? this.harness(flags, 'task', space) : undefined) : t.agent
+      const cur = t.scheduled ? (flags && Object.keys(flags).length ? this.harness(flags, 'task', space, taskLevel) : undefined) : t.agent
       if (!cur || this.goesBack?.(t)) {
         out.follow++
         continue
       }
-      const on = this.settings.harness('task', space)
+      const on = this.settings.harness('task', space, taskLevel)
       if (sameHarness(cur, on)) {
         out.same++
         continue
@@ -3528,16 +3552,16 @@ export class Engine extends Emitter<Events> {
    * one's) takes what Settings name now: its own backup keys go, and it follows Settings like the rest. Waiting tasks with
    * none are `follow`, and a task already on the same backups is `same`. Running tasks keep what they run on. Scope as
    * retuneWaiting: a space's own, or Everywhere's and this machine's with a space that sets the key keeping its own. `dry`:
-   * count only.
+   * count only. `level`: as retuneWaiting: a priority's own backup keys reach only the tasks of that priority.
    */
-  retuneBackups(scope: { space: string } | { key: string }, dry = false): Retune {
+  retuneBackups(scope: { space: string } | { key: string }, dry = false, level?: RaisedLevel): Retune {
     const out: Retune = { changed: 0, same: 0, follow: 0, pinned: 0, running: 0, started: 0, kept: [], spaces: [] }
     const want = 'space' in scope ? this.addedNameOf(scope.space) : undefined
     const plan: TaskRec[] = []
     const perSpace = new Map<string, { on: Harness; changed: number }>()
     for (const t of this.tasks) {
       const space = this.nameOf(t)
-      if (t.archived || ended(t) || !space || ('space' in scope && space !== want)) continue
+      if (t.archived || ended(t) || !space || ('space' in scope && space !== want) || !this.reachedBy(t, 'task', level)) continue
       const waiting = WAITING.includes(this.statusOf(t))
       if (!('space' in scope) && this.settings.pick(scope.key, { space }).from === 'space') {
         if (waiting && !out.kept.includes(space)) out.kept.push(space)
@@ -3559,8 +3583,9 @@ export class Engine extends Emitter<Events> {
       out.changed++
       out.pinned++
       // the first backup a waiting task falls back on, or its primary when it has none: the words name a space's place
-      const primary = this.settings.harness('task', space)
-      const first = this.backupsFor('task', space)[0]?.to
+      const taskLevel = priorityLevelOf(t.priorityLevel)
+      const primary = this.settings.harness('task', space, taskLevel)
+      const first = this.backupsFor('task', space, undefined, taskLevel)[0]?.to
       const on = first ? backupHarness(first, primary) : primary
       const s = perSpace.get(space) ?? { on, changed: 0 }
       s.changed++
@@ -3590,9 +3615,10 @@ export class Engine extends Emitter<Events> {
    * A started one is sent nothing either: its next round (shepherdr review) names the reviewer it runs with, and a round
    * already counted ends on the one it had. A scheduled task builds its brief at its time, so it follows Settings unless
    * task add gave it a reviewer of its own (that goes). A reviewer task add chose (reviewerChosen) is changed too, and
-   * counted apart. Done and archived tasks keep theirs. `dry`: count only.
+   * counted apart. Done and archived tasks keep theirs. `dry`: count only. `level`: as retuneWaiting: a priority's own
+   * reviewer keys reach only the tasks of that priority; Normal's reach those whose reviewer reads Normal's chain.
    */
-  retuneReviewers(scope: { space: string } | { key: string }, dry = false): Retune {
+  retuneReviewers(scope: { space: string } | { key: string }, dry = false, level?: RaisedLevel): Retune {
     const out: Retune = { changed: 0, same: 0, follow: 0, pinned: 0, running: 0, started: 0, kept: [], spaces: [] }
     const want = 'space' in scope ? this.addedNameOf(scope.space) : undefined
     const plan: (() => void)[] = []
@@ -3605,13 +3631,14 @@ export class Engine extends Emitter<Events> {
     }
     for (const t of this.tasks) {
       const space = this.nameOf(t)
-      if (t.archived || ended(t) || !space || ('space' in scope && space !== want)) continue
+      if (t.archived || ended(t) || !space || ('space' in scope && space !== want) || !this.reachedBy(t, 'reviewer', level)) continue
       const waiting = WAITING.includes(this.statusOf(t))
       if (!('space' in scope) && this.settings.pick(scope.key, { space }).from === 'space') {
         if (!out.kept.includes(space)) out.kept.push(space)
         continue
       }
-      const on = this.settings.harness('reviewer', space)
+      const taskLevel = priorityLevelOf(t.priorityLevel)
+      const on = this.settings.harness('reviewer', space, taskLevel)
       let pinned: boolean
       let changed: () => void
       if (t.scheduled) {
@@ -3621,7 +3648,7 @@ export class Engine extends Emitter<Events> {
           out.follow++
           continue
         }
-        if (sameHarness(this.harness(flags, 'reviewer', space), on)) {
+        if (sameHarness(this.harness(flags, 'reviewer', space, taskLevel), on)) {
           out.same++
           continue
         }
@@ -3631,9 +3658,9 @@ export class Engine extends Emitter<Events> {
           told(t, on, true)
         }
       } else {
-        const fallback = this.settings.reviewerBackups(space, t.set)
+        const fallback = this.settings.reviewerBackups(space, t.set, taskLevel)
         const review = this.settings.ways(space, t.set).review
-        const desc = rebriefReviewer(t.desc, { id: t.id, reviewer: on, fallback, review, by: this.settings.setBy(space, t.set).reviewer })
+        const desc = rebriefReviewer(t.desc, { id: t.id, reviewer: on, fallback, review, by: this.settings.setBy(space, t.set, taskLevel).reviewer })
         if ((!t.reviewer || sameHarness(t.reviewer, on)) && desc === t.desc && !t.reviewerChosen) {
           out.same++
           continue
@@ -3682,15 +3709,16 @@ export class Engine extends Emitter<Events> {
   /**
    * Change a task's priority level (shepherdr task priority <id> high, the screen's Priority…): the record, the one
    * place a scheduled task reads it again from, and the log (who, from, to and the reason). The same level again changes
-   * nothing and logs nothing. Critical is first in line as well, so the line is looked at again, as setPriority does; a
-   * level moves no model yet (what a level runs on is Settings' business, and a started agent is left where it is).
-   * `normal` is never written: it takes the key away.
+   * nothing and logs nothing. Critical is first in line as well, so the line is looked at again, as setPriority does. What
+   * the task runs on follows its priority (resolveLevel): one that has not started takes its new priority's agent and
+   * reviewer, a started one keeps its agent and reviews its next round on the new reviewer. `normal` is never written: it
+   * takes the key away.
    */
-  setPriorityLevel(id: string, level: PriorityLevel, o: { by: string; why?: string }): { task: TaskRec; from: PriorityLevel; to: PriorityLevel; changed: boolean } {
+  setPriorityLevel(id: string, level: PriorityLevel, o: { by: string; why?: string }): { task: TaskRec; from: PriorityLevel; to: PriorityLevel; changed: boolean; runs: LevelRuns } {
     const t = this.req(id)
     if (ended(t)) throw new Error(`${t.id} is Done already (${t.closed ? 'nothing to merge' : 'merged'})`)
     const from = priorityLevelOf(t.priorityLevel)
-    if (from === level) return { task: t, from, to: level, changed: false }
+    if (from === level) return { task: t, from, to: level, changed: false, runs: this.resolveLevel(t, level, false) }
     const raised = raisedLevelOf(level)
     if (raised) t.priorityLevel = raised
     else delete t.priorityLevel
@@ -3700,10 +3728,94 @@ export class Engine extends Emitter<Events> {
     }
     const why = oneLine(o.why)
     t.priorityLog = [...(t.priorityLog ?? []), { at: Date.now(), by: o.by, from, to: level, ...(why ? { why } : {}) }].slice(-PRIORITY_LOG_MAX)
+    const runs = this.resolveLevel(t, level, true)
     this.saveNow()
     this.settleOne(t)
     this.release()
-    return { task: t, from, to: level, changed: true }
+    return { task: t, from, to: level, changed: true, runs }
+  }
+
+  /**
+   * The priority whose own chain a task's agent (role task) or its reviewer reads at its space: its priority where that
+   * priority sets a chain for the role (Settings → Models by priority), else normal, whose chain is Settings' own. A
+   * priority that sets none follows Normal, so such a task is a normal one wherever a chain is read.
+   */
+  chainLevel(t: TaskRec, role: LevelRole): PriorityLevel {
+    const level = priorityLevelOf(t.priorityLevel)
+    return this.settings.levelOwns(role, level, this.nameOf(t)) ? level : 'normal'
+  }
+
+  /** whether the keys of a priority (task.high.model…) or, with none, Normal's keys are the ones a task's agent or reviewer
+   *  reads: the tasks of that priority, or those whose chain for the role is Normal's (retuneWaiting and its kin) */
+  private reachedBy(t: TaskRec, role: LevelRole, level?: RaisedLevel): boolean {
+    return level ? priorityLevelOf(t.priorityLevel) === level : this.chainLevel(t, role) === 'normal'
+  }
+
+  /**
+   * What a task runs on once its priority is `to`, and (`apply`) the change made for it. A task that has not started (held,
+   * queued behind --after, scheduled, To do) resolves its agent and its reviewer again unless task add chose them, as
+   * retuneWaiting and retuneReviewers do for a Settings change, and the Agent, Reviewer and Priority lines of its brief say the
+   * new truth; one for a time that has no brief yet builds it all from its priority when it starts (materialize). A started
+   * task keeps its agent (a restart moves it) and its brief's Priority line follows, with its reviewer, which is the new
+   * priority's from its next review round (retuneReviewers).
+   */
+  private resolveLevel(t: TaskRec, to: PriorityLevel, apply: boolean): LevelRuns {
+    const space = this.nameOf(t)
+    const s = t.scheduled
+    // a task added for a time reads all of it again when it starts: nothing is kept for it to change now
+    if (s && s.desc !== undefined) {
+      const own = Object.keys(s.agent ?? {}).length > 0
+      return {
+        waiting: true,
+        unbuilt: true,
+        agentChosen: own,
+        agent: space ? this.harness(s.agent, 'task', space, to) : undefined,
+        reviewer: space ? this.harness(s.reviewer, 'reviewer', space, to) : undefined,
+      }
+    }
+    const waiting = WAITING.includes(this.statusOf(t))
+    const runs: LevelRuns = { waiting, unbuilt: false, agentChosen: !!t.chosen, agent: t.agent, reviewer: t.reviewer }
+    if (!space) return runs
+    // its agent: a waiting one's is its new priority's, as Start with… sets a worker (a card says it); a started one stays
+    if (waiting && !t.chosen && !this.goesBack?.(t)) {
+      const on = this.settings.harness('task', space, to)
+      runs.agent = on
+      if (apply && (!t.agent || !sameHarness(t.agent, on))) this.setWorker(t.id, on)
+    }
+    // its reviewer: the new priority's unless task add chose it, with the backups of its new priority either way
+    const on = t.reviewerChosen && t.reviewer ? t.reviewer : this.settings.harness('reviewer', space, to)
+    const fallback = this.settings.reviewerBackups(space, t.set, to)
+    const review = this.settings.ways(space, t.set).review
+    const by = this.settings.setBy(space, t.set, to)
+    const last = t.priorityLog?.at(-1)
+    const raisedTo = raisedLevelOf(to)
+    const priority = raisedTo ? { level: raisedTo, by: last?.to === to ? last.by : undefined, why: last?.to === to ? last.why : undefined } : null
+    runs.reviewer = on
+    if (!apply) return runs
+    const desc = rebriefBlock(t.desc, {
+      id: t.id,
+      reviewer: { h: on, fallback, review, by: t.reviewerChosen ? 'task' : by.reviewer },
+      // a started agent stays on what it runs on: its line says so by being left as it is
+      ...(waiting && runs.agent ? { agent: { h: runs.agent, by: t.chosen ? ('task' as const) : by.agent } } : {}),
+      // the brief a started agent has read keeps the priority it was written with, as it always has: the log and task show say the rest
+      ...(waiting ? { priority } : {}),
+    })
+    const changed = !t.reviewer || !sameHarness(t.reviewer, on)
+    t.reviewer = on
+    const said = desc !== t.desc
+    t.desc = desc
+    // a waiting agent that has its brief already hears it at its go, once; a started one reads its next round's answer
+    if (waiting && this.hasBrief(t) && said) {
+      const line = reviewerLine(on, (briefReview(desc) ?? review) ? fallback : undefined, t.id)
+      t.reviewerNote = [changed ? reviewerChangedLine(line) : '', priorityChangedLine(priority?.level)].filter(Boolean).join('\n\n')
+    }
+    if (changed) {
+      const id = `reviewer:${t.id}:${Date.now()}`
+      const words = `Reviewed by ${harnessWords(fitHarness(on))}`
+      const text = !waiting ? `${words} from its next review round` : this.hasBrief(t) ? `${words}: its agent is told at its go` : `${words} when its turn comes`
+      this.chats.post(this.key(t), { id, card: { id, task: t.id, text } })
+    }
+    return runs
   }
 
   /**
@@ -3762,7 +3874,7 @@ export class Engine extends Emitter<Events> {
    *  else what its record runs, else what it starts on */
   private launchKey(t: TaskRec, as?: Harness) {
     const rec = this.agents.record(this.key(t))
-    const on = as ?? (rec ? { kind: rec.kind, model: rec.model } : (t.agent ?? this.settings.harness('task', this.nameOf(t))))
+    const on = as ?? (rec ? { kind: rec.kind, model: rec.model } : (t.agent ?? this.settings.harness('task', this.nameOf(t), priorityLevelOf(t.priorityLevel))))
     return keyOf(on.kind, on.model)
   }
 
@@ -4052,12 +4164,13 @@ export class Engine extends Emitter<Events> {
     const from = rec?.kind ?? t.agent?.kind ?? ''
     const space = this.nameOf(t)
     // the harness its agent really ran on: its own (task add --agent) where it has one, else what Settings name
-    const ran: Harness = rec ? { kind: rec.kind, model: rec.model, effort: rec.effort } : (t.agent ?? this.settings.harness('task', space))
+    const level = priorityLevelOf(t.priorityLevel)
+    const ran: Harness = rec ? { kind: rec.kind, model: rec.model, effort: rec.effort } : (t.agent ?? this.settings.harness('task', space, level))
     // what this task keeps for itself (task add --set) first, then its space's settings, its machine's and Everywhere's:
     // the backups after the one it is on now (all of them, while none took over), the first that can go in
     const at = this.stepOf(t)
-    const later = this.backupsFor('task', space, t.set).filter((p) => p.n > at)
-    const own = t.agent ?? this.settings.harness('task', space)
+    const later = this.backupsFor('task', space, t.set, level).filter((p) => p.n > at)
+    const own = t.agent ?? this.settings.harness('task', space, level)
     // waits for the human from here: one cut off for good is started again once its provider answers (return.ts). A
     // note that can't be written never changes what happens to the task
     const stuck = () => {
@@ -4173,8 +4286,25 @@ export class Engine extends Emitter<Events> {
   /** every backup of a role's chain that is on, in turn (n: its place, 1 for Backup 1), each as backupFor says it: the
    *  harness it goes in on, or why it can't. Backup 1's model follows the tasks' pair as it always did (backupModelOf);
    *  the 2nd to the 10th read their own */
-  backupsFor(role: 'task' | 'coordinator', space?: string, own?: Record<string, string>): BackupPlan[] {
+  backupsFor(role: 'task' | 'coordinator', space?: string, own?: Record<string, string>, level?: PriorityLevel): BackupPlan[] {
     const get = (key: string) => own?.[key] ?? this.settings.get(key, space)
+    // a task of a priority with a chain of its own has that chain's backups only, never Normal's; backups this one task keeps
+    // for itself (task add --set task.fallback…) are its own choice, which wins over its priority
+    const raised = role === 'task' && this.settings.levelOwns('task', level, space) && !Object.keys(own ?? {}).some((k) => BACKUP_KEYS.includes(k)) ? raisedLevelOf(level) : undefined
+    if (raised)
+      return levelPairs('task', raised)
+        .slice(1)
+        .flatMap((p, i): BackupPlan[] => {
+          const n = i + 1
+          const to = kindOf(get(p.cli))
+          if (!to) return []
+          const them = CLI_NAME[to] ?? to
+          if (!this.installed(to)) return [{ n, why: `${them} isn't installed on this machine` }]
+          const model = get(p.model)
+          const row = `Models by priority → Tasks · ${raised === 'high' ? 'High' : 'Critical'} → ${n === 1 ? 'Backup' : `Backup ${n}`} model`
+          if (model.toLowerCase() !== 'default' && knowsModels(to) && !findModel(to, model)) return [{ n, why: `${them} has no model ${model}: ${row} is set to one it doesn't have` }]
+          return [{ n, to: { kind: to, ...this.settings.pairModel(p, to, space, get) } }]
+        })
     return chainPairs(role).flatMap((p, i): BackupPlan[] => {
       const n = i + 1
       const to = kindOf(get(p.cli))
@@ -4188,8 +4318,8 @@ export class Engine extends Emitter<Events> {
   }
 
   /** the harnesses a role's chain goes in on, in turn: what the way back counts as being on a backup (source.ts) */
-  backupHarnesses(role: 'task' | 'coordinator', space?: string, own?: Record<string, string>) {
-    return this.backupsFor(role, space, own).flatMap((p) => (p.to ? [p.to] : []))
+  backupHarnesses(role: 'task' | 'coordinator', space?: string, own?: Record<string, string>, level?: PriorityLevel) {
+    return this.backupsFor(role, space, own, level).flatMap((p) => (p.to ? [p.to] : []))
   }
 
   /** no backup went in, and the human set one: its chat says why, so a backup that can't go leaves no silence */
@@ -4362,12 +4492,14 @@ export class Engine extends Emitter<Events> {
     return round
   }
 
-  /** the reviewers a task's rounds may use, in order: its own (task add's reviewer, else Settings'), then its backups in
-   *  turn (the task's --set, else its space's and the machine's: reviewerBackups) */
+  /** the reviewers a task's rounds may use, in order: its own (task add's reviewer, else Settings', or its priority's own),
+   *  then its backups in turn (the task's --set, else its priority's own where it has a chain, else its space's and the
+   *  machine's: reviewerBackups) */
   reviewChain(t: TaskRec): ReviewStep[] {
     const space = this.nameOf(t) ?? ''
-    const own = t.reviewer ?? this.settings.harness('reviewer', space)
-    return [{ n: 0, h: own }, ...this.settings.reviewerBackups(space, t.set).map((h, i) => ({ n: i + 1, h }))]
+    const level = priorityLevelOf(t.priorityLevel)
+    const own = t.reviewer ?? this.settings.harness('reviewer', space, level)
+    return [{ n: 0, h: own }, ...this.settings.reviewerBackups(space, t.set, level).map((h, i) => ({ n: i + 1, h }))]
   }
 
   /** the reviewer a round would run with now, under the caps and out (choose.ts); the task's own run is the one asking, so
