@@ -22,6 +22,8 @@ export interface RoomInput {
   out?: (key: string) => { until?: string } | undefined
   /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): it never starts there */
   unavailable?: (key: string) => boolean
+  /** whether a model key's CLI offers no model at all (models.ts noModelsKey: its list is none): the words say so */
+  noModels?: (key: string) => boolean
   /** a provider's quota figure, as the summary has it (models-summary.ts) */
   quota?: (provider: string) => QuotaFigure | undefined
   /** the share (%) at which a quota window warns (quota.alertAt); 100 when it is off */
@@ -72,6 +74,7 @@ function roomIn(key: string, i: RoomInput): RestartRoom {
     machine: i.machine,
     own: i.own,
     ...(i.unavailable ? { unavailable: i.unavailable } : {}),
+    ...(i.noModels ? { noModels: i.noModels } : {}),
   })
   const provider = providerOfKey(key.toLowerCase())
   const q = quotaOf(i.quota?.(provider), i.alertAt ?? 100)

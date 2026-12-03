@@ -7,7 +7,7 @@ import type { ChainOp, MatrixRole, MatrixRow, MatrixSlot, ModelsMatrix } from '@
 import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { OnTop } from './anchored.tsx'
-import { OFF, listedSlots, writesOf, type Target, type Write } from './chain-view.ts'
+import { OFF, firstPickable, listedSlots, writesOf, type Target, type Write } from './chain-view.ts'
 import { type ChainApi, ChainCell, ChainEditor, MakeDefault } from './ModelChains.tsx'
 import { SetForEverySpace, writeAt } from './ModelBulk.tsx'
 
@@ -115,7 +115,8 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
       .reverse()
       .map((x) => row.values[x.cli]?.value ?? OFF)
       .find((v) => v !== OFF)
-    void apply(row, { slot: next }, [[next.cli, before ?? next.clis.find((c) => c !== OFF) ?? OFF]])
+    // (never onto a CLI that offers no model: a new entry is a new choice)
+    void apply(row, { slot: next }, [[next.cli, firstPickable(m, next, before ?? next.clis.find((c) => c !== OFF))]])
   }
   const api: ChainApi = {
     set: (row, slot, key, value) => void apply(row, { slot }, writesOf(m, row, { slot }, key, value)),
@@ -126,7 +127,7 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
     },
     insert: (row, role, at) => {
       const slot = slotsOf(role)[at]
-      if (slot) void writeChain(row, role, { op: 'insert', at, cli: row.values[slot.cli]?.value ?? OFF })
+      if (slot) void writeChain(row, role, { op: 'insert', at, cli: firstPickable(m, slot, row.values[slot.cli]?.value ?? OFF) })
     },
     remove: (row, role, at) => void writeChain(row, role, { op: 'remove', at }),
     reset: (row, role) => void writeChain(row, role, { op: 'reset' }),

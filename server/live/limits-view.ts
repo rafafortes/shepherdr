@@ -70,8 +70,9 @@ export interface HeldFact {
   /** for a task held for its models with no cap to name: the provider whose usage is at the quota switch point, and what the
    *  window says (`5 h window at 86%, switch at 80%, until Today 14:00`) */
   quota?: { name: string; words: string }
-  /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both */
-  blockedBy?: { zero: boolean; unavailable: boolean }
+  /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both; `noModels`: every
+   *  one that is unavailable is on a CLI that offers no model (its list is none) */
+  blockedBy?: { zero: boolean; unavailable: boolean; noModels?: boolean }
 }
 
 /** what the Limits & usage tab is read from. The tasks that wait are not here: the Queue tab reads them (QueueInput), so each
@@ -237,7 +238,13 @@ export function waitingOf(input: QueueInput): WaitingNow {
     const zero = by.some((b) => !b || b.zero)
     groups.push({
       id: 'blocked',
-      title: gone ? (zero ? 'Every model blocked or not available' : 'Every model not on the available list') : 'Every model blocked (0 allowed)',
+      title: gone
+        ? zero
+          ? 'Every model blocked or not available'
+          : by.every((b) => !b?.unavailable || b.noModels)
+            ? 'Every model on a CLI that offers no model'
+            : 'Every model not on the available list'
+        : 'Every model blocked (0 allowed)',
       tasks: of('blocked').map(task),
     })
   }

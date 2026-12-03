@@ -34,7 +34,7 @@ import {
   type UpdateCard,
 } from '../../../shared/types.ts'
 import { BACKUP_KEYS, type WaitingKind } from '../../../shared/apply-waiting.ts'
-import { UNAVAILABLE } from '../../../shared/model-caps.ts'
+import { NO_MODELS, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { clockWords, startsLine } from '../../../shared/when.ts'
 import { Emitter } from '../../source.ts'
 import { spawn } from 'node:child_process'
@@ -81,7 +81,7 @@ import { earlierRound, focusWords, lastReviewedOf, reviewerPromptPath, writeRevi
 import { inMins, type Retry } from '../retry.ts'
 import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
-import { excludedKey, findModel, knowsModels } from '../models.ts'
+import { excludedKey, findModel, knowsModels, noModelsKey } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
@@ -2317,6 +2317,7 @@ export class Engine extends Emitter<Events> {
       machine: this.settings.maxAtOnce(),
       own: this.settings.maxAtOnce(space),
       unavailable: excludedKey,
+      noModels: noModelsKey,
       ...(quota === 'strict' ? { last: 'wait' as const } : this.quotaLast ? { last: this.quotaLast(space) } : {}),
     })
   }
@@ -4640,7 +4641,7 @@ export class Engine extends Emitter<Events> {
   /** the answer to a round that was counted: the reviewer and the words to pass, and why it is not the primary */
   reviewWords(id: string, a: Round) {
     const why = a.why
-      ? ` (${a.why.why === 'quota' ? `${chainWords(a.why.harness.h)} is at its quota switch point (${quotaWords(a.why.quota!)})` : a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is ${a.why.unavailable ? UNAVAILABLE : 'blocked (0 allowed)'}` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
+      ? ` (${a.why.why === 'quota' ? `${chainWords(a.why.harness.h)} is at its quota switch point (${quotaWords(a.why.quota!)})` : a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is ${a.why.noModels ? NO_MODELS : a.why.unavailable ? UNAVAILABLE : 'blocked (0 allowed)'}` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
       : ''
     const prompt = reviewerPromptPath(id, a.round)
     const t = this.task(id)

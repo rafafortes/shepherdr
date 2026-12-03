@@ -130,32 +130,116 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a deskto
     }
   })
 
-  test('None leaves nothing checked and writes nothing: an empty list would mean every model, so it asks for one', async () => {
+  test('None saves the word none at once: the CLI offers no model, its line and its panel say so and what still names it, and ticking a model writes that list again', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await set('claude.models', 'claude-opus-*')
       const section = await openSection(page)
       await line(section, 'Claude Code').click()
       await section.getByRole('button', { name: 'None of the Claude Code models', exact: true }).click()
-      await section.getByText('Nothing is checked').waitFor()
+      // saved by itself, no second step; the line counts none, and the old note that asked for one model is gone
+      await until(
+        async () => (await cli('claude')).text,
+        (t) => t === 'none',
+      )
+      await until(
+        async () => (await line(section, 'Claude Code').textContent()) ?? '',
+        (t) => /none of 4 available/.test(t),
+      )
       expect(await section.getByRole('checkbox', { checked: true }).count()).toBe(0)
-      // nothing was written
-      expect((await cli('claude')).text).toBe('claude-opus-*')
-      // one checked is a list again
+      expect(await section.getByText('Nothing is checked').count()).toBe(0)
+      // the open CLI says plainly that no new agent starts on it, and what still points at it (the demo's slots on Claude Code)
+      const note = section.getByRole('status', { name: 'Claude Code offers no model' })
+      await note.waitFor()
+      expect(await note.textContent()).toContain('Claude Code offers no model on this machine, its own default included: no new agent starts on it')
+      expect(await note.textContent()).toContain('An agent already running on it goes on.')
+      const view = await cli('claude')
+      expect(view.none).toBe(true)
+      expect(view.models.every((x) => !x.available)).toBe(true)
+      expect(view.pointing.length).toBeGreaterThan(0)
+      expect(await note.textContent()).toContain(`Still named by ${view.pointing.join(' · ')}. Those entries are skipped`)
+      // the footer says what was written
+      await section.getByText(/Written as claude\.models.*: none\./).waitFor()
+      // one checked is a list again, and the panel goes
       await section.getByRole('checkbox', { name: 'Sonnet 5.5' }).check()
       await until(
         async () => (await cli('claude')).text,
         (t) => t === 'claude-sonnet-5-5',
       )
-      await section.getByText('Nothing is checked').waitFor({ state: 'detached' })
+      await note.waitFor({ state: 'detached' })
+      // unticking the last ticked model is none too
+      await section.getByRole('checkbox', { name: 'Sonnet 5.5' }).uncheck()
+      await until(
+        async () => (await cli('claude')).text,
+        (t) => t === 'none',
+      )
+      await note.waitFor()
       // All takes every model back
       await section.getByRole('button', { name: 'All Claude Code models', exact: true }).click()
       await until(
         async () => (await cli('claude')).text,
         (t) => t === 'all',
       )
+      await note.waitFor({ state: 'detached' })
     } finally {
       await set('claude.models', null)
+      await page.close()
+    }
+  })
+
+  test("None shown and a provider's None save none only when they leave nothing checked; a CLI nothing names says so", async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await set('pi.models', null)
+      const section = await openSection(page)
+      await line(section, 'pi').click()
+      const spark = section.getByRole('group', { name: 'pi · spark' })
+      const go = section.getByRole('group', { name: 'pi · opencode-go' })
+      await spark.getByRole('button', { name: 'None of the spark models', exact: true }).click()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'opencode-go/deepseek-v4, opencode-go/glm-5',
+      )
+      // the last provider's None leaves nothing checked: none
+      await go.getByRole('button', { name: 'None of the opencode-go models', exact: true }).click()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'none',
+      )
+      const note = section.getByRole('status', { name: 'pi offers no model' })
+      await note.waitFor()
+      // nothing in the demo's chains is on pi: it says so
+      expect(await note.textContent()).toContain('pi offers no model on this machine')
+      expect((await cli('pi')).pointing).toEqual([])
+      await note.getByText('Nothing names it now.').waitFor()
+      await section.getByRole('checkbox', { name: 'opencode-go/glm-5' }).check()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'opencode-go/glm-5',
+      )
+      await note.waitFor({ state: 'detached' })
+      // None shown, with a search, unticks only the models shown: others stay ticked, so it is a list
+      await section.getByRole('button', { name: 'All pi models', exact: true }).click()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'all',
+      )
+      await section.getByRole('searchbox', { name: 'Search pi models' }).fill('glm')
+      await section.getByRole('button', { name: 'None of the pi models shown', exact: true }).click()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'spark/qwen3.8-27b, spark/qwen3.8-flash, opencode-go/deepseek-v4',
+      )
+      expect(await section.getByRole('status', { name: 'pi offers no model' }).count()).toBe(0)
+      // None with no search is the whole CLI
+      await section.getByRole('searchbox', { name: 'Search pi models' }).fill('')
+      await section.getByRole('button', { name: 'None of the pi models', exact: true }).click()
+      await until(
+        async () => (await cli('pi')).text,
+        (t) => t === 'none',
+      )
+    } finally {
+      await set('pi.models', null)
       await page.close()
     }
   })
@@ -273,7 +357,37 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a deskto
       )
       await line(section, 'Antigravity').click()
       await section.getByText('Antigravity has not listed its models yet.').waitFor()
+      // with no models to tick, a button of its own still offers it no model (the CLI may not be installed on this machine), and back
+      await section.getByRole('button', { name: 'Offer no Antigravity model' }).click()
+      await until(
+        async () => (await cli('agy')).text,
+        (t) => t === 'none',
+      )
+      await section.getByRole('status', { name: 'Antigravity offers no model' }).waitFor()
+      await until(
+        async () => (await line(section, 'Antigravity').textContent()) ?? '',
+        (t) => /Antigravity\s*none$/.test(t),
+      )
+      await section.getByRole('button', { name: 'Offer every Antigravity model again' }).click()
+      await until(
+        async () => (await cli('agy')).text,
+        (t) => t === 'all',
+      )
+      await section.getByRole('status', { name: 'Antigravity offers no model' }).waitFor({ state: 'detached' })
+      // a write the server refuses is said there too
+      const act = world.act.bind(world)
+      world.act = async (a) => {
+        if (a.type === 'setting' && a.key === 'agy.models') throw new Error('the settings file is read only')
+        return act(a)
+      }
+      try {
+        await section.getByRole('button', { name: 'Offer no Antigravity model' }).click()
+        await section.getByText(/the settings file is read only/).waitFor()
+      } finally {
+        world.act = act
+      }
     } finally {
+      await set('agy.models', null)
       setModels(
         'agy',
         parseAgy(['Fetching models...', 'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)', 'gemini-3.8-flash-high\tGemini 3.8 Flash (High)', 'claude-opus-5-5-high\tClaude Opus 5.5 (High)'].join('\n')),
@@ -379,20 +493,59 @@ describe.skipIf(!browser)('Move blocked models here', () => {
     }
   })
 
-  test('the preview names a model that is left out already, and the entries of a CLI whose models are all at 0 stay', async () => {
+  test('the preview names a model that is left out already; a CLI blocked whole (every model at 0, or its own entry at 0) is set to offer no model, and the move writes it', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await set('opencode.models', '*-free')
-      await set('models.maxAtOnce', 'opencode.opencode/zen-paid=0, claude/claude-fable-5-1=0, claude/claude-opus-5-5=0, claude/claude-sonnet-5-5=0, claude/claude-haiku-5-5=0')
+      await set(
+        'models.maxAtOnce',
+        'opencode.opencode/zen-paid=0, claude/claude-fable-5-1=0, claude/claude-opus-5-5=0, claude/claude-sonnet-5-5=0, claude/claude-haiku-5-5=0, agy=0, codex/gpt-6-sol=3',
+      )
       const section = await openSection(page)
       await section.getByRole('button', { name: 'Move blocked models here…' }).click()
       const dialog = page.getByRole('alertdialog', { name: 'Move blocked models here' })
       await dialog.getByText("1 entry names a model its CLI's list leaves out already: only that entry goes.").waitFor()
-      await dialog.getByText('Claude Code: every model is at 0, so its list is left as it is.').waitFor()
-      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      // Claude Code's four models are at 0, and Antigravity has an entry of its own at 0: both are set to offer no model
+      await dialog.getByText('Claude Code offers no model from then on').waitFor()
+      await dialog.getByText('Antigravity offers no model from then on').waitFor()
+      await dialog.getByText('6 entries go in all.').waitFor()
+      const detail = dialog.locator('details', { hasText: 'agy (this machine)' })
+      await detail.locator('summary').click()
+      await detail.getByText('agy (this machine): the whole CLI').waitFor()
+      // Move writes none for both, takes the entries out and leaves the cap above 0
+      await dialog.getByRole('button', { name: 'Move', exact: true }).click()
+      await dialog.waitFor({ state: 'detached' })
+      await section.getByRole('status').filter({ hasText: 'Moved: Claude Code and Antigravity set to offer no model, 6 entries taken out of the caps.' }).waitFor()
+      expect((await cli('claude')).text).toBe('none')
+      expect((await cli('agy')).text).toBe('none')
+      expect(((await world.act({ type: 'models-summary' })) as { caps: { machine: string } }).caps.machine).toBe('codex/gpt-6-sol=3')
+      await until(
+        async () => (await line(section, 'Claude Code').textContent()) ?? '',
+        (t) => /none of 4 available/.test(t),
+      )
     } finally {
       await set('models.maxAtOnce', null)
       await set('opencode.models', null)
+      await set('claude.models', null)
+      await set('agy.models', null)
+      await page.close()
+    }
+  })
+
+  test('where Claude Code has extra accounts, its entries stay and the preview says why', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      setAccountsForTest([{ id: 'claude-work', base: 'claude', label: 'Claude Code (work)', configDir: '/nowhere/work' }])
+      await set('models.maxAtOnce', 'claude=0, codex/gpt-6-sol=0, codex/gpt-6-luna=3')
+      const section = await openSection(page)
+      await section.getByRole('button', { name: 'Move blocked models here…' }).click()
+      const dialog = page.getByRole('alertdialog', { name: 'Move blocked models here' })
+      await dialog.getByText('Claude Code is blocked whole, but Claude Code (work) follow its list and none would block them too, so it is left as it is.').waitFor()
+      await dialog.getByText('1 entry goes in all; 1 other 0 entry stays').waitFor()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+    } finally {
+      setAccountsForTest(undefined)
+      await set('models.maxAtOnce', null)
       await page.close()
     }
   })

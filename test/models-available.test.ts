@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { countWords, listText, patternOf } from '../shared/available-models.ts'
 import { setAccountsForTest } from '../server/live/cli-accounts.ts'
 import { applyMove, availableView, movePlan, type AvailableInput } from '../server/live/models-available.ts'
-import { type CliModels, opencodeList, parseAgy, patternsOrAll, SCOPED_CLIS, scopePatterns, scopeView, setModels, setScope } from '../server/live/models.ts'
+import { type CliModels, isNone, NONE, opencodeList, parseAgy, patternsOrAll, SCOPED_CLIS, scopePatterns, scopeView, setModels, setScope } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
 import { DemoWorld } from '../server/demo/world.ts'
 import type { ModelsAvailable } from '../shared/types.ts'
@@ -81,28 +81,34 @@ describe('what the screen writes and says (shared/available-models)', () => {
     expect(scopePatterns(patternOf('exe-dev-openai/gpt-4.1@llm'))).toEqual(['exe-dev-openai/gpt-4.1?llm'])
   })
 
-  test('the ticked models are written in the CLI order, as all when every one is, and not at all when none is', () => {
+  test('the ticked models are written in the CLI order, as all when every one is, and as none when none is', () => {
     const list = [{ id: 'a' }, { id: 'B/c' }, { id: 'd' }]
     expect(listText(list, new Set(['d', 'a']))).toBe('a, d')
     expect(listText(list, new Set(['B/c']))).toBe('b/c')
     expect(listText(list, new Set(['a', 'B/c', 'd']))).toBe('all')
-    // an empty list means every model, so it is never written
-    expect(listText(list, new Set())).toBeUndefined()
-    expect(listText(list, new Set(['not-a-model']))).toBeUndefined()
+    // an empty list would mean every model, so it is never written: nothing ticked is the word none
+    expect(listText(list, new Set())).toBe('none')
+    expect(listText(list, new Set(['not-a-model']))).toBe('none')
+    // and what it writes, the server reads back as no model at all
+    expect(isNone(scopePatterns(listText(list, new Set())))).toBe(true)
   })
 
   test('a list read from outside Settings is every model where it is no pattern list, and never throws', () => {
     expect(patternsOrAll('all, gpt-6*')).toBeUndefined()
+    expect(patternsOrAll('none, gpt-6*')).toBeUndefined()
     expect(patternsOrAll('x$')).toBeUndefined()
     expect(patternsOrAll('')).toBeUndefined()
     expect(patternsOrAll('GPT-6*, gpt-5.6-sol')).toEqual(['gpt-6*', 'gpt-5.6-sol'])
+    expect(patternsOrAll(' NONE ')).toBe(NONE)
   })
 
   test('the count in words', () => {
     expect(countWords([])).toBe('no models listed yet')
+    expect(countWords([], true)).toBe('none')
     expect(countWords([{ available: true }, { available: true }])).toBe('all 2 available')
     expect(countWords([{ available: true }, { available: false }, { available: false }])).toBe('1 of 3 available')
-    expect(countWords([{ available: false }])).toBe('0 of 1 available')
+    expect(countWords([{ available: false }])).toBe('none of 1 available')
+    expect(countWords([{ available: false }, { available: false }], true)).toBe('none of 2 available')
   })
 })
 
@@ -287,13 +293,18 @@ describe('Move blocked models here: the plan', () => {
     expect(unread.untouched).toBe(1)
   })
 
-  test('a CLI whose every model is at 0 is left as it is: its list is never left empty', () => {
+  test('a CLI whose every model is at 0 is written as its list set to none (it was skipped before none could be written)', () => {
     seed()
     const plan = movePlan(input(blocked('claude/claude-fable-5-1=0, claude/claude-opus-5-5=0, claude/claude-haiku-5-5=0, agy/claude-opus-5-5=0')))
-    expect(plan.skipped).toEqual([{ kind: 'claude', name: 'Claude Code' }])
-    expect(plan.clis.map((c) => c.kind)).toEqual(['agy'])
-    expect(plan.entries.map((e) => e.pattern)).toEqual(['agy/claude-opus-5-5'])
-    expect(plan.untouched).toBe(3)
+    expect(plan.skipped).toEqual([])
+    expect(plan.clis.map((c) => [c.kind, c.text, c.entries]).sort()).toEqual([
+      ['agy', 'gemini-3.8-flash'],
+      ['claude', 'none', 3],
+    ])
+    // the three models become unavailable, and the entries of every one go
+    expect(must(plan.clis.find((c) => c.kind === 'claude')).models.map((x) => x.id)).toEqual(['claude-fable-5-1', 'claude-opus-5-5', 'claude-haiku-5-5'])
+    expect(plan.entries.map((e) => e.pattern).sort()).toEqual(['agy/claude-opus-5-5', 'claude/claude-fable-5-1', 'claude/claude-haiku-5-5', 'claude/claude-opus-5-5'])
+    expect(plan.untouched).toBe(0)
   })
 
   test('a space-level entry is not looked at, and nothing is planned where no entry is 0', () => {

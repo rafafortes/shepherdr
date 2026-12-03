@@ -860,6 +860,9 @@ export interface MatrixRow {
 export interface MatrixCatalog {
   /** false where the CLI can't list its models: any id goes */
   known: boolean
+  /** its list of available models is none: it offers no model, so the editors do not offer it for a new choice (the one a slot
+   *  names already stays) */
+  none?: true
   models: { label: string; id: string; efforts: string[] }[]
   /** the levels its own default model takes */
   efforts: string[]
@@ -1079,6 +1082,9 @@ export interface SummaryProvider extends SummaryRow {
   /** how many of its models its CLI's list of available models offers (the others it names are left out of it): a provider none
    *  of whose models is on the list, and none of the ones it lists in use, is not drawn among the rows (shared/off-list.ts) */
   offered: number
+  /** its CLI offers no model at all (its `<cli>.models` is none): none of the provider is drawn among the rows, and what a cap,
+   *  usage or a slot still says of it is behind its CLI's closed line (shared/off-list.ts) */
+  noModels?: true
   /** its share of all tokens in the last 24 h and in the last 7 d (none when nothing was used) */
   share: { h24?: number; d7?: number }
   quota?: QuotaFigure
@@ -1126,12 +1132,17 @@ export interface AvailableCli {
   kind: string
   name: string
   key: string
-  /** the list as this machine reads it ('all', or glob patterns) and where it is set */
+  /** the list as this machine reads it ('all', 'none', or glob patterns) and where it is set */
   text: string
   from: 'machine' | 'all' | 'default'
   models: AvailableModel[]
   /** the patterns keep none of the models, so every one is offered */
   unmatched: boolean
+  /** the list is none: the CLI offers no model, its own default included, so no new agent starts on it */
+  none?: true
+  /** what names the CLI now, in words: its slots by role, entry and space (an entry that names a model of it or its own default)
+   *  and the agents running on it. For a CLI that offers no model it is what still points at it; nothing when nothing does */
+  pointing: string[]
   /** the CLI's extra accounts that follow its list (Claude Code's), by name */
   accounts?: string[]
 }
@@ -1141,10 +1152,13 @@ export interface AvailableCli {
 export interface AvailableMove {
   /** per CLI the move changes: the models that become unavailable, the entries that name its models, and the list it writes */
   clis: { kind: string; name: string; key: string; models: { id: string; label: string }[]; entries: number; text: string }[]
-  /** every entry the move takes out: its pattern, the level it is at, and the CLI and model it names (none: no CLI lists it) */
-  entries: { pattern: string; level: 'all' | 'machine'; kind?: string; label?: string }[]
-  /** a CLI whose every model is at 0: left as it is, so its list never ends up empty */
-  skipped: { kind: string; name: string }[]
+  /** every entry the move takes out: its pattern, the level it is at, and the CLI and model it names (none: no CLI lists it);
+   *  `whole`: a CLI's own entry (`codex=0`), which blocks the CLI whole and moves as that CLI's list set to none */
+  entries: { pattern: string; level: 'all' | 'machine'; kind?: string; label?: string; whole?: true }[]
+  /** a CLI with an entry of its own at 0, or every model at 0, that the move leaves as it is: its list would become none (the move
+   *  writes that for any other CLI, `clis` says so), and Claude Code's extra accounts follow its list, so none would block them
+   *  too. `accounts`: their names */
+  skipped: { kind: string; name: string; accounts: string[] }[]
   /** `=0` entries left alone: a provider's, an account's, a model of a CLI whose list is not read yet, a CLI's older model */
   untouched: number
   /** this machine's own caps would be left empty, so Everywhere's apply here from then on: those that still stand there

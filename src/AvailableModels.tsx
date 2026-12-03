@@ -2,8 +2,10 @@
 // ("Claude Code · 3 of 4 available"), closed; a CLI opens to a search box, All and None, and a checkbox per model over its
 // whole list (offered and left out), grouped by provider where its ids carry one. A model some slot, cap or run still names
 // is marked, and can be unchecked all the same. A change writes the CLI's `<cli>.models` at this machine through the same
-// setting action Settings uses: the checked models as a list, or `all` when every one is. "Move blocked models here"
-// turns the models with a 0 in the caps into models left out of their lists, after a preview, and only when asked.
+// setting action Settings uses: the checked models as a list, `all` when every one is, and `none` when nothing is checked (the
+// CLI then offers no model at all, its own default included, and the open CLI says so and what still names it). "Move blocked
+// models here" turns the models with a 0 in the caps (and a CLI blocked whole) into models left out of their lists, or a CLI
+// set to none, after a preview, and only when asked.
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
 import type { AvailableCli, AvailableModel, AvailableMove, ModelsAvailable } from '@shared/types.ts'
@@ -35,9 +37,8 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
   const [data, setData] = useState<ModelsAvailable | null>(null)
   const [open, setOpen] = useState<string[]>([])
   const [query, setQuery] = useState<Record<string, string>>({})
-  // what is shown as ticked until the next read has the write (a click is not waited for), and the CLIs with nothing ticked
+  // what is shown as ticked until the next read has the write (a click is not waited for)
   const [shown, setShown] = useState<Record<string, Set<string>>>({})
-  const [empty, setEmpty] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [move, setMove] = useState(false)
   const [note, setNote] = useState('')
@@ -59,18 +60,11 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
   }, [snap])
   if (!data) return null
   const toggleOpen = (kind: string) => setOpen((o) => (o.includes(kind) ? o.filter((k) => k !== kind) : [...o, kind]))
-  const tickedOf = (c: AvailableCli): Set<string> => (empty[c.kind] ? new Set() : (shown[c.kind] ?? new Set(c.models.filter((m) => m.available).map((m) => m.id))))
-  /** the list written for these ticked models: all of them, or what is ticked; none ticked is not a list (it would mean all) */
-  const change = async (c: AvailableCli, ticked: Set<string>) => {
-    const text = listText(c.models, ticked)
+  const tickedOf = (c: AvailableCli): Set<string> => shown[c.kind] ?? new Set(c.models.filter((m) => m.available).map((m) => m.id))
+  /** write a CLI's list as text, and show these models as ticked until the next read has it (none: the CLI offers no model) */
+  const write = async (c: AvailableCli, text: string, ticked?: Set<string>) => {
     setErrors((e) => ({ ...e, [c.kind]: '' }))
-    if (text === undefined) {
-      setShown((s) => ({ ...s, [c.kind]: ticked }))
-      setEmpty((e) => ({ ...e, [c.kind]: true }))
-      return
-    }
-    setEmpty((e) => ({ ...e, [c.kind]: false }))
-    setShown((s) => ({ ...s, [c.kind]: ticked }))
+    if (ticked) setShown((s) => ({ ...s, [c.kind]: ticked }))
     writing.current++
     const r = (await act({ type: 'setting', key: c.key, value: text, place: data.place }).catch(failed)) as Result
     writing.current--
@@ -79,13 +73,15 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
       setShown((s) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== c.kind)))
     }
   }
+  /** the list written for these ticked models: all of them, what is ticked, or none when nothing is (saved at once) */
+  const change = (c: AvailableCli, ticked: Set<string>) => write(c, listText(c.models, ticked), ticked)
   const moveCount = data.move.entries.length
   return (
     <section aria-label="Available models" className="flex w-full flex-col gap-2 pt-2">
       <h3 className="font-medium">Available models</h3>
       <Small className="text-pretty">
         Which models each CLI offers on this machine. A model left out leaves the pickers, the Summary and Limits, and no new agent starts on it; a run on it goes on, and it still shows where it is
-        set, runs or has a cap.
+        set, runs or has a cap. Check none of a CLI's models and it offers no model at all, its own default included.
         {moveCount ? ` ${moveCount} ${moveCount === 1 ? 'entry' : 'entries'} in Most at once per model or provider ${moveCount === 1 ? 'is' : 'are'} at 0.` : ''}
       </Small>
       {moveCount ? (
@@ -116,9 +112,9 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
               onToggle={() => toggleOpen(c.kind)}
               ticked={tickedOf(c)}
               onChange={(next) => void change(c, next)}
+              onWrite={(text) => void write(c, text)}
               query={query[c.kind] ?? ''}
               onQuery={(q) => setQuery((x) => ({ ...x, [c.kind]: q }))}
-              nothing={!!empty[c.kind]}
               error={errors[c.kind] ?? ''}
               page={() => openPage(patternsPage(c), data.place)}
             />
@@ -147,9 +143,9 @@ function CliBlock({
   onToggle,
   ticked,
   onChange,
+  onWrite,
   query,
   onQuery,
-  nothing,
   error,
   page,
 }: {
@@ -159,16 +155,22 @@ function CliBlock({
   onToggle: () => void
   ticked: Set<string>
   onChange: (next: Set<string>) => void
+  /** write the CLI's list as text (a CLI that has listed no models has nothing to tick: it is offered no model, or every one, as text) */
+  onWrite: (text: string) => void
   query: string
   onQuery: (q: string) => void
-  nothing: boolean
   error: string
   page: () => void
 }) {
   const words = query.trim().toLowerCase()
   const match = (m: AvailableModel) => !words || `${m.label} ${m.id}`.toLowerCase().includes(words)
   const shownModels = c.models.filter(match)
-  const summary = countWords(c.models.map((m) => ({ available: ticked.has(m.id) })))
+  // nothing ticked: the CLI offers no model (what a click shows before the next read has it)
+  const none = c.models.length ? !c.models.some((m) => ticked.has(m.id)) : !!c.none
+  const summary = countWords(
+    c.models.map((m) => ({ available: ticked.has(m.id) })),
+    none,
+  )
   const panel = `available-${c.kind}`
   /** tick or untick these models (the search's matches, a provider's) */
   const set = (list: AvailableModel[], on: boolean) => {
@@ -214,7 +216,7 @@ function CliBlock({
                   {c.key} ({c.text}) matches none of these models, so every one is offered. Check the ones you want, or write patterns that match.
                 </Small>
               ) : null}
-              {nothing ? <Small className="text-pretty">Nothing is checked. An empty list would offer every model, so check at least one.</Small> : null}
+              {none ? <NoModels c={c} /> : null}
               {error ? <Refused text={error} /> : null}
               {shownModels.length ? (
                 groupsOf(shownModels).map((g) => (
@@ -243,11 +245,39 @@ function CliBlock({
               </Small>
             </>
           ) : (
-            <Small className="text-pretty">{c.name} has not listed its models yet.</Small>
+            <>
+              <Small className="text-pretty">{c.name} has not listed its models yet.</Small>
+              {none ? <NoModels c={c} /> : null}
+              {error ? <Refused text={error} /> : null}
+              <div>
+                <Ghost onClick={() => onWrite(none ? 'all' : 'none')} className="text-accent">
+                  {none ? `Offer every ${c.name} model again` : `Offer no ${c.name} model`}
+                </Ghost>
+              </div>
+            </>
           )}
         </div>
       ) : null}
     </>
+  )
+}
+
+/** what a CLI set to offer no model means, and what still names it (its slots, the agents running on it) */
+function NoModels({ c }: { c: AvailableCli }) {
+  return (
+    <div role="status" aria-label={`${c.name} offers no model`} className="flex flex-col gap-1 rounded-row bg-well px-2 py-2">
+      <Small className="text-pretty text-fg">
+        {c.name} offers no model on this machine, its own default included: no new agent starts on it, and it leaves the pickers, the Summary and Limits & usage. An agent already running on it goes
+        on.
+      </Small>
+      {c.pointing.length ? (
+        <Small className="text-pretty text-need-fg!">
+          Still named by {c.pointing.join(' · ')}. Those entries are skipped, and the next entry of their chain takes their place; the Summary warns about each one.
+        </Small>
+      ) : (
+        <Small className="text-pretty">Nothing names it now.</Small>
+      )}
+    </div>
   )
 }
 
@@ -319,9 +349,12 @@ function Group({
 
 /** what a move did, in one line */
 function movedWords(m: AvailableMove): string {
-  const models = m.clis.reduce((n, c) => n + c.models.length, 0)
+  const none = m.clis.filter((c) => c.text === 'none')
+  const listed = m.clis.filter((c) => c.text !== 'none')
+  const models = listed.reduce((n, c) => n + c.models.length, 0)
   const parts = [
-    `${models} ${models === 1 ? 'model' : 'models'} left out of ${m.clis.length === 1 ? 'its list' : 'their lists'}`,
+    ...(listed.length ? [`${models} ${models === 1 ? 'model' : 'models'} left out of ${listed.length === 1 ? 'its list' : 'their lists'}`] : []),
+    ...(none.length ? [`${none.map((c) => c.name).join(' and ')} set to offer no model`] : []),
     `${m.entries.length} ${m.entries.length === 1 ? 'entry' : 'entries'} taken out of the caps`,
   ]
   return `Moved: ${parts.join(', ')}.`
@@ -332,7 +365,7 @@ function MoveBlocked({ plan, onClose, onMoved }: { plan: AvailableMove; onClose:
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const gone = plan.entries.filter((e) => !e.label)
-  const already = plan.entries.filter((e) => e.label && !plan.clis.some((c) => c.kind === e.kind && c.models.some((m) => m.label === e.label)))
+  const already = plan.entries.filter((e) => e.label && !e.whole && !plan.clis.some((c) => c.kind === e.kind && c.models.some((m) => m.label === e.label)))
   const run = async () => {
     setBusy(true)
     setError('')
@@ -354,17 +387,19 @@ function MoveBlocked({ plan, onClose, onMoved }: { plan: AvailableMove; onClose:
       <div className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto overscroll-contain">
         <p className="text-pretty">
           A model with a 0 in Most at once per model or provider (this machine's or Everywhere's) becomes unavailable in its CLI's list, and that 0 goes. A 0 on a model no CLI lists any more goes too.
-          Nothing else changes: provider entries, every cap above 0 and each space's own entries stay, and running agents keep running.
+          A CLI blocked whole, by a 0 of its own (Codex) or a 0 on every one of its models, is set to offer no model, its own default included. Nothing else changes: every other provider's entry,
+          every cap above 0 and each space's own entries stay, and running agents keep running.
         </p>
         <ul className="flex flex-col gap-2">
           {plan.clis.map((c) => (
             <li key={c.kind} className="flex flex-col">
               <span className="font-medium">
-                {c.name}: {c.models.length} {c.models.length === 1 ? 'model becomes' : 'models become'} unavailable
+                {c.text === 'none' ? `${c.name} offers no model from then on` : `${c.name}: ${c.models.length} ${c.models.length === 1 ? 'model becomes' : 'models become'} unavailable`}
               </span>
               <details>
                 <summary className="cursor-pointer text-fg2 select-none">
-                  {c.entries} {c.entries === 1 ? 'entry goes' : 'entries go'}: the models
+                  {c.entries} {c.entries === 1 ? 'entry goes' : 'entries go'}:{' '}
+                  {c.text === 'none' ? `${c.models.length} ${c.models.length === 1 ? 'model' : 'models'} become unavailable` : 'the models'}
                 </summary>
                 <ul className="flex flex-col gap-0.5 pt-1 pl-4">
                   {c.models.map((m) => (
@@ -372,6 +407,13 @@ function MoveBlocked({ plan, onClose, onMoved }: { plan: AvailableMove; onClose:
                       {m.label}
                     </li>
                   ))}
+                  {plan.entries
+                    .filter((e) => e.kind === c.kind && e.whole)
+                    .map((e) => (
+                      <li key={`${e.level}:${e.pattern}`} className="break-all text-fg2">
+                        {e.pattern} ({e.level === 'all' ? 'Everywhere' : 'this machine'}): the whole CLI
+                      </li>
+                    ))}
                 </ul>
               </details>
             </li>
@@ -401,7 +443,7 @@ function MoveBlocked({ plan, onClose, onMoved }: { plan: AvailableMove; onClose:
           ) : null}
           {plan.skipped.map((c) => (
             <li key={c.kind} className="text-fg2">
-              {c.name}: every model is at 0, so its list is left as it is.
+              {c.name} is blocked whole, but {c.accounts.join(', ')} follow its list and none would block them too, so it is left as it is.
             </li>
           ))}
           {plan.fallback?.length ? <li className="text-pretty text-need-fg">This machine's own caps are left empty, so Everywhere's apply here from then on: {plan.fallback.join(', ')}.</li> : null}

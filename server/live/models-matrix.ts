@@ -8,7 +8,7 @@ import type { MatrixCatalog, MatrixCell, MatrixChain, MatrixRole, MatrixRow, Mat
 import { covers } from './engine/choose.ts'
 import { fitHarness } from './restart.ts'
 import { agentRow, Chain, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
-import { effortsOf, excludedKey, findModel, knowsModels } from './models.ts'
+import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
 import { keyOf } from './models-summary.ts'
 import { placeId } from './places.ts'
 import type { QuotaHold } from './quota-switch.ts'
@@ -74,6 +74,8 @@ function catalogOf(s: Settings, kind: string): MatrixCatalog {
   const listed = model.options?.slice(1) ?? []
   return {
     known: knowsModels(kind),
+    // its list is none: no model of it is offered, and the editors do not offer the CLI for a new choice
+    ...(noModels(kind) ? { none: true as const } : {}),
     models: listed.map((label) => {
       const id = model.ids?.[label] ?? label
       return { label, id, efforts: effortsOf(kind, id) }

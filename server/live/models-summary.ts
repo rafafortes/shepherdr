@@ -7,7 +7,7 @@
 // with the input (quota), and a window at or over the share is a warning here.
 
 import { harnessGroups, inHarness } from '../../shared/harness.ts'
-import { type MaxEntry, parseMaxAtOnce } from '../../shared/model-caps.ts'
+import { type MaxEntry, NO_MODELS, parseMaxAtOnce, UNAVAILABLE } from '../../shared/model-caps.ts'
 import { shareOf } from '../../shared/quota-words.ts'
 import type { QuotaHold, SwitchLast } from './quota-switch.ts'
 import type {
@@ -31,7 +31,7 @@ import type {
 import { accountIds, accountOf } from './cli-accounts.ts'
 import { covers } from './engine/choose.ts'
 import type { Harness } from './engine/engine.ts'
-import { excludedKey, findModel, modelsOf, notOffered, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
+import { excludedKey, findModel, modelsOf, noModels, noModelsKey, notOffered, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
 import { placeId } from './places.ts'
 import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
@@ -449,6 +449,8 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
       ...row,
       idle,
       offered: offered.filter((k) => providerOf(k) === provider).length,
+      // its CLI offers no model (its list is none): no row of it is drawn, whatever it still names (shared/off-list.ts fullyOff)
+      ...(noModels(harnessOf(provider)) ? { noModels: true as const } : {}),
       models: list,
     }
   })
@@ -504,13 +506,18 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
           go: { row: 'cap', slot: blocks[0]!.pattern },
         })
       }
-      // a role every model of which is blocked (0 allowed) or not on its CLI's available models list
+      // a role every model of which is blocked (0 allowed), not on its CLI's available models list, or on a CLI that offers no model
       else if (slots.length && slots.every((c, i) => blocks[i] || excludedKey(c.key))) {
+        const none = slots.some((c, i) => !blocks[i] && noModelsKey(c.key))
+        // the words keep "blocked or not on the available models list" until a CLI that offers no model is among them
+        const why = none ? [blocks.some(Boolean) ? 'blocked' : '', slots.some((c, i) => !blocks[i] && !noModelsKey(c.key)) ? UNAVAILABLE : '', NO_MODELS].filter(Boolean) : ['blocked', UNAVAILABLE]
         out.push({
           id: `blocked:${sp.spaceKey}:${role}`,
           level: 'risk',
-          words: `${TITLE[role]} in ${sp.space} can never start: every model is blocked or not on the available models list.`,
-          fix: `Pick a model that is available and not blocked for it, or make one available in Models → Available models.`,
+          words: `${TITLE[role]} in ${sp.space} can never start: every model is ${why.length > 1 ? `${why.slice(0, -1).join(', ')} or ${why.at(-1)}` : why[0]}.`,
+          fix: none
+            ? 'Pick a CLI that offers a model for it, or make a model available in Models → Available models.'
+            : `Pick a model that is available and not blocked for it, or make one available in Models → Available models.`,
           go: { row: rowIdOf(sp.spaceKey), slot: slotId(0) },
         })
       }
@@ -525,12 +532,19 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
         })
       }
       // a slot that names a model off the list: an agent never starts on it, the next one of its chain takes its place
+      // (or on a CLI that offers no model, by its own default or any model of it)
       for (const c of slots.filter((x) => excludedKey(x.key))) {
+        const slot = `${TITLE[role]} · ${c.n === 0 ? 'Primary' : `Backup ${c.n}`} in ${sp.space}`
+        const none = noModelsKey(c.key)
         out.push({
           id: `unavailable:${sp.spaceKey}:${role}:${c.n}`,
           level: 'note',
-          words: `${TITLE[role]} · ${c.n === 0 ? 'Primary' : `Backup ${c.n}`} in ${sp.space} names ${labelOf(c.key)}, which is not on the available models list: no agent starts on it, and the next one in its chain takes its place.`,
-          fix: 'Pick another model for it, or make this one available in Models → Available models.',
+          words: none
+            ? `${slot} is on ${harnessName(harnessOf(providerOf(c.key)))}, which offers no model: no agent starts on it, and the next one in its chain takes its place.`
+            : `${slot} names ${labelOf(c.key)}, which is not on the available models list: no agent starts on it, and the next one in its chain takes its place.`,
+          fix: none
+            ? 'Pick another CLI for it, or make a model of this one available in Models → Available models.'
+            : 'Pick another model for it, or make this one available in Models → Available models.',
           go: { row: rowIdOf(sp.spaceKey), slot: slotId(c.n) },
         })
       }
@@ -576,7 +590,9 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
         out.push({
           id: `unavailable-running:${m.key}`,
           level: 'note',
-          words: `${m.label} is not on the available models list, and ${running(m.now.agents)} on it: they keep running; nothing new starts on it.`,
+          words: noModelsKey(m.key)
+            ? `${m.label} is on ${r.harnessName}, which offers no model, and ${running(m.now.agents)} on it: they keep running; nothing new starts on it.`
+            : `${m.label} is not on the available models list, and ${running(m.now.agents)} on it: they keep running; nothing new starts on it.`,
         })
       if (m.atOnce.own?.max === 0 && m.atOnce.now > 0)
         out.push({

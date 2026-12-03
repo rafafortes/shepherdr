@@ -19,7 +19,7 @@ import { accountOf, accounts, baseKind, onAccountsReload } from './cli-accounts.
 import { type ByModel, byModel, CONTEXT_FILES, type ContextFiles, formatByModel, parseContextFilesByModel, parseHostRulesByModel } from './context-by-model.ts'
 import { cleanFlagsLine, KINDS as FLAG_KINDS, NAMES as FLAG_NAMES, parseFlags } from './flags.ts'
 import { picksOf, rememberModel } from './model-picks.ts'
-import { effortFor, effortsOf, excludedModel, findModel, knowsModels, LEVELS, modelsOf, offers, SCOPE_KEYS, scopePatterns, scopeText } from './models.ts'
+import { effortFor, effortsOf, excludedModel, findModel, knowsModels, LEVELS, modelsOf, noModels, offers, SCOPE_KEYS, scopeKeyOf, scopePatterns, scopeText } from './models.ts'
 import { type Reviewer, type Said, SEVERITIES, settingsBlock, settingsLines, type Ways } from './prompts.ts'
 import { CHAT_KINDS, chatKinds, chatProblem } from './readers/index.ts'
 import { type EventRule, eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone } from './trigger.ts'
@@ -336,7 +336,7 @@ export const AUTOPILOT = 'Autopilot'
 const AVAILABLE = 'Available models'
 /** the hint of one CLI's `<cli>.models` row */
 const availableHint = (cli: string, example: string) =>
-  `The ${cli} models the menus offer, and the only ones a task, a coordinator, a reviewer or an advisor starts on: glob patterns on provider/model or on the model alone, any case, comma or space separated: ${example}. all (or empty): every model ${cli} lists. A model left out stays usable by id and shows where it is set, runs or has a cap, but nothing new starts on it (a task goes to the next model of its chain, or waits), and a run on it goes on. Patterns that match no model keep every model on offer, and Models → Summary says so.`
+  `The ${cli} models the menus offer, and the only ones a task, a coordinator, a reviewer or an advisor starts on: glob patterns on provider/model or on the model alone, any case, comma or space separated: ${example}. all (or empty): every model ${cli} lists. none: no model at all, ${cli}'s own default included, so no new agent starts on ${cli} and it leaves the pickers, the Summary and Limits (write it on its own). A model left out stays usable by id and shows where it is set, runs or has a cap, but nothing new starts on it (a task goes to the next model of its chain, or waits), and a run on it goes on. Patterns that match no model keep every model on offer, and Models → Summary says so.`
 
 /** settings from before review was on or off and waiting for GitHub's checks a way to merge: as they are now */
 function upgrade(v: Values): Values {
@@ -615,7 +615,7 @@ export const CATALOG: Section[] = [
         key: 'opencode.models',
         value: 'all',
         text: true,
-        hint: 'Glob patterns on provider/model or on the model alone, any case, comma or space separated: *-free, or opencode/*-free, opencode-go/longcat-*. all (or empty): every model OpenCode lists. The others stay usable by id.',
+        hint: 'Glob patterns on provider/model or on the model alone, any case, comma or space separated: *-free, or opencode/*-free, opencode-go/longcat-*. all (or empty): every model OpenCode lists. none: no model at all, OpenCode itself leaves the pickers and nothing new starts on it. The others stay usable by id.',
       },
     ],
   },
@@ -935,6 +935,10 @@ const roleKind = (role: PairName, get: (key: string) => string): string | undefi
  *  models are this machine's picks first (pinned, then recent), then the CLI's own order. Each pair of keys takes the CLI
  *  its own cli key names: a role's agent, or one of the two backups' own, so each backup offers what its own CLI has. */
 export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kind: string) => { pinned: string[]; recent: string[] } = picksOf): Row {
+  // a CLI that offers no model (its list is none) is not offered for a new choice, as a model its list leaves out is not: the
+  // one the row names already stays, with its words
+  if (r.options && (CHAT_AGENT_KEYS.has(r.key) || isFallback(r.key) || REVIEWER_PICK_KEYS.has(r.key) || REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key)))
+    return { ...r, options: r.options.filter((o) => o === r.value || !kindOf(o) || !noModels(kindOf(o)!)) }
   // only a role's own model and effort, or a backup's, are a pick of a CLI's: dictate.model, say, is free text
   const own = pairOfKey(r.key)
   if (!own) return r
@@ -946,7 +950,8 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
   const stored = pairValue(get, own.pair, 'model')
   const model = findModel(kind, stored)
   if (what === 'model') {
-    if (!c.models.length) return { ...r, value: stored }
+    // a CLI that offers no model has none to pick, and takes no free text either: only default stays, with the reason
+    if (!c.models.length && !noModels(kind)) return { ...r, value: stored }
     const picks = picksOfKind(kind)
     // an older model it still takes by id stays on offer while it is pinned or was picked, as in the restart sheet
     // (one Shepherdr's own list leaves out is not: leaving it out is the human's choice, and a pick does not undo it)
@@ -959,7 +964,10 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
       labels.push(model.label)
       ids[model.label] = model.id
     }
-    return { ...r, text: false, value: model?.label ?? 'default', options: ['default', ...labels], ordered: true, ids }
+    const none = noModels(kind)
+      ? { hint: `${CLI_NAME[kind] ?? kind} offers no model on this machine (${scopeKeyOf(kind)} is none): nothing new starts on it. Make a model available in Models → Available models.` }
+      : {}
+    return { ...r, text: false, value: model?.label ?? 'default', options: ['default', ...labels], ordered: true, ids, ...none }
   }
   const levels = effortsOf(kind, stored)
   if (!levels.length) return { ...r, value: 'none', fixed: true, hint: undefined }
@@ -1433,7 +1441,8 @@ export class Settings {
     if (own.what === 'model') {
       const listed = kinds.filter(knowsModels)
       if (!listed.length || listed.some((k) => findModel(k, value))) return undefined
-      const labels = [...new Set(listed.flatMap((k) => modelsOf(k)!.models.map((m) => m.label)))]
+      // (a CLI that offers no model keeps every one of its models in `others`, still taken by id)
+      const labels = [...new Set(listed.flatMap((k) => (noModels(k) ? (modelsOf(k)!.others ?? []) : modelsOf(k)!.models).map((m) => m.label)))]
       const them = listed.map((k) => CLI_NAME[k]).join(' nor ')
       return listed.length === 1
         ? `${CLI_NAME[listed[0]]} has no model ${value}. Pick one of: default · ${labels.join(' · ')}.`

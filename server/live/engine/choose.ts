@@ -12,7 +12,7 @@
 // the runs of that space only, so a space's sub-limit sits inside the machine's total and can never raise it. Each scope
 // has a model entry (`claude/claude-opus-5-5=2`) and a provider entry (`pi.spark=4`), and a model's runs count toward both
 // of its entries; a model entry wins nothing, it adds its own limit.
-import { BLOCKED, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
+import { BLOCKED, NO_MODELS, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 
@@ -41,16 +41,19 @@ export interface Option<H> {
 /** a harness that cannot start now and why: out (its provider), full under the entry named (of the machine or of the
  *  space, which counts its runs and its limit), at the quota switch point (`quota`: its provider's usage is at or past the
  *  space's threshold, until its window refills), or blocked: the entry named is 0, or the model is not on its CLI's list of
- *  available models (`unavailable`), so nothing starts on it, now or after a wait (it is never waited for) */
+ *  available models (`unavailable`), or its CLI offers no model at all (`noModels`, also `unavailable`), so nothing starts on
+ *  it, now or after a wait (it is never waited for) */
 export interface Blocked<H> {
   harness: H
   why: 'full' | 'out' | 'blocked' | 'quota'
   /** the provider, when out or at the switch point; the entry's pattern, when full or blocked; the model's key, when it is
-   *  not on the list */
+   *  not on the list; the CLI, when it offers no model */
   name: string
   cap?: { scope: 'machine' | 'space'; space?: string; count: number; max: number }
   until?: string
   unavailable?: true
+  /** unavailable because its CLI's list is none: the whole CLI offers no model, its own default included */
+  noModels?: true
   quota?: QuotaHold
 }
 
@@ -66,6 +69,9 @@ export interface ChooseInput<H> {
   /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): such a model is blocked like
    *  a 0, after the caps' own 0 and before out and full. None: every model is available */
   unavailable?: (key: string) => boolean
+  /** whether a model key's CLI offers no model at all (models.ts noModelsKey: its list is none): such a key is `unavailable` too,
+   *  and the words say that the CLI offers no model, not that one model is off the list */
+  noModels?: (key: string) => boolean
   /** what happens when nothing can start but entries held by the quota switch alone: the first of them starts (anyway, the
    *  default) or each is waited for (wait). The way back to a primary always waits */
   last?: SwitchLast
@@ -78,6 +84,12 @@ export type Choice<H> = { harness: H; index: number; skipped: Blocked<H>[] } | {
 export const covers = (pattern: string, key: string) => {
   const k = key.toLowerCase()
   return pattern.includes('/') ? k === pattern : providerOfKey(k) === pattern
+}
+
+/** the CLI a model key runs in (codex in codex/unknown, pi in pi.spark/qwen…): its provider's part before the dot */
+const cliOfKey = (key: string) => {
+  const provider = providerOfKey(key.toLowerCase())
+  return provider.includes('.') ? provider.slice(0, provider.indexOf('.')) : provider
 }
 
 /** the first entry of a list that covers a model key and holds its runs at the entry's number: full when they reach it, and
@@ -121,7 +133,9 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       continue
     }
     if (input.unavailable?.(o.key)) {
-      skipped.push({ harness: o.harness, why: 'blocked', name: o.key.toLowerCase(), unavailable: true })
+      // a CLI that offers no model is named itself (codex), not by the key of the model or default the entry names
+      const none = input.noModels?.(o.key)
+      skipped.push({ harness: o.harness, why: 'blocked', name: none ? cliOfKey(o.key) : o.key.toLowerCase(), unavailable: true, ...(none ? { noModels: true as const } : {}) })
       continue
     }
     if (o.out) {
@@ -181,6 +195,7 @@ export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
   const name = patternWords(b.name)
   if (b.why === 'quota' && b.quota) return `${name} is at its quota switch point (${quotaWords(b.quota)})${untilWords(b.quota)}`
   if (b.why === 'out') return `${name} is out${b.until ? ` until ${b.until}` : ''}`
+  if (b.noModels) return `${name} offers no model (its available models list is none)`
   if (b.unavailable) return `${name} is ${UNAVAILABLE}`
   if (b.why === 'blocked') return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is blocked (0 allowed)`
   return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is at its limit (${b.cap?.count} of ${b.cap?.max} at once)`
@@ -200,14 +215,17 @@ export const allBlocked = <H>(wait: Blocked<H>[]): boolean => wait.length > 0 &&
 export function blockedWords(wait: Blocked<unknown>[]): { is: string; fix: string; at: string; row: string } {
   const gone = wait.some((b) => b.unavailable)
   const zero = wait.some((b) => !b.unavailable)
+  // what the unavailable ones are: off their CLI's list, on a CLI that offers no model at all, or both
+  const none = wait.some((b) => b.noModels)
+  const off = none ? (wait.some((b) => b.unavailable && !b.noModels) ? `${UNAVAILABLE} or ${NO_MODELS}` : NO_MODELS) : UNAVAILABLE
   if (gone && zero)
     return {
-      is: `blocked (0 allowed, or ${UNAVAILABLE})`,
+      is: `blocked (0 allowed, or ${off})`,
       fix: 'change its agent, a limit or the available models',
       at: ' in Settings → Models → Limits & usage',
-      row: `Blocked: every model it may use is 0 allowed or ${UNAVAILABLE}`,
+      row: `Blocked: every model it may use is 0 allowed or ${off}`,
     }
-  if (gone) return { is: UNAVAILABLE, fix: 'change its agent or the available models', at: ' in Settings → Models', row: `Blocked: every model it may use is ${UNAVAILABLE}` }
+  if (gone) return { is: off, fix: 'change its agent or the available models', at: ' in Settings → Models', row: `Blocked: every model it may use is ${off}` }
   return { is: 'blocked (0 allowed)', fix: 'change its agent or a limit', at: ' in Settings → Models → Limits & usage', row: 'Blocked: every model it may use is 0 allowed' }
 }
 
@@ -221,7 +239,7 @@ export function waitWords<H>(wait: Blocked<H>[], o: { words?: (h: H) => string; 
     .map((b) => {
       if (b.why === 'quota' && b.quota) return `${words(b.harness)} (${quotaWords(b.quota)}${untilWords(b.quota)})`
       if (b.why === 'out') return `${words(b.harness)} (out${b.until ? ` until ${b.until}` : ''})`
-      if (b.unavailable) return `${words(b.harness)} (${UNAVAILABLE})`
+      if (b.unavailable) return `${words(b.harness)} (${b.noModels ? 'its CLI offers no model' : UNAVAILABLE})`
       const c = b.cap!
       const where = c.scope === 'space' ? ` in ${shown(c.space!)}` : ''
       if (b.why === 'blocked') return `${words(b.harness)}${where} (${BLOCKED})`

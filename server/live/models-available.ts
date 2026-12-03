@@ -4,9 +4,10 @@
 // into models left out of their CLI's list. Nothing is stored here: a read of the settings and of the CLIs' lists, with what
 // runs now as a parameter, and a plan that only ever runs when the human asks (applyMove).
 import { patternOf } from '../../shared/available-models.ts'
+import { SINGLE_ACCOUNT } from '../../shared/harness.ts'
 import { parseMaxAtOnce, withEntry, type MaxEntry } from '../../shared/model-caps.ts'
 import type { AvailableCli, AvailableModel, AvailableMove, MatrixRole, ModelsAvailable } from '../../shared/types.ts'
-import { accounts } from './cli-accounts.ts'
+import { accounts, baseKind } from './cli-accounts.ts'
 import { configuredOf, harnessName, keyOf } from './models-summary.ts'
 import { patternsOrAll, rawOf, SCOPED_CLIS, scopeKeyOf, scopeViewOf, type Model, type ScopeView } from './models.ts'
 import { placeId } from './places.ts'
@@ -42,15 +43,28 @@ function capLevels(s: Settings, spaces: { key: string; name: string }[]): { word
   return [own('machine', 'this machine'), own('all', 'Everywhere'), ...spaced]
 }
 
-/** where a model is named, in words: its slots, its caps, and the agents running on it */
-function usedOf(key: string, conf: ReturnType<typeof configuredOf>, caps: ReturnType<typeof capLevels>, running: string[]): string[] {
-  const lower = key.toLowerCase()
+/** the slots of the table that a model key matches, in words, each with the spaces it is read at: "Tasks · Primary (home, app)" */
+function slotsNaming(conf: ReturnType<typeof configuredOf>, matches: (key: string) => boolean): string[] {
   const slots = new Map<string, string[]>()
-  for (const c of conf.filter((x) => x.key === key)) {
+  for (const c of conf.filter((x) => matches(x.key))) {
     const slot = `${TITLE[c.role]} · ${c.n === 0 ? 'Primary' : `Backup ${c.n}`}`
     slots.set(slot, [...(slots.get(slot) ?? []), c.space])
   }
-  const out = [...slots].map(([slot, where]) => `${slot} (${[...new Set(where)].join(', ')})`)
+  return [...slots].map(([slot, where]) => `${slot} (${[...new Set(where)].join(', ')})`)
+}
+
+/** where a CLI that offers no model is still named, in words: its slots (the entries of the chains at each space, whether they name
+ *  a model of it or its own default) and the agents running on it now. Nothing when nothing names it */
+function pointingAt(kind: string, conf: ReturnType<typeof configuredOf>, running: string[]): string[] {
+  const mine = (key: string) => baseKind(harnessOf(providerOf(key))) === kind
+  const n = running.filter(mine).length
+  return [...slotsNaming(conf, mine), ...(n ? [`${n} running`] : [])]
+}
+
+/** where a model is named, in words: its slots, its caps, and the agents running on it */
+function usedOf(key: string, conf: ReturnType<typeof configuredOf>, caps: ReturnType<typeof capLevels>, running: string[]): string[] {
+  const lower = key.toLowerCase()
+  const out = slotsNaming(conf, (k) => k === key)
   for (const level of caps) {
     const e = level.entries.find((x) => x.pattern === lower)
     if (e) out.push(e.max === 0 ? `blocked, 0 allowed (${level.words})` : `cap ${e.max} (${level.words})`)
@@ -89,6 +103,8 @@ export function availableView(f: AvailableInput): ModelsAvailable {
         from: pick.from === 'machine' || pick.from === 'all' ? pick.from : 'default',
         models,
         unmatched: view.unmatched,
+        ...(view.none ? { none: true as const } : {}),
+        pointing: pointingAt(kind, conf, f.running),
         ...(names.length ? { accounts: names } : {}),
       },
     ]
@@ -110,26 +126,47 @@ function modelOfEntry(kind: string, pattern: string, universe: Model[]): { model
 /**
  * What "Move blocked models here" does: each model with a `=0` entry in models.maxAtOnce at this machine or Everywhere
  * becomes unavailable in its CLI's list, and its entry goes; an entry that names a model no CLI lists any more goes too.
- * Left alone: provider entries, every cap above 0, space-level entries, an account's models (the list is its CLI's, not an
- * account's), a model of a CLI whose list is not read yet, and a CLI's older models or pi's outside its enabledModels (not
- * part of the list). A CLI whose every model is at 0 is skipped, so a list is never left empty. When this machine's own caps
+ * A CLI blocked whole is written as its list set to `none` (it offers no model, its own default included) and its entries
+ * go: a CLI's own entry at 0 (`codex=0`, `claude=0`, `agy=0`: the entry of a CLI that is one provider) or every one of its
+ * models at 0. Before `none` existed neither could be written as a list: the first was left alone and the second skipped.
+ * Claude Code's extra accounts follow its list, and none would block them too: where it has accounts it is left as it is,
+ * and the plan says so (`skipped`).
+ * Left alone: every other provider's entry (one of pi's or OpenCode's several, an account's own), every cap above 0,
+ * space-level entries, an account's models (the list is its CLI's, not an account's), a model of a CLI whose list is not
+ * read yet, and a CLI's older models or pi's outside its enabledModels (not part of the list). When this machine's own caps
  * are all taken out, Everywhere's caps apply here from then on, and the plan says which (`fallback`).
  */
 export function movePlan(f: AvailableInput): AvailableMove {
   const levels = capLevels(f.settings, f.spaces).filter((l): l is typeof l & { level: 'all' | 'machine' } => l.level !== 'space')
   const zeros = levels.flatMap((l) => l.entries.filter((e) => e.max === 0).map((e) => ({ ...e, level: l.level })))
+  type Zero = (typeof zeros)[number]
   let untouched = 0
-  const byKind = new Map<string, { view: ScopeView; items: { entry: (typeof zeros)[number]; model: Model }[] }>()
+  const viewOf = (kind: string) => scopeViewOf(kind, patternsOrAll(f.settings.pick(scopeKeyOf(kind), 'machine').value))
+  // per CLI: its models with an entry at 0 (in its list), and the entries of its own (`codex=0`)
+  const byKind = new Map<string, { view: ScopeView; items: { entry: Zero; model: Model }[]; own: Zero[] }>()
+  const slot = (kind: string, view: ScopeView) => byKind.get(kind) ?? byKind.set(kind, { view, items: [], own: [] }).get(kind)!
   const entries: AvailableMove['entries'] = []
   const gone: AvailableMove['entries'] = []
+  const accountNames = accounts().map((a) => a.label)
+  const skipped: AvailableMove['skipped'] = []
+  /** Claude Code left as it is where its list would become none and its accounts follow it: said once */
+  const leave = (kind: string) => {
+    if (!skipped.some((s) => s.kind === kind)) skipped.push({ kind, name: harnessName(kind), accounts: accountNames })
+  }
   for (const z of zeros) {
-    // a provider's own entry is a decision of its own, not a model's
     if (!z.pattern.includes('/')) {
-      untouched++
+      // a CLI's own entry (codex=0) blocks all of it, as a list set to none does; any other provider's is a decision of its own
+      const own = SINGLE_ACCOUNT.find((k) => k === z.pattern)
+      const view = own ? viewOf(own) : undefined
+      if (!own || !view) untouched++
+      else if (own === 'claude' && accountNames.length) {
+        untouched++
+        leave(own)
+      } else slot(own, view).own.push(z)
       continue
     }
     const kind = SCOPED_CLIS.find((k) => k === harnessOf(providerOf(z.pattern)))
-    const view = kind ? scopeViewOf(kind, patternsOrAll(f.settings.pick(scopeKeyOf(kind), 'machine').value)) : undefined
+    const view = kind ? viewOf(kind) : undefined
     // an account's, or a CLI whose list is not read yet: no telling what it names
     if (!kind || !view?.universe.length) {
       untouched++
@@ -137,18 +174,33 @@ export function movePlan(f: AvailableInput): AvailableMove {
     }
     const hit = modelOfEntry(kind, z.pattern, view.universe)
     if (!hit.model) gone.push({ pattern: z.pattern, level: z.level, kind })
-    else if (hit.inList) byKind.set(kind, { view, items: [...(byKind.get(kind)?.items ?? []), { entry: z, model: hit.model }] })
+    else if (hit.inList) slot(kind, view).items.push({ entry: z, model: hit.model })
     else untouched++
   }
   const clis: AvailableMove['clis'] = []
-  const skipped: AvailableMove['skipped'] = []
-  for (const [kind, { view, items }] of byKind) {
+  for (const [kind, { view, items, own }] of byKind) {
     const out = new Set(view.excluded.map((m) => m.id))
     const moving = new Set(items.map((x) => x.model.id))
     const remains = view.universe.filter((m) => !out.has(m.id) && !moving.has(m.id))
-    if (!remains.length) {
-      untouched += items.length
-      skipped.push({ kind, name: harnessName(kind) })
+    // blocked whole: the CLI's own entry, or every model of it at 0 (or left out already): its list becomes none
+    if (own.length || !remains.length) {
+      if (kind === 'claude' && accountNames.length) {
+        untouched += items.length + own.length
+        leave(kind)
+        continue
+      }
+      // (a list that is none already only loses the entries)
+      if (!view.none)
+        clis.push({
+          kind,
+          name: harnessName(kind),
+          key: scopeKeyOf(kind),
+          models: view.universe.filter((m) => !out.has(m.id)).map((m) => ({ id: m.id, label: m.label })),
+          entries: items.length + own.length,
+          text: 'none',
+        })
+      for (const x of items) entries.push({ pattern: x.entry.pattern, level: x.entry.level, kind, label: x.model.label })
+      for (const x of own) entries.push({ pattern: x.pattern, level: x.level, kind, label: `${harnessName(kind)} (every model)`, whole: true })
       continue
     }
     // a model that is left out already only loses its entry: the CLI's list, as its patterns have it, is left alone

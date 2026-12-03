@@ -3,7 +3,7 @@
 // What the restart sheet offers (restartInfo) and the calm hint a chat shows once Settings say something else than
 // what its agent runs on (restartHint) come from here.
 import type { Message, RestartCli, RestartHint, RestartInfo } from '../../shared/types.ts'
-import { effortFor, effortsOf, excludedModel, findModel, modelArg, modelsOf } from './models.ts'
+import { effortFor, effortsOf, excludedModel, findModel, modelArg, modelsOf, noModels } from './models.ts'
 import { picksOf } from './model-picks.ts'
 import { orderByPicks } from '../../shared/picks.ts'
 import { chatProblem } from './readers/index.ts'
@@ -117,7 +117,8 @@ export function restartClis(kinds: string[], picksOfKind: (kind: string) => { pi
     .filter((kind) => !chatProblem(kind))
     .map((kind) => {
       const c = modelsOf(kind)
-      if (!c) return { kind, name: name(kind) }
+      // (a CLI that offers no model, its list is none, has none to pick: its Model reads Default, as a CLI with no list)
+      if (!c || noModels(kind)) return { kind, name: name(kind) }
       const picks = picksOfKind(kind)
       // (never one Shepherdr's own list of available models leaves out)
       const saved = (c.others ?? []).filter((m) => (picks.pinned.includes(m.id) || picks.recent.includes(m.id)) && !excludedModel(kind, m.id))
@@ -139,7 +140,10 @@ export function restartClis(kinds: string[], picksOfKind: (kind: string) => { pi
 /** what the restart sheet shows: what it runs on now, what Settings say (what it restarts with unless changed), the
  *  CLIs it may restart on */
 export function restartInfo(o: { role: 'task' | 'coordinator'; space?: string; on: Harness; want: Harness; kinds: string[]; working: boolean; onKnown?: boolean }): RestartInfo {
-  const kinds = o.kinds.includes(o.on.kind) ? o.kinds : [o.on.kind, ...o.kinds]
+  // a CLI that offers no model (its list is none) is not offered for a new choice; the one it runs on, and the one Settings
+  // say, stay (marked, as a model its list leaves out stays where it is named)
+  const kept = (k: string) => k === o.on.kind || k === o.want.kind || !noModels(k)
+  const kinds = (o.kinds.includes(o.on.kind) ? o.kinds : [o.on.kind, ...o.kinds]).filter(kept)
   const clis = restartClis(kinds)
   // Discovery keeps older, still-supported models outside the short picker list. Keep a recognized launch or
   // inherited choice selectable rather than falsely call it unavailable.

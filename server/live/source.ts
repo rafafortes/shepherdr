@@ -88,7 +88,7 @@ import { boxDir } from './mfs.ts'
 import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
-import { excludedKey, findModel, modelsOf, SCOPE_KEYS } from './models.ts'
+import { excludedKey, findModel, modelsOf, noModelsKey, SCOPE_KEYS } from './models.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
@@ -1018,7 +1018,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         why,
         words: this.engine.holdLine(t, line),
         ...(t.priority ? { priority: true } : {}),
-        ...(why === 'blocked' && c && 'wait' in c ? { blockedBy: { zero: c.wait.some((b) => !b.unavailable), unavailable: c.wait.some((b) => b.unavailable) } } : {}),
+        ...(why === 'blocked' && c && 'wait' in c
+          ? {
+              blockedBy: {
+                zero: c.wait.some((b) => !b.unavailable),
+                unavailable: c.wait.some((b) => b.unavailable),
+                ...(c.wait.some((b) => b.noModels) && c.wait.every((b) => !b.unavailable || b.noModels) ? { noModels: true as const } : {}),
+              },
+            }
+          : {}),
         ...(full?.cap ? { entry: { name: patternName(full.name), count: full.cap.count, max: full.cap.max } } : cap ? { entry: { name: cap.shown, count: cap.working, max: cap.max } } : {}),
         ...(quota?.quota ? { quota: { name: patternName(quota.name), words: `${quotaWords(quota.quota)}${untilWords(quota.quota)}` } } : {}),
       }
@@ -2677,6 +2685,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       own: this.settings.maxAtOnce(space),
       out: (key) => this.engine.outNow?.(key),
       unavailable: excludedKey,
+      noModels: noModelsKey,
       quota: (provider) => quotas.get(provider),
       ...(alertAt !== undefined ? { alertAt } : {}),
       shown: (x) => this.places.shownName(x),

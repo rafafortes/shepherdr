@@ -88,6 +88,14 @@ export function foldOf(m: ModelsMatrix): { folded: MatrixRow[]; above: string } 
 /** "1 space follows Everywhere: a" */
 export const foldWords = (n: number, above: string, names: string[]) => `${n} ${n === 1 ? 'space follows' : 'spaces follow'} ${above}: ${names.join(', ')}`
 
+/** whether a CLI may be picked for a new choice: it is on (not off), and it offers a model (a CLI whose available list is none
+ *  does not: it starts nothing, so the pickers leave it out, and the slot that already names it keeps its words) */
+export const pickable = (m: ModelsMatrix, cli: string) => cli !== OFF && !m.catalog[cli]?.none
+
+/** the CLI a new entry of a slot starts on: `want` (the CLI of the entry before it, or the one it is inserted above; off stays off)
+ *  when it may be picked, else the first of the slot's CLIs that may; off when none can */
+export const firstPickable = (m: ModelsMatrix, slot: MatrixSlot, want?: string) => (want && (want === OFF || pickable(m, want)) ? want : (slot.clis.find((c) => pickable(m, c)) ?? OFF))
+
 /** the rows an editor's controls are: a slot's Agent, Model and Effort (a backup's Backup, Backup model, Backup effort), or
  *  a plain column's one control; the model and effort rows offer what the CLI takes, as Settings does */
 export function controlsOf(m: ModelsMatrix, row: MatrixRow, t: Target): SettingRow[] {
@@ -112,7 +120,8 @@ export function controlsOf(m: ModelsMatrix, row: MatrixRow, t: Target): SettingR
           ids: Object.fromEntries(cat.models.map((x) => [x.label, x.id])),
         }
   return [
-    { label: a, key: slot.cli, value: cli, options: slot.clis },
+    // the one the slot names stays in the list (with its words), and so does off: a CLI that offers no model is not offered
+    { label: a, key: slot.cli, value: cli, options: slot.clis.filter((c) => c === cli || c === OFF || pickable(m, c)) },
     modelRow,
     cat ? { label: c, key: slot.effort, value: row.values[slot.effort]?.value ?? 'default', options: ['default', ...levels] } : { label: c, key: slot.effort, value: 'default', fixed: true },
   ]

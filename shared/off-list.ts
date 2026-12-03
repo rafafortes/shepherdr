@@ -23,8 +23,10 @@ export const offModels = <M extends Listed>(models: M[]): M[] => models.filter((
 
 /** a provider the list offers no model of, whose listed models are all left out with nothing running or held on them: it is not
  *  listed (what it says is behind its CLI's closed line). A provider with no models at all, or one the list offers a model of, is
- *  listed as it always was */
-export const fullyOff = (p: { models: Listed[]; offered: number }): boolean => p.offered === 0 && p.models.length > 0 && p.models.every((m) => m.unavailable && !busyOff(m))
+ *  listed as it always was; except one of a CLI whose list is `none` (`noModels`): that CLI offers no model, so a provider of it is
+ *  not listed whether it names a model or only has a cap or usage of its own, unless something runs or waits on it */
+export const fullyOff = (p: { models: Listed[]; offered: number; noModels?: true }): boolean =>
+  (!!p.noModels || (p.offered === 0 && p.models.length > 0)) && p.models.every((m) => m.unavailable && !busyOff(m))
 
 /** a provider as the left-out entries read it: its CLI, its own cap and space caps, its week's usage, and its models */
 export interface LeftProvider {
@@ -32,6 +34,7 @@ export interface LeftProvider {
   harness: string
   models: (Listed & { key: string })[]
   offered: number
+  noModels?: true
   atOnce: { own?: unknown; spaces?: unknown[] }
   usage: { d7: { calls: number } }
 }

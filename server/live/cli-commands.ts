@@ -43,7 +43,7 @@ import { chatDir } from './inbox.ts'
 import type { Machines } from './machines.ts'
 import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
-import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, scopeKeyOf, scopeView } from './models.ts'
+import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, noModels, scopeKeyOf, scopeView } from './models.ts'
 import { keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
@@ -878,7 +878,7 @@ export class CliCommands {
             // the models Shepherdr's own list (<cli>.models) leaves out are named apart from the older ones the CLI's own table keeps
             const left = new Set(scopeView(k!)?.excluded.map((m) => m.id))
             const older = (c.others ?? []).filter((m) => !left.has(m.id))
-            return `${CLI_NAME[k!]} (--agent ${k}), effort levels ${c.efforts.join(', ')}:\n${rows.length ? rows.join('\n') : '  any model id it knows'}${older.length ? `\n  it also takes older ones by id: ${older.map((m) => m.id).join(', ')}` : ''}${left.size ? `\n  left out by ${scopeKeyOf(k!)}, still taken by id: ${[...left].join(', ')}` : ''}`
+            return `${CLI_NAME[k!]} (--agent ${k}), effort levels ${c.efforts.join(', ')}:\n${rows.length ? rows.join('\n') : noModels(k!) ? `  none: ${scopeKeyOf(k!)} is none, so it offers no model on this machine (its own default included)` : '  any model id it knows'}${older.length ? `\n  it also takes older ones by id: ${older.map((m) => m.id).join(', ')}` : ''}${left.size ? `\n  left out by ${scopeKeyOf(k!)}, still taken by id: ${[...left].join(', ')}` : ''}`
           })
           .join('\n\n')
       }
@@ -1845,7 +1845,8 @@ function fit(p: Parsed, flag: '' | 'reviewer-', kind: string, model?: string): {
   if (((m && m !== 'default') || (e && e !== 'default')) && !c) throw new Error(`Shepherdr passes a model and effort to Claude Code, Codex, pi, OpenCode and Antigravity only; ${name} runs on its own`)
   if (m !== undefined && refuse(`task.model`, m)) throw new Error(`--${flag}model ${m}: ${refuse('task.model', m)}`)
   const found = m && m !== 'default' ? findModel(kind, m) : undefined
-  if (m && m !== 'default' && knowsModels(kind) && !found) throw new Error(`--${flag}model ${m}: ${name} has no such model. It takes ${c!.models.map((x) => x.id).join(', ')}, or default`)
+  if (m && m !== 'default' && knowsModels(kind) && !found)
+    throw new Error(`--${flag}model ${m}: ${name} has no such model. It takes ${(noModels(kind) ? (c!.others ?? []) : c!.models).map((x) => x.id).join(', ')}, or default`)
   const on = m === undefined ? model : m === 'default' ? undefined : (found?.id ?? m)
   if (e !== undefined && e !== 'default') {
     const levels = effortsOf(kind, on)

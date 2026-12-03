@@ -9,7 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChainDefaultPlan, ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
-import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
+import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, pickable, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
 import { press } from './drag.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
@@ -515,7 +515,7 @@ export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; rol
 export function ReplaceModel({ m, onClose }: { m: ModelsMatrix; onClose: () => void }) {
   const base = m.slots[0]
   const t: Target = { slot: base }
-  const clis = base.clis.filter((c) => c !== 'off')
+  const clis = base.clis.filter((c) => pickable(m, c))
   const [named, setNamed] = useState<ModelReplaceResult | null>(null)
   const [from, setFrom] = useState('')
   const [draft, setDraft] = useState<MatrixRow>(() => withValues(m.rows[0], [[base.cli, clis[0] ?? 'default']]))
