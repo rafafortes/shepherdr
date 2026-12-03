@@ -67,6 +67,7 @@ import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
 import { entryPatterns, type HeldFact, knownOf, limitsView } from '../live/limits-view.ts'
 import { computeModelRanking } from '../live/model-ranking.ts'
 import { findModel, TABLE } from '../live/models.ts'
+import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
 import { keyOf, type LiveAgent, modelsSummary, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
@@ -728,6 +729,11 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
 
   /** the summary as the live source reads it, over the demo's own tasks: the working ones are its live agents, and what
    *  they run on is what counts toward models.maxAtOnce; `providers` show even with nothing else */
+  /** what Models → Available models reads, over the demo's world: its settings, and the model each working task runs on */
+  private availableInput() {
+    return { settings: this.stores[D.DEMO_HOST], host: D.DEMO_HOST, spaces: this.matrixSpaces(), running: this.runsNow().map((r) => r.key) }
+  }
+
   private summaryNow(providers: string[] = []) {
     const spaces = this.matrixSpaces()
     const rows = modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, spaces).rows.map((r) => r.id)
@@ -1093,6 +1099,17 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
             this.matrixSpaces().map((x) => x.key),
           ).map(providerOf),
         )
+      case 'models-available':
+        return availableView(this.availableInput())
+      case 'models-move-blocked': {
+        const plan = movePlan(this.availableInput())
+        if (!a.apply) return { ok: true, move: plan }
+        const r = applyMove(this.stores[D.DEMO_HOST], plan)
+        if (!r.ok) return { ok: false, error: r.error }
+        this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
+        this.emit('snapshot')
+        return { ok: true, move: plan }
+      }
       case 'model-ranking':
         return this.modelRanking(a)
       case 'ranking-weights': {

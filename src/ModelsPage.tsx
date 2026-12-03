@@ -9,6 +9,7 @@ import type { MatrixRow, MatrixSlot, ModelsMatrix, ModelsSummary as Summary, Set
 import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Anchored, OnTop } from './anchored.tsx'
+import AvailableModels from './AvailableModels.tsx'
 import { Pop } from './cell-pop.tsx'
 import { press } from './drag.ts'
 import { ProfilesBar } from './Profiles.tsx'
@@ -509,6 +510,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
             </ul>
           </section>
         ))}
+        <AvailableModels phone={phone} />
         {summary ? <ModelsSummary s={summary} phone={phone} go={goTo} extra={<QuotaSettings phone={phone} />} capOpen={capOpen} onCapOpen={setCapOpen} /> : null}
         <OnTop>
           {bulk ? <SetForEverySpace m={m} slot={bulk} phone={phone} onClose={() => setBulk(null)} /> : null}
@@ -669,6 +671,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
         </table>
       </div>
       <Small className="text-pretty">Strong: set in that row. Faint: inherited, with where it comes from. Each cell's values are written at its row's level.</Small>
+      <AvailableModels phone={phone} />
       {summary ? <ModelsSummary s={summary} phone={phone} go={goTo} extra={<QuotaSettings phone={phone} />} capOpen={capOpen} onCapOpen={setCapOpen} /> : null}
       <OnTop>
         {bulk ? <SetForEverySpace m={m} slot={bulk} phone={phone} onClose={() => setBulk(null)} /> : null}

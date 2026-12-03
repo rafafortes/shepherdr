@@ -1013,6 +1013,51 @@ export interface ModelsSummary {
   caps: { all: string; machine: string; place: string; spaces: SummarySpaceText[] }
 }
 
+/** Settings → Models → Available models (models-available.ts): per CLI, every model its list of available models covers,
+ *  and whether each one is available now */
+export interface AvailableModel {
+  id: string
+  label: string
+  /** the part of the id before its first slash (pi's and OpenCode's providers); none where ids carry no provider */
+  provider?: string
+  available: boolean
+  /** where the model is still named, in words: its slots ("Tasks · Primary (lyvora-app)"), a cap, agents running on it now */
+  used: string[]
+}
+export interface AvailableCli {
+  /** the CLI's kind (claude, codex, pi, opencode, agy), its name in words and the setting that holds its list */
+  kind: string
+  name: string
+  key: string
+  /** the list as this machine reads it ('all', or glob patterns) and where it is set */
+  text: string
+  from: 'machine' | 'all' | 'default'
+  models: AvailableModel[]
+  /** the patterns keep none of the models, so every one is offered */
+  unmatched: boolean
+  /** the CLI's extra accounts that follow its list (Claude Code's), by name */
+  accounts?: string[]
+}
+/** what "Move blocked models here" would do: the `=0` entries of models.maxAtOnce at this machine or Everywhere that name a
+ *  model one CLI lists (the model becomes unavailable in that CLI's list) or no CLI lists any more, and the entries it
+ *  leaves alone. Nothing runs by itself: the screen asks first, then the models-move-blocked action applies it */
+export interface AvailableMove {
+  /** per CLI the move changes: the models that become unavailable, the entries that name its models, and the list it writes */
+  clis: { kind: string; name: string; key: string; models: { id: string; label: string }[]; entries: number; text: string }[]
+  /** every entry the move takes out: its pattern, the level it is at, and the CLI and model it names (none: no CLI lists it) */
+  entries: { pattern: string; level: 'all' | 'machine'; kind?: string; label?: string }[]
+  /** a CLI whose every model is at 0: left as it is, so its list never ends up empty */
+  skipped: { kind: string; name: string }[]
+  /** `=0` entries left alone: a provider's, an account's, a model of a CLI whose list is not read yet, a CLI's older model */
+  untouched: number
+}
+export interface ModelsAvailable {
+  /** this machine's place id: where a write of a list goes */
+  place: string
+  clis: AvailableCli[]
+  move: AvailableMove
+}
+
 /** Settings → Limits (limits-view.ts): every limit this machine holds, at each level it is set, with the numbers now. A
  *  cell is one setting in one row (Everywhere, this machine, or a space): its control as Settings draws it (`row`, with
  *  the value its level reads), where that value comes from, and the live number beside it. Its writes are the setting
@@ -1652,6 +1697,12 @@ export type Action =
   | { type: 'models-matrix' }
   /** Settings → Models → Summary: per provider and model, what they run, use and ran out of, and the warnings (read only) */
   | { type: 'models-summary' }
+  /** Settings → Models → Available models: each CLI's models with which are available, and what "Move blocked models here" would do (read only) */
+  | { type: 'models-available' }
+  /** "Move blocked models here": the models with a `=0` entry in models.maxAtOnce (this machine's or Everywhere's) become
+   *  unavailable in their CLI's list, and those entries go, in one write. Without `apply` it only answers what it would do.
+   *  Only ever asked for by the human; nothing runs it by itself */
+  | { type: 'models-move-blocked'; apply?: boolean }
   /** Settings → Limits: every limit of this machine at each level, the spaces' and the providers' caps, what waits and why (read only) */
   | { type: 'limits-view' }
   /** Settings → Models → Quotas: read each quota now, at most once a minute per provider (quotas.ts refresh) */

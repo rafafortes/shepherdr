@@ -536,6 +536,31 @@ order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follo
 - `shepherdr models` names the models a list leaves out apart from the CLI's older ones. The lists are not part of a
   [profile](#profiles).
 
+**On the Models page**, under the table and above the Summary, **Available models** shows each CLI as one closed line
+(`Claude Code · 3 of 4 available`, `pi · all 11 available`). A line opens to the CLI's whole list, offered and left out: a
+search box (a model's name or its id), **All** and **None**, and a checkbox per model, grouped by provider where ids carry
+one (pi's and OpenCode's), each group with its own count, All and None. With a search typed, All and None act on the
+models it shows. A model that a slot, a cap or a running agent still names says where ("In use: Tasks · Primary
+(lyvora-app) · cap 3 (this machine)"); unchecking it is allowed, and the mark then reads "Still in use, left out". A change
+is written at once as the CLI's `<cli>.models` at **this machine**, through the same setting action Settings uses: the
+checked models as a list (their ids, in the CLI's own order), or `all` when every one is checked. None checked writes
+nothing (an empty list would mean every model): the page asks for one. A CLI whose patterns keep no model says so on its
+line, and **Write patterns** opens the Settings page where its patterns are text (OpenCode's own page, or Available
+models).
+
+- **Move blocked models here…** shows while some model has a 0 in **Most at once per model or provider**
+  (`models.maxAtOnce`) at this machine or Everywhere: the allowlist that was built by hand out of zero caps. A preview
+  comes first, with the counts per CLI (`OpenCode: 37 models become unavailable`), the entries that name a model no CLI
+  lists any more, and the entries that go in all. **Move** then leaves those models out of their CLI's list (written at
+  this machine, in one write with the cap texts) and takes their 0 out of the level it is at (a level left with no
+  entry goes back to what the level above gives, as the cap editors do). A 0 on a model no CLI lists any more goes too.
+  It leaves alone every provider's own entry, every cap above 0, every space's own entries, an account's models, a model
+  of a CLI whose list is not read yet, and a CLI's older models. A CLI whose every model is at 0 is skipped, so its list
+  is never empty. Nothing moves by itself: it runs only when you press Move, never on load or on an update, and
+  running agents keep running.
+- The read actions are `models-available` (each CLI's models with which are available and where each is named) and
+  `models-move-blocked` (`apply: true` moves; without it, the preview).
+
 ### Summary
 
 Under the table (on a phone, under the cards) is the **Summary**: where the work runs, per provider and per model, and what

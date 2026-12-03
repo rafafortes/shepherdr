@@ -241,7 +241,7 @@ export interface ScopeView {
 export const scopeView = (kind: string): ScopeView | undefined => scopeViewOf(kind, scopes[baseKind(kind)])
 
 /** the same for patterns of the caller's own: a seeded world's settings (the demo's) never set the live lists */
-function scopeViewOf(kind: string, patterns: string[] | undefined): ScopeView | undefined {
+export function scopeViewOf(kind: string, patterns: string[] | undefined): ScopeView | undefined {
   const base = baseKind(kind)
   const got = rawOf(base)
   if (!got) return undefined
@@ -272,6 +272,16 @@ export function scopePatterns(text: string): string[] | undefined {
   if (list.includes('all')) throw new Error('Write all on its own, or the patterns without it.')
   for (const p of list) if (!/^[a-z0-9._\-/*?]+$/.test(p)) throw new Error(`${p} is not a model pattern: use letters, digits, . - _ / and the wildcards * ?`)
   return list
+}
+
+/** a list's text as patterns, or none (every model) for a text no pattern list can be: for a value read from outside
+ *  Settings, which refuses such a text when it is set and drops one a file holds */
+export function patternsOrAll(text: string): string[] | undefined {
+  try {
+    return scopePatterns(text)
+  } catch {
+    return undefined
+  }
 }
 
 /** pi's models named with their provider, as parsePi names them now: a list read before it did named most without */

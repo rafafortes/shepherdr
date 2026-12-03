@@ -88,6 +88,7 @@ import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { findModel, modelsOf } from './models.ts'
+import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
 import {
@@ -837,6 +838,14 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       ...(t.agent ? { agent: t.agent } : {}),
     }))
     this.evalLedger.backfill({ tasks, agents, gates, chatUsage: (chat) => this.usage.chatUsage(chat), adviceChats: this.advices.counts() })
+  }
+
+  /** what Models → Available models reads: the settings, the table's places, and the model of each agent running now */
+  private availableInput() {
+    const running = Object.values(this.agents.records)
+      .filter((r) => this.agents.status(r.key) !== 'gone')
+      .map((r) => keyOf(r.kind, r.model))
+    return { settings: this.settings, host: HOST, spaces: this.matrixSpaces(), running }
   }
 
   /** Settings → Models → Summary and Settings → Limits: the providers and models, what runs and waits, the usage and
@@ -4336,6 +4345,17 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces())
       case 'models-summary':
         return this.summaryNow()
+      case 'models-available':
+        return availableView(this.availableInput())
+      case 'models-move-blocked': {
+        // the human's own request, never run by itself: the plan as the settings read it now, applied whole or not at all
+        const plan = movePlan(this.availableInput())
+        if (!a.apply) return { ok: true, move: plan }
+        const r = applyMove(this.settings, plan)
+        if (!r.ok) return { ok: false, error: r.error }
+        for (const key of r.keys) this.settingChanged(key)
+        return { ok: true, move: plan }
+      }
       case 'model-ranking':
         return this.modelRanking(a)
       case 'ranking-weights': {
