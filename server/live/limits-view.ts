@@ -1,4 +1,4 @@
-// Settings → Limits: every limit this machine holds, in one read. The machine's own (Max tasks, the start limits, the alert
+// Settings → Models → Limits & usage: every limit this machine holds, in one read. The machine's own (Max tasks, the start limits, the alert
 // thresholds), each space's (Max tasks, Merge train, and its sub-limit per provider or model), the providers and models
 // with their caps, and what waits now and why. Nothing is stored here and nothing is decided here: the settings are read
 // at each level the way Settings reads them (Settings.pick), the numbers now come from the health sample and the engine's
@@ -377,7 +377,7 @@ function providersOf(input: LimitsInput): LimitProvider[] {
   }))
 }
 
-/** the view of Settings → Limits: every table, the providers and the waiting groups (read only; the writes are the setting action) */
+/** the view of Settings → Models → Limits & usage: every table, the providers and the waiting groups (read only; the writes are the setting action) */
 export function limitsView(input: LimitsInput): LimitsView {
   const { settings: s, matrix } = input
   const machinePlace = matrix.machine.id

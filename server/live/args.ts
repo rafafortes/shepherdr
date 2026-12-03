@@ -253,7 +253,7 @@ export const TOPIC = {
                                                  same CLI resumes its session; another takes over with the chat so
                                                  far (a task's: its brief, commits and changes too). Its worktree,
                                                  branch and waiting messages stay; a coordinator's tasks go on.
-                                                 A model at its limit or blocked (Settings → Limits) is
+                                                 A model at its limit or blocked (Settings → Models → Limits & usage) is
                                                  refused before anything stops, with the reason
   shepherdr restart --all                        every coordinator of this machine's spaces whose Settings now say other
                                                  than what its agent runs on, one per space, exactly as a restart

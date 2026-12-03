@@ -1,4 +1,4 @@
-// Settings → Limits, the spaces under the limits: Set for every space…, the Priority column and its arrows, and the
+// Settings → Models → Limits & usage, the spaces under the limits: Set for every space…, the Priority column and its arrows, and the
 // tables fitting the Settings width, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
@@ -22,7 +22,7 @@ async function fresh(page: Page) {
   await page.evaluate(() => localStorage.removeItem('limits:columns'))
 }
 
-/** the Priority value each space of this machine holds now, as Settings → Limits reads it (off: no number) */
+/** the Priority value each space of this machine holds now, as Settings → Models → Limits & usage reads it (off: no number) */
 const places = async () => {
   const v = (await world.act({ type: 'limits-view' } as never)) as { spaces: { rows: { name: string; cells: Record<string, { row: { value: string } }> }[] } }
   return Object.fromEntries(v.spaces.rows.map((r) => [r.name, r.cells['space.priority']!.row.value]))
@@ -34,11 +34,12 @@ async function openLimits(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limits & usage' }).click()
   await settled(page)
 }
 
-describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop', () => {
   test('a press outside an open editor closes it without writing; Set for every space… with Everywhere resets the spaces to it', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
@@ -426,7 +427,7 @@ async function holdMoves(page: Page) {
   return w
 }
 
-describe.skipIf(!browser)('Settings → Limits: a move waits for an answer the write could not have overtaken (SHE-165)', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage: a move waits for an answer the write could not have overtaken (SHE-165)', () => {
   test('the arrows come back with the rows the move made, not with an answer sent before it', async () => {
     const set = (key: string, value: string | null, place: string) => world.act({ type: 'setting', key, value, place } as never)
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })

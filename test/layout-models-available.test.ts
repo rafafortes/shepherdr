@@ -55,6 +55,7 @@ async function openSection(page: Page, phone = false) {
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: /^Available models/ }).click()
   await settled(page)
   const section = page.locator('section[aria-label="Available models"]')
   await section.waitFor()

@@ -2499,7 +2499,7 @@ export class Engine extends Emitter<Events> {
   }
 
   /**
-   * The held line in one cheap string, read on each ask for Settings → Limits: each held task's id, why, since and
+   * The held line in one cheap string, read on each ask for Settings → Models → Limits & usage: each held task's id, why, since and
    * first-in-line, in the tasks' own order. The view is kept between asks (source.ts limitsNow) and this is what says it
    * is still true: a task held or let go, or a wait of a held task that changed, makes another build; a space's place or
    * another setting drops the kept view itself.
@@ -2511,7 +2511,7 @@ export class Engine extends Emitter<Events> {
   }
 
   /**
-   * The whole line of tasks waiting to start on this machine (Settings → Limits' Waiting now), as the engine has it. Held
+   * The whole line of tasks waiting to start on this machine (Settings → Models → Limits & usage' Waiting now), as the engine has it. Held
    * tasks are not here: the view takes those from heldTasks() so the screen cannot disagree with what starts next. Each
    * other task carries its own wait line and, when its wait chain ends at a task you can act on, that task's id and why.
    */

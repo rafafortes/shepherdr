@@ -52,6 +52,41 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
   test('on a phone: the same fallback, then the level cards', async () => {
     await opensThroughFallback(true)
   })
+  test("the Models page brings each tab's code when the tab is opened, not with the page", async () => {
+    if (!browser) return
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+    const asked: string[] = []
+    try {
+      page.on('request', (r) => {
+        const chunk = r.url().match(/\/(LimitsPage|SummaryTab|AvailableModels|ChainBlock)-[^/]*\.js$/)
+        if (chunk) asked.push(chunk[1] as string)
+      })
+      await page.goto(url())
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      await settled(page)
+      await page.getByRole('table', { name: 'Models by level', exact: true }).waitFor()
+      // Routing came with the page: nothing else was asked for
+      expect(asked).toEqual([])
+      await page.getByRole('tab', { name: /^Limits & usage/ }).click()
+      await page.getByRole('region', { name: 'Machine limits' }).waitFor()
+      expect(asked).toEqual(['LimitsPage'])
+      await page.getByRole('tab', { name: /^Summary/ }).click()
+      await page.getByRole('region', { name: 'Summary' }).waitFor()
+      expect(asked).toEqual(['LimitsPage', 'SummaryTab'])
+      await page.getByRole('tab', { name: /^Available models/ }).click()
+      await page.getByRole('region', { name: 'Available models' }).waitFor()
+      expect(asked).toEqual(['LimitsPage', 'SummaryTab', 'AvailableModels'])
+      // a page with chains of its own asks for their editor when it opens, not before
+      await settings.getByRole('button', { name: 'Agents', exact: true }).click()
+      await page.getByRole('heading', { name: 'Chain', exact: true }).first().waitFor()
+      await settled(page)
+      expect(asked).toContain('ChainBlock')
+    } finally {
+      await page.close()
+    }
+  })
   test('a chunk that fails to load leaves the shell usable and shows a local error', async () => {
     const page = await browser!.newPage({ viewport: { width: 1280, height: 900 } })
     try {
@@ -64,8 +99,8 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
       await error.waitFor()
       expect(await error.textContent()).toContain("Couldn't load this page")
       // the rest of Settings still answers: one broken page does not take the screen down
-      await settings.getByRole('button', { name: 'Limits', exact: true }).click()
-      expect(await settings.getByRole('button', { name: 'Limits', exact: true }).count()).toBe(1)
+      await settings.getByRole('button', { name: 'Agents', exact: true }).click()
+      expect(await settings.getByRole('button', { name: 'Agents', exact: true }).getAttribute('aria-current')).toBe('page')
     } finally {
       await page.close()
     }

@@ -80,7 +80,7 @@ build, check and review the work is your own judgment.
    that times out leaves the pane and the lease running without giving you the findings.
    When every
    reviewer is full or out it waits up to 90 seconds, then tells you to end your turn: Shepherdr wakes you with the
-   reviewer to use, and that round is counted only then. When every reviewer is blocked (0 allowed in Settings → Limits),
+   reviewer to use, and that round is counted only then. When every reviewer is blocked (0 allowed in Settings → Models → Limits & usage),
    nothing waits and no round is counted: the answer says `No reviewer may run under the limits: every reviewer <id> may use
    is blocked (0 allowed).` (or, for models off the available models list, `No reviewer may run: every reviewer <id> may use
    is not on the available models list.`) Then run no review at all: say in your summary that this review did not run because

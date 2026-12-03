@@ -1,7 +1,7 @@
 // Playwright browser tests for configured Claude Code accounts (claude-work) across:
 // - Settings -> Agents (Tasks, Coordinators, Reviewer, Advisor, Backups)
-// - Settings -> Models (Quotas section with its own switch, Summary table single-account row right after Claude Code)
-// - Settings -> Limits (single-account row right after Claude Code)
+// - Settings -> Models -> Limits & usage (Quotas section with its own switch, the providers' table: single-account row right
+//   after Claude Code) and Summary (the same row)
 // - Restart agent... and Start with... controls
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
@@ -16,11 +16,12 @@ afterAll(() => {
   setAccountsForTest(undefined)
 })
 
-async function openSettingsPage(page: Page, name: string) {
+async function openSettingsPage(page: Page, name: string, tab?: string) {
   await page.goto(url())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: name, exact: true }).click()
+  if (tab) await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click()
   await settled(page)
   return settings
 }
@@ -53,14 +54,14 @@ describe.skipIf(!browser)('configured Claude account in the UI', () => {
     }
   })
 
-  test('appears in Settings -> Models (Quotas + Summary) and Settings -> Limits as its own single-account row right after Claude Code', async () => {
+  test('appears in Settings -> Models (Quotas, Limits & usage and Summary) as its own single-account row right after Claude Code', async () => {
     const page = await browser?.newPage({ viewport: { width: 1440, height: 900 } })
     if (!page) return
     try {
       await world.act({ type: 'setting', key: 'models.maxAtOnce', value: 'claude-work=2', place: 'm:vm-str' } as never)
 
-      // 1. Settings -> Models -> Quotas
-      await openSettingsPage(page, 'Models')
+      // 1. Settings -> Models -> Limits & usage -> Quotas
+      await openSettingsPage(page, 'Models', 'Limits & usage')
       const quotas = page.locator('section[aria-label="Quotas"]')
       await quotas.scrollIntoViewIfNeeded()
       const dtLabels = await quotas.locator('dt').allTextContents()
@@ -76,6 +77,7 @@ describe.skipIf(!browser)('configured Claude account in the UI', () => {
       await workSwitch.click()
 
       // 2. Settings -> Models -> Summary: own single-account row (no [Claude Code (work)] group header)
+      await page.getByRole('tab', { name: /^Summary/ }).click()
       const summary = page.locator('section[aria-label="Summary"]')
       await summary.scrollIntoViewIfNeeded()
       const summaryTable = summary.getByRole('table', { name: 'Providers and models' })
@@ -85,8 +87,8 @@ describe.skipIf(!browser)('configured Claude account in the UI', () => {
       expect(at(summaryLabels, 'Claude Code (work)')).toBeGreaterThan(at(summaryLabels, 'Claude Code'))
       expect(at(summaryLabels, 'Claude Code (work)')).toBeLessThan(at(summaryLabels, 'Codex'))
 
-      // 3. Settings -> Limits: own single-account row right after Claude Code
-      await openSettingsPage(page, 'Limits')
+      // 3. Settings -> Models -> Limits & usage: own single-account row right after Claude Code
+      await openSettingsPage(page, 'Models', 'Limits & usage')
       const limitsTable = page.getByRole('table', { name: 'Providers and models' })
       await limitsTable.scrollIntoViewIfNeeded()
       await limitsTable.waitFor()

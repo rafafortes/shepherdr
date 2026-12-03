@@ -1,4 +1,4 @@
-// Settings → Limits, the bulk actions on the sub-limits: a column's Set for every space… writes each space its own number
+// Settings → Models → Limits & usage, the bulk actions on the sub-limits: a column's Set for every space… writes each space its own number
 // (inside the machine's total), a provider's Clear every space's sub-limit takes each space's entry back, and a column the
 // + column added stays until it is removed. The desktop table; each test is short (the browser and the world are shared).
 import { describe, expect, test } from 'bun:test'
@@ -16,7 +16,8 @@ async function openWithSparkCaps(page: Page) {
   await page.evaluate(() => localStorage.removeItem('limits:columns'))
   await page.goto(url())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limits & usage' }).click()
   await settled(page)
 }
 /** the demo's caps back as the file found them */

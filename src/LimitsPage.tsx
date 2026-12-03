@@ -1,4 +1,4 @@
-// Settings → Limits: every limit of this machine in one place, as a spreadsheet. Rows are Everywhere and this machine (the
+// Settings → Models → Limits & usage: every limit of this machine in one place, as a spreadsheet. Rows are Everywhere and this machine (the
 // machine's start limits and its alerts), each of its spaces (Max tasks, Merge train, and the sub-limit of each provider or
 // model), and each provider with its models under it (the cap, what runs by role, what is held, whether it is out, and
 // its quota). A provider nothing uses yet (every provider a CLI offers, with no cap, run or usage) is under Other providers,
@@ -7,13 +7,32 @@
 // profiles bar above holds them with the models.
 // The desktop tables keep their first column and header in view; a phone shows one card per section, space and provider,
 // with the same editors. Bulk actions are confirmed first (a column's Set for every space…, a provider's Clear every
-// space's sub-limit).
+// space's sub-limit). Beside each provider's cap its usage: the windows of its quota read, with their share and when they
+// refill, or No reading said once where it has none (the Quotas switches that turn a read on are above the table). The models
+// with no limit, nothing running and nothing held fold into one line per CLI, a search finds any of them, and the models a cap
+// still names that the available list leaves out are under one fold of their own.
 import clsx from 'clsx'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BLOCKED as BLOCKED_WORDS, parseMaxAtOnce, withEntry, type MaxEntry } from '@shared/model-caps.ts'
 import { PLACE_MAX } from '@shared/space-order.ts'
-import { shareOf } from '@shared/quota-words.ts'
-import type { LimitCell, LimitColumn, LimitKnown, LimitProvider, LimitRow, LimitSpaceRow, LimitTable, LimitsView, QueueTask, SettingRow, WaitingGroup, WaitingNow, WaitingTask } from '@shared/types.ts'
+import type {
+  LimitCell,
+  LimitColumn,
+  LimitKnown,
+  LimitProvider,
+  LimitRow,
+  LimitSpaceRow,
+  LimitTable,
+  LimitsView,
+  QueueTask,
+  QuotaFigure,
+  QuotaRead,
+  SettingRow,
+  WaitingGroup,
+  WaitingNow,
+  WaitingTask,
+} from '@shared/types.ts'
+import { useClock } from './clock.ts'
 import { act, openTask, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Anchored, OnTop } from './anchored.tsx'
@@ -21,12 +40,12 @@ import { CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
 import { LimitChoice, limitValue, limitWords } from './LimitChoice.tsx'
 import { Pop } from './cell-pop.tsx'
 import { Editor, Refused } from './settings-parts.tsx'
-import { HarnessRow, OtherProviders } from './ModelsSummary.tsx'
+import { HarnessRow, OtherProviders, QuotaView } from './ModelsSummary.tsx'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
-import { ProfilesBar } from './Profiles.tsx'
-import { openPage, shown } from './settings-parts.tsx'
+import QuotaSettings from './QuotaSettings.tsx'
+import { setModelsTab, shown } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
-import { Menu, MenuItem, MoreIcon, Primary, Small, ic } from './ui.tsx'
+import { Ghost, Menu, MenuItem, MoreIcon, Primary, Small, field, ic } from './ui.tsx'
 
 /** the + column's choices are kept in this browser: a column added with no entry yet stays until it is removed */
 const COLUMNS = 'limits:columns'
@@ -141,25 +160,17 @@ export function RunningNow({ byRole, tasks }: { byRole: LimitProvider['byRole'];
   )
 }
 
-/** a provider's quota in one short line: each window's share used, why there is none, or a dash (models have none) */
-/** a provider's quota for the desktop table: one short line per window ("5 h 62%", "Week 41%"), an estimate on its own line, or why there is none */
-export function quotaLines(quota?: LimitProvider['quota'], read?: LimitProvider['quotaRead']): string[] {
-  const lines = (quota?.windows ?? []).flatMap((w) => {
-    const share = shareOf(w)
-    return share === undefined ? [] : [`${w.name} ${Math.round(share)}%`]
-  })
-  if (lines.length) return quota?.estimate ? [...lines, 'estimate'] : lines
-  return [read?.failed ? 'read failed' : read?.hint ? 'no read' : '—']
+/** a provider's usage beside its cap: each window of its quota read with its share and when it refills (QuotaView, what the
+ *  Summary shows), why there is no read where one is asked for (a key to add, a failed try), and No reading, once, for a
+ *  provider with none. A model has no quota of its own: nothing is said for it */
+function Usage({ quota, read, now }: { quota?: QuotaFigure; read?: QuotaRead; now: number }) {
+  if (!quota && !read?.failed && !read?.hint) return <span className="text-fg3">{read && !read.on ? 'Off' : 'No reading'}</span>
+  return <QuotaView quota={quota} read={read} now={now} />
 }
 
-export function quotaWords(quota?: LimitProvider['quota'], read?: LimitProvider['quotaRead']): string {
-  const parts = (quota?.windows ?? []).flatMap((w) => {
-    const share = shareOf(w)
-    return share === undefined ? [] : [`${w.name} ${Math.round(share)}%`]
-  })
-  if (parts.length) return `${parts.join(' · ')}${quota?.estimate ? ' (estimate)' : ''}`
-  return read?.failed ? 'read failed' : read?.hint ? 'no read' : '—'
-}
+/** whether a model has nothing to show on this page: no cap of its own, none that covers it, no sub-limit in a space, nothing
+ *  running or held on it, and it is not out. Such models fold into one line per CLI */
+const isQuiet = (m: LimitProvider['models'][number]) => !m.atOnce.own && !m.atOnce.via && !m.atOnce.spaces?.length && !m.atOnce.held && !m.runOuts.out && !Object.values(m.byRole).some((n) => n)
 
 /** when a provider is out now, in words: until its known reset, or now */
 const outWords = (r: LimitProvider['runOuts']) =>
@@ -751,7 +762,7 @@ type Bulk = { kind: 'column'; key: string; title: string; row: SettingRow } | { 
  *  that asked for a read while one was on its way, when the last read started, and gone once the page closed */
 type Reads = { timer: ReturnType<typeof setTimeout> | null; busy: boolean; dirty: boolean; soon: boolean; at: number; gone: boolean; for: unknown; moves: number }
 
-/** Settings → Limits */
+/** Settings → Models → Limits & usage */
 export default function LimitsPage({ phone }: { phone: boolean }) {
   const snap = useSnap()
   const [v, setV] = useState<LimitsView | null>(null)
@@ -762,6 +773,10 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const [bulk, setBulk] = useState<Bulk | null>(null)
   const [picker, setPicker] = useState(false)
   const [columns, setColumns] = useState<string[]>(readColumns)
+  // the search over the providers' models, and the CLIs whose models with no limit are listed (the others are one line)
+  const [query, setQuery] = useState('')
+  const [listed, setListed] = useState<string[]>([])
+  const now = useClock()
   // a move of a space up or down: its values go as one action (server: space-order), the arrows are off while it is
   // written, and a second tap before the page draws again is dropped here, not only by the buttons
   const [moving, setMoving] = useState(false)
@@ -915,50 +930,87 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   // the providers in use, then those nothing uses yet (Other providers): a phone's card per provider, a desktop's grid
   const used = v.providers.filter((p) => !p.idle)
   const idle = v.providers.filter((p) => p.idle)
+  // what a provider lists: its models that have something to show, and the quiet ones where their CLI's fold is open or a search
+  // finds them; a model the available list leaves out is under its own fold. A search keeps the models whose name, key or provider
+  // it matches
+  const q = query.trim().toLowerCase()
+  const named = (p: LimitProvider) => `${p.name} ${p.harnessName}`.toLowerCase().includes(q)
+  const matches = (p: LimitProvider, m: LimitProvider['models'][number]) => named(p) || `${m.label} ${m.key}`.toLowerCase().includes(q)
+  const shape = (p: LimitProvider, open: boolean) => {
+    const here = p.models.filter((m) => !m.unavailable)
+    if (q) {
+      const found = here.filter((m) => matches(p, m))
+      return { models: found, quiet: 0, hit: named(p) || found.length > 0 }
+    }
+    return { models: open ? here : here.filter((m) => !isQuiet(m)), quiet: here.filter(isQuiet).length, hit: true }
+  }
+  const providersShown = v.providers.some((p) => shape(p, false).hit)
+  const off = v.providers.flatMap((p) => p.models.filter((m) => m.unavailable && (!q || matches(p, m))).map((m) => ({ p, m })))
+  /** a CLI's line for its models with no limit: how many, and the button that lists them */
+  const quietLine = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], className?: string) => {
+    const n = g.list.reduce((sum, p) => sum + shape(p, false).quiet, 0)
+    if (!n || q) return null
+    const open = listed.includes(g.harness)
+    return (
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setListed(open ? listed.filter((h) => h !== g.harness) : [...listed, g.harness])}
+        className={clsx('press-dim rounded-row px-1.5 py-1 text-left text-fg2 hover:bg-hover coarse:min-h-11', className)}
+      >
+        {n} {n === 1 ? 'model' : 'models'} with no limit · <span className="font-medium text-accent">{open ? 'Hide' : 'Show'}</span>
+      </button>
+    )
+  }
   // a phone's cards, under a heading for each harness that runs several providers
   const providerCards = (list: LimitProvider[]) =>
     harnessGroups(list).map((g) => (
       <Fragment key={g.harness}>
         {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
-        {g.list.map((p) => (
-          <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
-            <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-              <h3 className="min-w-0 flex-1 truncate font-medium">{p.name}</h3>
-              {p.local ? <Small>local</Small> : null}
-            </div>
-            <div className="flex flex-col gap-1 px-4 pb-2">
-              <Small className="text-fg2">Max at once</Small>
-              <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-              <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} quota={p.quota} read={p.quotaRead} />
-            </div>
-            {p.models.map((m) => (
-              <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
-                <span className="truncate text-fg2">{m.label}</span>
-                <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} />
+        {g.list.map((p) => {
+          const sh = shape(p, listed.includes(g.harness))
+          if (!sh.hit) return null
+          return (
+            <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
+              <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+                <h3 className="min-w-0 flex-1 truncate font-medium">{p.name}</h3>
+                {p.local ? <Small>local</Small> : null}
               </div>
-            ))}
-          </section>
-        ))}
+              <div className="flex flex-col gap-1 px-4 pb-2">
+                <Small className="text-fg2">Max at once</Small>
+                <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+                <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead }} now={now} />
+              </div>
+              {sh.models.map((m) => (
+                <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
+                  <span className="truncate text-fg2">{m.label}</span>
+                  <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+                  <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
+                </div>
+              ))}
+            </section>
+          )
+        })}
+        {quietLine(g, 'px-4!')}
       </Fragment>
     ))
   // the desktop table: a heading row for each harness that runs several providers, its providers and their models under it
   const providerGrid = (label: string, list: LimitProvider[]) => (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
       <colgroup>
-        <col className="w-[24%]" />
-        <col className="w-[20%]" />
-        <col className="w-[16%]" />
-        <col className="w-[7%]" />
+        <col className="w-[22%]" />
+        <col className="w-[18%]" />
         <col className="w-[14%]" />
-        <col className="w-[19%]" />
+        <col className="w-[6%]" />
+        <col className="w-[12%]" />
+        <col className="w-[28%]" />
       </colgroup>
       <thead>
         <tr>
           <th scope="col" className="sticky top-0 left-0 z-30 bg-bg pr-4 pb-2 text-left align-bottom font-medium text-fg3">
             Provider · model
           </th>
-          {['Max at once', 'Running now', 'Held', 'Out now', 'Quota'].map((t) => (
+          {['Max at once', 'Running now', 'Held', 'Out now', 'Usage'].map((t) => (
             <th key={t} scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
               {t}
             </th>
@@ -966,33 +1018,47 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         </tr>
       </thead>
       <tbody>
-        {harnessGroups(list).map((g) => (
-          <Fragment key={g.harness}>
-            {g.single ? null : <HarnessRow name={g.name} cols={6} />}
-            {g.list.map((p) => (
-              <ProviderRows
-                key={p.provider}
-                p={p}
-                v={v}
-                nested={!g.single}
-                capOpen={capOpen}
-                setCapOpen={setCapOpen}
-                menu={menu}
-                setMenu={setMenu}
-                hasSubs={hasSubs(p.provider)}
-                onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
-                onSaved={() => askNow.current()}
-              />
-            ))}
-          </Fragment>
-        ))}
+        {harnessGroups(list).map((g) => {
+          const line = quietLine(g)
+          return (
+            <Fragment key={g.harness}>
+              {g.single ? null : <HarnessRow name={g.name} cols={6} />}
+              {g.list.map((p) => {
+                const sh = shape(p, listed.includes(g.harness))
+                return sh.hit ? (
+                  <ProviderRows
+                    key={p.provider}
+                    p={p}
+                    v={v}
+                    nested={!g.single}
+                    capOpen={capOpen}
+                    setCapOpen={setCapOpen}
+                    menu={menu}
+                    setMenu={setMenu}
+                    hasSubs={hasSubs(p.provider)}
+                    onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
+                    onSaved={() => askNow.current()}
+                    models={sh.models}
+                    now={now}
+                  />
+                ) : null
+              })}
+              {line ? (
+                <tr>
+                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                    {line}
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
+          )
+        })}
       </tbody>
     </table>
   )
 
   return (
-    <div className={clsx('flex w-full flex-col gap-5', phone ? 'px-4 pb-6' : 'px-6 pt-5 pb-8')}>
-      <ProfilesBar phone={phone} limits />
+    <div className={clsx('flex w-full flex-col gap-5', phone ? 'px-4 pb-6 pt-4' : 'px-6 pt-5 pb-8')}>
       <Waiting w={v.waiting} phone={phone} />
 
       <section aria-label="Machine limits" className="flex flex-col gap-2">
@@ -1224,13 +1290,26 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
           <h2 className="font-medium">Providers and models</h2>
           <Small className="text-pretty">
             Every provider with a cap, an agent, a run or usage, and its models under it; the others a CLI offers are under Other providers, where a cap can be set before they are used. Max at once is
-            the machine's total for the row, set at this machine or Everywhere (the sub-limits of the spaces show under it). The quota and the run-outs are read from each provider; the details are in{' '}
-            <button type="button" onClick={() => openPage('Models', 'all')} className="press-dim rounded-row font-medium text-accent hover:underline">
-              Models
+            the machine's total for the row, set at this machine or Everywhere (the sub-limits of the spaces show under it). Usage is each provider's quota as it was read, or an estimate; the run-outs
+            and the rest of what was used are in the{' '}
+            <button type="button" onClick={() => setModelsTab('summary')} className="press-dim rounded-row font-medium text-accent hover:underline">
+              Summary
             </button>
             .
           </Small>
         </div>
+        <QuotaSettings phone={phone} />
+        <input
+          type="search"
+          aria-label="Search models"
+          placeholder="Search models and providers"
+          autoComplete="off"
+          spellCheck={false}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className={clsx(field, 'h-8 w-full max-w-md rounded-full bg-transparent px-3 text-[0.8125rem] phone:h-11 phone:text-base')}
+        />
+        {q && !providersShown ? <Small className="text-pretty">No provider or model matches “{query.trim()}”.</Small> : null}
         {phone ? (
           <div className="flex flex-col gap-3">
             {providerCards(used)}
@@ -1250,6 +1329,32 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
             ) : null}
           </div>
         )}
+        {off.length ? (
+          <details className="flex flex-col gap-2 pt-1">
+            <summary className="cursor-pointer text-fg2 select-none">Not on the available list ({off.length})</summary>
+            <Small className="text-pretty">
+              A cap, a slot, a run or usage still names these, but their CLI's list of available models leaves them out: no new agent starts on them. Models blocked with a 0 can be moved off the lists
+              from Available models, with Move blocked models here…
+            </Small>
+            <div>
+              <Ghost onClick={() => setModelsTab('available')} className="text-accent">
+                Open Available models
+              </Ghost>
+            </div>
+            <ul aria-label="Not on the available list" className="flex flex-col">
+              {off.map(({ p, m }) => (
+                <li key={m.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-line py-1.5">
+                  <span className="min-w-0 truncate text-fg2" title={m.key}>
+                    {inHarness(p.harnessName, p.name)} · {m.label}
+                  </span>
+                  <span className="min-w-40">
+                    <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone={phone} openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
         <Small className="text-pretty">
           Local servers (spark, radeon, avell, dell) have no quota. A cap counts this machine's agents only: a request from another app on the same server is not seen.
         </Small>
@@ -1264,21 +1369,21 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   )
 }
 
-/** a provider's or a model's facts beside its cap: what runs by role, what is held, whether it is out, and its quota */
+/** a provider's or a model's facts beside its cap: what runs by role, what is held, whether it is out, and (a provider's) its usage */
 function ProviderFacts({
   byRole,
   tasks,
   held,
   runOuts,
-  quota,
-  read,
+  usage,
+  now,
 }: {
   byRole: LimitProvider['byRole']
   tasks?: string[]
   held: number
   runOuts: LimitProvider['runOuts']
-  quota?: LimitProvider['quota']
-  read?: LimitProvider['quotaRead']
+  usage?: { quota?: QuotaFigure; read?: QuotaRead }
+  now: number
 }) {
   return (
     <dl className="flex flex-col gap-0.5 text-fg2">
@@ -1296,10 +1401,12 @@ function ProviderFacts({
         <dt className="text-fg3">Out now</dt>
         <dd>{outWords(runOuts)}</dd>
       </div>
-      {quota || read ? (
+      {usage ? (
         <div className="flex gap-2">
-          <dt className="text-fg3">Quota</dt>
-          <dd className="tabular-nums">{quotaWords(quota, read)}</dd>
+          <dt className="text-fg3">Usage</dt>
+          <dd className="min-w-0">
+            <Usage quota={usage.quota} read={usage.read} now={now} />
+          </dd>
         </div>
       ) : null}
     </dl>
@@ -1319,6 +1426,8 @@ function ProviderRows({
   hasSubs,
   onClear,
   onSaved,
+  models,
+  now,
 }: {
   p: LimitProvider
   v: LimitsView
@@ -1330,6 +1439,9 @@ function ProviderRows({
   hasSubs: boolean
   onClear: () => void
   onSaved?: () => void
+  /** the models listed under the provider: those that show, and the quiet ones where their fold is open */
+  models: LimitProvider['models']
+  now: number
 }) {
   const cells = (
     name: string,
@@ -1339,8 +1451,7 @@ function ProviderRows({
     tasks: string[] | undefined,
     runOuts: LimitProvider['runOuts'],
     held: number,
-    quota?: LimitProvider['quota'],
-    read?: LimitProvider['quotaRead'],
+    usage?: { quota?: QuotaFigure; read?: QuotaRead },
     clear?: boolean,
     harness?: string,
   ) => (
@@ -1375,15 +1486,7 @@ function ProviderRows({
       </td>
       <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{held || '—'}</td>
       <td className="py-1.5 pr-3 align-top text-fg2">{outWords(runOuts)}</td>
-      <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">
-        {read || quota
-          ? quotaLines(quota, read).map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))
-          : '—'}
-      </td>
+      <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{usage ? <Usage quota={usage.quota} read={usage.read} now={now} /> : '—'}</td>
     </>
   )
   return (
@@ -1397,9 +1500,9 @@ function ProviderRows({
             {p.local ? <span className="shrink-0 text-[0.75rem] text-fg3">local</span> : null}
           </span>
         </th>
-        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, p.quota, p.quotaRead, hasSubs, p.harnessName)}
+        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, { quota: p.quota, read: p.quotaRead }, hasSubs, p.harnessName)}
       </tr>
-      {p.models.map((m) => (
+      {models.map((m) => (
         <tr key={m.key}>
           <th scope="row" className={clsx('sticky left-0 z-10 bg-bg py-1 pr-4 text-left align-top font-normal', nested ? 'pl-10' : 'pl-6')}>
             <span className="block truncate text-fg2" title={m.key}>

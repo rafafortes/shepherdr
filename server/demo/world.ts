@@ -813,7 +813,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     return this.tasks.filter((t) => t.status === 'work').map((t) => ({ key: keyOf(kindOf(t.agent?.cli ?? 'Claude Code') ?? 'claude'), space: t.place.split(':')[2]!, role: 'task' as const, id: t.id }))
   }
 
-  /** Settings → Limits as the live source builds it, over the demo's world: its machine's numbers are the demo's health
+  /** Settings → Models → Limits & usage as the live source builds it, over the demo's world: its machine's numbers are the demo's health
    *  (D.HEALTH), what holds its tasks is a fixture of the demo (D.heldFor), and its settings are the demo's own */
   private limitsNow() {
     const s = this.stores[D.DEMO_HOST]
@@ -1083,7 +1083,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         return { ok: true }
       }
       case 'space-order': {
-        // a space's move up or down the queue in Settings → Limits → Spaces: every value it writes, as one write
+        // a space's move up or down the queue in Settings → Models → Limits & usage → Spaces: every value it writes, as one write
         // (settings.ts setMany), so a move happens whole or not at all and two moves cannot interleave
         const moves = a.moves.flatMap((m) => {
           const [kind, , space] = m.place.split(':')
@@ -1126,7 +1126,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'models-matrix':
         // this machine's levels, as the live one reads them: its Everywhere, machine and spaces
-        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key) })
+        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key), ...(a.place ? { include: a.place } : {}) })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
         return this.summaryNow(

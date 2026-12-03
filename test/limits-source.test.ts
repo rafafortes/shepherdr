@@ -1,4 +1,4 @@
-// Settings → Limits, the live source's side: the action reads the view over the engine's held tasks and the settings, and
+// Settings → Models → Limits & usage, the live source's side: the action reads the view over the engine's held tasks and the settings, and
 // a cell's write is the setting action at its place (the same keys Settings writes), read back by the next look.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'

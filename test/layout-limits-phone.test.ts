@@ -1,4 +1,4 @@
-// Settings → Limits on a phone: one card per section, space and provider, a value edited under its line, the spaces in
+// Settings → Models → Limits & usage on a phone: one card per section, space and provider, a value edited under its line, the spaces in
 // queue order, and 300 waiting tasks, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
@@ -43,11 +43,12 @@ async function openLimits(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limits & usage' }).click()
   await settled(page)
 }
 
-describe.skipIf(!browser)('Settings → Limits on a phone', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage on a phone', () => {
   test('a phone draws one card per section, space and provider, and a value opens its editor under its line', async () => {
     const page = await browser!.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     try {

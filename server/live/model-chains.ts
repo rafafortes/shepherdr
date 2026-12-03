@@ -45,7 +45,7 @@ const chainWords = (entries: { cli: string; model: string; effort: string }[]) =
 export function chainDefault(site: ChainSite, role: Chain, from: string): { plan: ChainDefaultPlan; moves: Move[] } | { error: string } {
   const s = site.settings
   if (!ROLES.includes(role)) return { error: 'No such model chain.' }
-  const levels = matrixLevels(s, site.machine, site.spaces)
+  const levels = matrixLevels(s, site.machine, site.spaces, from)
   const src = levels.find((l) => l.id === from)
   if (!src) return { error: 'No such level.' }
   if (src.kind === 'all') return { error: "This is Everywhere's chain already." }

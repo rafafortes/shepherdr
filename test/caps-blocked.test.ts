@@ -27,7 +27,7 @@ const CODEX = keyOf('codex')
 /** the blocked-words of a coordinator's refusal, and of its chat card */
 /** the mark a cap start on a backup keeps for the way back, as the file has it */
 const readJsonCap = (id: string) => (src as unknown as { capStarts: Map<string, unknown> }).capStarts.get(id)
-const REFUSED = 'Not started: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Limits.'
+const REFUSED = 'Not started: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Models → Limits & usage.'
 
 /** the agents this source started, in order */
 let starts: { key: string; kind: string; model?: string; first?: string }[] = []
@@ -223,7 +223,7 @@ describe('the advisor whose every model is blocked is not asked', () => {
       expect(await src.advise(chat, 'blk:q1')).toEqual({ ok: true })
       expect(asked).toEqual([])
       expect(src.advices.get(chat, 'blk:q1')!.state).toBe('waiting')
-      expect(cards(chat).at(-1)).toBe('The advisor is blocked by the limits: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Limits.')
+      expect(cards(chat).at(-1)).toBe('The advisor is blocked by the limits: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Models → Limits & usage.')
     } finally {
       src.runAdvisor = was
       src.settings.set('models.maxAtOnce', 'off', 'machine')

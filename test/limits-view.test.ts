@@ -1,4 +1,4 @@
-// Settings → Limits (server/live/limits-view.ts): the machine's rows and their live numbers, each space's Max tasks and its
+// Settings → Models → Limits & usage (server/live/limits-view.ts): the machine's rows and their live numbers, each space's Max tasks and its
 // sub-limits by pattern (their own runs now, inside the machine's total), the providers that have an entry, the + column's
 // choices, and what waits now grouped by what holds it (with the advisor's questions and the reviews that wait too).
 import { describe, expect, test } from 'bun:test'
@@ -158,7 +158,7 @@ describe('the spaces: Max tasks and Merge train, and one sub-limit per provider 
         held: [held({ id: 'GTM-9', why: 'space', space: 'gtm', spaceName: 'gtm' }), held({ id: 'GTM-10', why: 'slots', space: 'gtm', spaceName: 'gtm' })],
       }),
     )
-    // home has no own value: no row for it (its settings are not in Settings → Limits); gtm has one
+    // home has no own value: no row for it (its settings are not in Settings → Models → Limits & usage); gtm has one
     expect(view.spaces.rows.map((r) => r.key)).toEqual(['gtm'])
     const gtm = view.spaces.rows[0]!
     expect(gtm.cells['space.maxTasks']).toMatchObject({ place: 'p:box:gtm', from: 'space', set: true, row: { value: '2' }, now: '2 of 2 working · 2 held' })

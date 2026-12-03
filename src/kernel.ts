@@ -192,9 +192,9 @@ export interface UI {
   /** what the Tasks and Artifacts lists show (their chips) and whether it stays whatever place is picked, remembered
    *  on this device */
   lists: Lists
-  /** the section shown (null: a phone's list of them), and the level of defaults it edits (a place id: all, m:…, p:…;
-   *  none: the place it was opened from) */
-  settings: { section: number | null; level?: string } | null
+  /** the section shown (null: a phone's list of them), the level of defaults it edits (a place id: all, m:…, p:…;
+   *  none: the place it was opened from), and the tab of the Models page, kept with them */
+  settings: { section: number | null; level?: string; tab?: string } | null
   drawer: boolean
   /** the wide screen's sidebar widths, and whether places shows (sidebars.ts) */
   sidebars: Sidebars

@@ -51,6 +51,7 @@ describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
       await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: /^Summary/ }).click()
       await settled(page)
       await page.locator('section[aria-label="Summary"]').getByRole('button', { name: 'View ranking', exact: true }).click()
       await settled(page)

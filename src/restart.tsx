@@ -91,7 +91,7 @@ const DEFAULT = 'default'
 const modelsOf = (c?: RestartCli) => c?.models ?? []
 const levelsOf = (c: RestartCli | undefined, model?: string) => (model ? modelsOf(c).find((m) => m.id === model)?.efforts : undefined) ?? c?.efforts ?? []
 
-/** a model's room under Settings → Limits as its row in a list says it: faint and marked when one more can't start there */
+/** a model's room under Settings → Models → Limits & usage as its row in a list says it: faint and marked when one more can't start there */
 const noteOf = (r?: RestartRoom): Note | undefined => (r?.short ? { words: r.short, ...(r.state !== 'room' ? { off: true } : {}), ...(r.warn ? { warn: true } : {}) } : undefined)
 
 /** what the pick does when its model has no room now, by what the sheet does: a restart is refused while it is full or
@@ -109,7 +109,7 @@ function roomNext(r: RestartRoom, start?: 'now' | 'later'): string {
   return r.state === 'out'
     ? ' It may stop again at once.'
     : r.state === 'blocked'
-      ? ' It can’t restart on it: pick another model, or change the limit in Settings → Limits.'
+      ? ' It can’t restart on it: pick another model, or change the limit in Settings → Models → Limits & usage.'
       : ' It can’t restart on it until a slot frees up: pick one with room.'
 }
 
@@ -245,7 +245,7 @@ function Sheet({ chat, name, current, start }: Opening) {
                     // found by its name or its id: a provider's prefix is not in the name
                     match={(l) => `${l} ${cli.models?.find((m) => m.label === l)?.id ?? ''}`}
                     section={heading}
-                    // each one's room under Settings → Limits now; Default's is its CLI's own default model's
+                    // each one's room under Settings → Models → Limits & usage now; Default's is its CLI's own default model's
                     note={(l) => noteOf(l === DEFAULT ? cli.room : cli.models?.find((m) => m.label === l)?.room)}
                     // only a model takes a pin: Default is the CLI's own choice
                     pin={{ pinned: ordered.filter((m) => pickedHere.pinned.includes(m.id)).map((m) => m.label), toggle: pin, skip: (l) => !cli.models?.some((m) => m.label === l) }}

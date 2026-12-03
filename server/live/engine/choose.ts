@@ -169,11 +169,11 @@ export function blockedWords(wait: Blocked<unknown>[]): { is: string; fix: strin
     return {
       is: `blocked (0 allowed, or ${UNAVAILABLE})`,
       fix: 'change its agent, a limit or the available models',
-      at: ' in Settings → Limits or Settings → Models',
+      at: ' in Settings → Models → Limits & usage',
       row: `Blocked: every model it may use is 0 allowed or ${UNAVAILABLE}`,
     }
   if (gone) return { is: UNAVAILABLE, fix: 'change its agent or the available models', at: ' in Settings → Models', row: `Blocked: every model it may use is ${UNAVAILABLE}` }
-  return { is: 'blocked (0 allowed)', fix: 'change its agent or a limit', at: ' in Settings → Limits', row: 'Blocked: every model it may use is 0 allowed' }
+  return { is: 'blocked (0 allowed)', fix: 'change its agent or a limit', at: ' in Settings → Models → Limits & usage', row: 'Blocked: every model it may use is 0 allowed' }
 }
 
 /** a wait in words, for a card: `Codex (default) (4 of 4 at once), pi · spark/qwen… (out until 17:00)`. `words` names each

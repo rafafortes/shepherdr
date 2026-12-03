@@ -660,7 +660,7 @@ describe('a live switch', () => {
         // "Default" is resolved to a concrete id/level before proof; no switch is needed when it is what runs now
         ;(src.agents.records[key] as { effort?: string }).effort = 'medium'
         expect(await liveSwitch(key, { kind: 'claude', model: '', effort: '' })).toMatchObject({ live: true })
-        // the same Settings → Limits as a restart: a blocked model cannot be switched to
+        // the same Settings → Models → Limits & usage as a restart: a blocked model cannot be switched to
         await src.settings.set('models.maxAtOnce', 'claude/claude-opus-5-5=0', { space: p.name })
         try {
           await expect(liveSwitch(key, { kind: 'claude', model: 'claude-opus-5-5', effort: 'medium' }, io)).rejects.toThrow('blocked (0 allowed)')

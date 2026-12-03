@@ -84,7 +84,7 @@ describe('a restart, a relaunch and a resume obey the caps', () => {
     // and a blocked model says what to change instead
     expect(w.settings.set('models.maxAtOnce', 'spark=0', 'all').ok).toBe(true)
     const blocked = await w.engine.restart(b.t.id, { kind: 'pi', model: SPARK }).catch((e: Error) => e)
-    expect((blocked as Error).message).toBe('Not restarted: pi · spark is blocked (0 allowed): change its agent or a limit in Settings → Limits.')
+    expect((blocked as Error).message).toBe('Not restarted: pi · spark is blocked (0 allowed): change its agent or a limit in Settings → Models → Limits & usage.')
   })
 
   test('an agent that is gone is not started again on a full model: no failed start, and it starts once there is room', async () => {

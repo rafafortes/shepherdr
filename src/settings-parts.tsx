@@ -2,10 +2,11 @@
 // owns them and the pages import them from here, never from Settings itself: no page holds the shell, and the shell
 // reaches a page only through React.lazy, so the first-load chunk keeps no page body.
 import clsx from 'clsx'
-import { lazy, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FC, type ReactNode } from 'react'
+import { Component, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ComponentType, type FC, type ReactNode } from 'react'
 import { machineName, type SettingRow, type SettingSection, type Snapshot } from '@shared/types.ts'
 import { getState, registry, setUI, type UI } from './kernel.ts'
 import { LimitChoice } from './LimitChoice.tsx'
+import { type ModelsTab, pageFor } from './models-tabs.ts'
 import type { Appearance } from './theme.ts'
 import {
   AppearanceIcon,
@@ -16,6 +17,7 @@ import {
   ClockIcon,
   CogIcon,
   DownIcon,
+  Empty,
   Ghost,
   GlobeIcon,
   KeyIcon,
@@ -37,9 +39,46 @@ import {
   ic,
 } from './ui.tsx'
 
-/** the three heavy page bodies, brought in only when their page is opened */
+/** a page body that fails to load (a new build replaced its chunk under an open tab) leaves Settings usable */
+export class PageLoadBoundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
+  override state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  override componentDidCatch(e: unknown) {
+    console.error('a Settings page failed to load:', e)
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div role="alert" className="flex flex-col gap-2">
+        <Empty>Couldn't load this page. Reload and try again; if it keeps happening, the page has an error.</Empty>
+        <Ghost onClick={() => location.reload()}>Reload Shepherdr</Ghost>
+      </div>
+    )
+  }
+}
+
+/** a body that is brought in when it is shown (a page, or a tab of the Models page): its Loading… while the chunk comes, and
+ *  an error of its own, with the rest of the screen still usable, when it fails */
+export function Lazy({ children }: { children: ReactNode }) {
+  return (
+    <PageLoadBoundary>
+      <Suspense
+        fallback={
+          <div role="status" aria-live="polite" data-suspense-fallback>
+            <Empty>Loading…</Empty>
+          </div>
+        }
+      >
+        {children}
+      </Suspense>
+    </PageLoadBoundary>
+  )
+}
+
+/** the page bodies that are heavy, brought in only when their page is opened */
 export const ModelsPage = lazy(() => import('./ModelsPage.tsx'))
-export const LimitsPage = lazy(() => import('./LimitsPage.tsx'))
 export const RankingPage = lazy(() => import('./RankingPage.tsx'))
 
 /** a setting's word as the screen says it: "Off", "On its own", "2 rounds"; a name like claude-haiku-5-5 as it is */
@@ -572,29 +611,19 @@ export interface Page extends SettingSection {
 /** the Settings section of the alert command (server settings.ts): its rows show on the Notifications page */
 export const ALERT_COMMAND = 'Alert command'
 
-/** the Settings section the Models page draws its quota rows from (server settings.ts QUOTAS): not a page of its own */
+/** the Settings section the Limits & usage tab draws its quota rows from (server settings.ts QUOTAS): not a page of its own */
 export const QUOTAS = 'Quotas'
 export const APPEARANCE: Page = { name: 'Appearance', device: true, about: 'How Shepherdr looks on this device. Your other devices keep their own.', rows: [] }
 
-/** Settings → Models: every level's agent settings in one table (ModelsPage.tsx); it reads all levels at once, so it has
- *  no level of its own */
+/** Settings → Models: one page of four tabs (ModelsPage.tsx): Routing (every level's chains in one table), Available models,
+ *  Limits & usage (every limit of this machine with what has been used) and the Summary. It reads all levels at once, so it has
+ *  no level of its own. "Limits" is a name for its Limits & usage tab (openPage) */
 export const MODELS: Page = {
   name: 'Models',
-  about:
-    "Every level's agent settings in one table: each space's tasks, coordinator, reviewer and advisor, with their backups, and this machine's and Everywhere's. Each chain is one cell: open it to change an entry, drag it or use its menu to move, insert, remove or add one, or reset the chain. A value set in that row is drawn strong, one it inherits faint with where it comes from.",
+  about: 'Which agent runs each role at every level, which models each CLI offers, the limits on them with what has been used, and where the work goes. Each tab says what it holds.',
   rows: [],
   matrix: true,
   View: ModelsPage,
-}
-
-/** Settings → Limits: every limit of this machine in one place (LimitsPage.tsx), beside Models; the same settings */
-export const LIMITS: Page = {
-  name: 'Limits',
-  about:
-    "Every limit of this machine in one place: its tasks at once and when it waits, each space's Max tasks, Merge train and sub-limit per provider or model, each provider's cap and what waits now. Click a value to change it, at its level. The numbers beside a value are read now.",
-  rows: [],
-  matrix: true,
-  View: LimitsPage,
 }
 
 /** Settings → Ranking: how the models that ran finished tasks rank (RankingPage.tsx), beside Models and Limits */
@@ -630,7 +659,6 @@ export const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   Plugins: PluginIcon,
   Machines: MachineIcon,
   Models: ModelIcon,
-  Limits: PlanIcon,
   Ranking: ModelIcon,
   Secrets: KeyIcon,
 }
@@ -709,10 +737,10 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
           : x,
     )
   const own = registry.settingsPages.filter((x) => x.when(ui)).map(({ name, about, Icon, View }): Page => ({ name, about, Icon, View, device: true, rows: [] }))
-  // the Models table comes right after Agents, the settings it is the one table of; Limits and Ranking follow it
+  // Models comes right after Agents, the settings it is the one place of (its Limits & usage tab holds the limits); Ranking follows it
   const running = scoped.filter((x) => !x.told)
   const agents = running.findIndex((x) => x.name === 'Agents')
-  const runs = agents < 0 ? [...running, MODELS, LIMITS, RANKING] : [...running.slice(0, agents + 1), MODELS, LIMITS, RANKING, ...running.slice(agents + 1)]
+  const runs = agents < 0 ? [...running, MODELS, RANKING] : [...running.slice(0, agents + 1), MODELS, RANKING, ...running.slice(agents + 1)]
   return [
     { name: 'What agents are told', pages: scoped.filter((x) => x.told) },
     // what is one for all (alerts and voice) runs Shepherdr too, whatever level is picked: its page says so
@@ -722,22 +750,29 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
   ].filter((g) => g.pages.length)
 }
 
-/** opens a page of Settings at a level (Secrets at Everywhere, say) from elsewhere on the screen. A level change changes the
- *  list of pages, and Settings keeps the page it showed by name, so the level goes first and the page is set once the list
- *  has settled (the next frame) */
-export function openPage(name: string, level: string) {
+/** show a tab of the Models page (Settings keeps its page and level) */
+export function setModelsTab(tab: ModelsTab) {
+  const s = getState().ui.settings
+  if (s) setUI({ settings: { ...s, tab } })
+}
+
+/** opens a page of Settings at a level (Secrets at Everywhere, say) from elsewhere on the screen; `tab` opens a tab of the Models
+ *  page, as the name Limits does (models-tabs.ts). A level change changes the list of pages, and Settings keeps the page it
+ *  showed by name, so the level goes first and the page is set once the list has settled (the next frame) */
+export function openPage(name: string, level: string, tab?: ModelsTab) {
   const sections = getState().snap?.settings ?? []
   const ui = getState().ui
+  const to = pageFor(name, tab)
   const at = (n: string) => Math.max(0, sectionOf(n, sections, { ...ui, settings: { section: 0, level } }))
   setUI({ settings: { section: ui.settings?.section ?? 0, level } })
-  requestAnimationFrame(() => setUI({ settings: { section: at(name), level } }))
+  requestAnimationFrame(() => setUI({ settings: { section: at(to.page), level, ...(to.tab ? { tab: to.tab } : {}) } }))
 }
 
 /** where a page sits in the list of them (for ui.settings.section), or -1 where it doesn't show */
 export const sectionOf = (name: string, sections: SettingSection[], ui: UI) =>
   groupsOf(sections, ui)
     .flatMap((g) => g.pages)
-    .findIndex((p) => p.name === ({ Notify: 'Notifications', [ALERT_COMMAND]: 'Notifications', 'Alerts and voice': 'Voice' }[name] ?? name))
+    .findIndex((p) => p.name === ({ Notify: 'Notifications', [ALERT_COMMAND]: 'Notifications', 'Alerts and voice': 'Voice' }[name] ?? pageFor(name).page))
 
 /** a machine's own Machine page (to open Settings on it): its section and level */
 export function settingsPageOf(sections: SettingSection[], machine: string, ui: UI) {

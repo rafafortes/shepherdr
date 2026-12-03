@@ -43,7 +43,17 @@ describe('the models matrix: slots and rows', () => {
     expect(m.plain).toEqual([
       { key: 'space.maxTasks', title: 'Max tasks', num: { min: 0, max: 200, off: true, limit: true } },
       { key: 'merge.train', title: 'Merge train', options: ['off', '2', '3', '4', '5', '6', '7', '8'] },
+      // read with the table and drawn under it: "When the primary is back", at each level
+      { key: 'backup.watchReturn', title: 'When the primary is back', options: ['go back', 'tell me', 'off'], aside: true },
     ])
+    // each level reads it as it does a column: its value, and where that comes from
+    const back = fresh({ everywhere: { 'backup.watchReturn': 'tell me' }, spaces: { gtm: { 'backup.watchReturn': 'off' } } })
+    expect(row(matrix(back), `p:${HOST}:gtm`).values['backup.watchReturn']).toEqual({ value: 'off', from: 'space', set: true })
+    expect(row(matrix(back), `p:${HOST}:docs`).values['backup.watchReturn']).toEqual({ value: 'tell me', from: 'all', set: false })
+    // a screen that edits the home space (a Settings page) asks for its row, though it sets nothing
+    const asked = modelsMatrix(fresh(), { host: HOST, name: 'box' }, [{ key: '~', name: 'home' }, ...SPACES], { include: `p:${HOST}:~` })
+    expect(asked.rows.map((r) => r.id)).toContain(`p:${HOST}:~`)
+    expect(modelsMatrix(fresh(), { host: HOST, name: 'box' }, [{ key: '~', name: 'home' }, ...SPACES]).rows.map((r) => r.id)).not.toContain(`p:${HOST}:~`)
     // the home space sets one of them: its row comes, named as the sidebar names it
     const home = matrix(fresh({ spaces: { '~': { 'space.maxTasks': '2' } } }), [{ key: '~', name: 'home' }, ...SPACES])
     expect(home.rows.map((r) => r.id)).toContain(`p:${HOST}:~`)

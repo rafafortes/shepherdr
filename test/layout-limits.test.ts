@@ -1,4 +1,4 @@
-// Settings → Limits, the values and caps of a machine, its spaces, providers and models: where a value is edited, the
+// Settings → Models → Limits & usage, the values and caps of a machine, its spaces, providers and models: where a value is edited, the
 // three choices, a column's sub-limit, Running now and Other providers, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
@@ -28,11 +28,12 @@ async function openLimits(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limits & usage' }).click()
   await settled(page)
 }
 
-describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop', () => {
   test("a machine's value is set where it is shown, strong, and Reset to inherited takes it back to the level above", async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
@@ -99,7 +100,8 @@ describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
       await world.act({ type: 'setting', key: 'models.maxAtOnce', value: 'claude=3, pi.anthropic=2', place: 'm:vm-str' } as never)
       await page.goto(url())
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
-      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: 'Limits & usage' }).click()
       const table = page.getByRole('table', { name: 'Providers and models' })
       await table.scrollIntoViewIfNeeded()
       const labels = await rowLabels(table)
@@ -204,7 +206,8 @@ describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
       await world.act({ type: 'setting', key: 'models.maxAtOnce', value: `${Q}=3`, place: 'm:vm-str' } as never)
       await page.goto(url())
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
-      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: 'Limits & usage' }).click()
       const table = page.getByRole('table', { name: 'Providers and models' })
       const spark = table
         .getByRole('row')
@@ -301,7 +304,7 @@ const tab = (page: Page, state: 'hidden' | 'visible') =>
     document.dispatchEvent(new Event('visibilitychange'))
   }, state)
 
-describe.skipIf(!browser)('Settings → Limits asks for its view less often (SHE-165)', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage asks for its view less often (SHE-165)', () => {
   test('20 snapshots in 2 seconds make it read at most twice: one read trails them, never one for each', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {

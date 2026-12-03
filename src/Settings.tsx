@@ -6,21 +6,22 @@
 // plugins add (a desktop's keyboard shortcuts). A phone lists the sections in rounded groups, as iOS's Settings does, and a tap pushes one over
 // the list; a wider screen keeps the list down its side.
 import clsx from 'clsx'
-import { Component, Fragment, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { machineName, type Place, type SettingRow, type SettingSection } from '@shared/types.ts'
+import { Fragment, lazy, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { machineName, type MatrixRole, type Place, type SettingRow, type SettingSection } from '@shared/types.ts'
 import { useClock } from './clock.ts'
-import { act, registry, setUI, useSnap, useUI, type UI } from './kernel.ts'
+import { act, registry, setUI, useSnap, useUI } from './kernel.ts'
 import { usePluginErrors } from './guard.tsx'
 import { PlacesToggle } from './Frame.tsx'
 import { askWaiting } from './apply-waiting.tsx'
 import { Stack } from './Stack.tsx'
 import { APPEARANCES, setAppearance, useAppearance } from './theme.ts'
-import { BackIcon, CheckIcon, Empty, Ghost, Head, IconButton, NextIcon, PhoneTop, PlaceIcon, PlusIcon, RoundButton, SecretField, Small, Who, XIcon, field, ic } from './ui.tsx'
+import { BackIcon, CheckIcon, Ghost, Head, IconButton, NextIcon, PhoneTop, PlaceIcon, PlusIcon, RoundButton, SecretField, Small, Who, XIcon, field, ic } from './ui.tsx'
 import {
   APPEARANCE,
   Control,
   DocValue,
   LOOKS,
+  Lazy,
   Pick,
   SEGMENTS,
   TriggerValue,
@@ -39,28 +40,10 @@ import {
   type Page,
 } from './settings-parts.tsx'
 
+const ChainBlock = lazy(() => import('./ChainBlock.tsx'))
+
 // the shared names keep the old import path too: main.tsx and the human's own plugins import pieces from here
 export * from './settings-parts.tsx'
-
-/** a page body that fails to load (a new build replaced its chunk under an open tab) leaves Settings usable */
-class PageLoadBoundary extends Component<{ children?: ReactNode }, { failed: boolean }> {
-  override state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  override componentDidCatch(e: unknown) {
-    console.error('a Settings page failed to load:', e)
-  }
-  override render() {
-    if (!this.state.failed) return this.props.children
-    return (
-      <div role="alert" className="flex flex-col gap-2">
-        <Empty>Couldn't load this page. Reload and try again; if it keeps happening, the page has an error.</Empty>
-        <Ghost onClick={() => location.reload()}>Reload Shepherdr</Ghost>
-      </div>
-    )
-  }
-}
 
 /** Settings → Plugins with what failed on this screen too: a plugin of the human's own that threw here */
 export function withPluginErrors(sections: SettingSection[], errors: Record<string, string>): SettingSection[] {
@@ -154,6 +137,9 @@ function SubBlock({ name, phone, children }: { name: string; phone: boolean; chi
   )
 }
 
+/** the role a run of backup rows belongs to */
+const chainOf = (rows: Item[]) => rows.find((r): r is SettingRow => !('add' in r) && !!r.chain)?.chain?.of
+
 /** a page's settings: its rows under their group's heading (Tasks, Coordinators, Reviewer), and what it notes under them */
 function PageBody({
   page,
@@ -173,6 +159,9 @@ function PageBody({
   // Autopilot's Run now on a space's page: what its chat's pill offers, where the heartbeat is set
   const snap = useSnap()
   const woken = page.name === 'Autopilot' && page.level?.startsWith('p:') ? snap?.places.find((p) => p.id === page.level) : undefined
+  // a role's backups are its chain, edited as Models → Routing edits it, at this machine's levels; another machine's levels
+  // (its table is on that machine) keep the rows
+  const local = !page.level || page.level === 'all' || page.level.split(':')[1] === snap?.host
   // a role's 2nd to 5th backups show once their CLI is on (or was just added here); its last one shown is followed by a
   // button that adds the next, on the same CLI as the one before it
   const [added, setAdded] = useState<string[]>([])
@@ -352,17 +341,9 @@ function PageBody({
       {page === APPEARANCE ? <AppearancePick phone={phone} /> : null}
       {page.secrets && page.level ? <SecretsList level={page.level} secrets={page.secrets} phone={phone} /> : null}
       {page.View ? (
-        <PageLoadBoundary>
-          <Suspense
-            fallback={
-              <div role="status" aria-live="polite" data-suspense-fallback>
-                <Empty>Loading…</Empty>
-              </div>
-            }
-          >
-            <page.View phone={phone} />
-          </Suspense>
-        </PageLoadBoundary>
+        <Lazy>
+          <page.View phone={phone} />
+        </Lazy>
       ) : null}
       {groups.map(({ name, rows }, g) => (
         <div key={name ?? g} className="w-full">
@@ -370,8 +351,15 @@ function PageBody({
           {runsOf(rows).map((run, i) => (
             <Fragment key={i}>
               {run.sub ? (
-                <SubBlock name={run.sub} phone={phone}>
-                  {list(run.rows)}
+                <SubBlock name={chainOf(run.rows) && local ? 'Chain' : run.sub} phone={phone}>
+                  {chainOf(run.rows) && local ? (
+                    // a level of this machine: the same chain cell and editor as Models → Routing
+                    <Lazy>
+                      <ChainBlock level={page.level ?? 'all'} role={chainOf(run.rows) as MatrixRole} phone={phone} />
+                    </Lazy>
+                  ) : (
+                    list(run.rows)
+                  )}
                 </SubBlock>
               ) : (
                 list(run.rows, i > 0)

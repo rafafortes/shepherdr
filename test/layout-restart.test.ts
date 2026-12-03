@@ -461,7 +461,7 @@ describe.skipIf(!browser)('restarting an agent', () => {
     }
   }, 30_000)
 
-  test('each CLI and model shows its room under Settings → Limits: a full or blocked one marked, its line below, a restart there refused', async () => {
+  test('each CLI and model shows its room under Settings → Models → Limits & usage: a full or blocked one marked, its line below, a restart there refused', async () => {
     const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
     // HP-202 works on Codex: Codex's one slot is taken; Claude Code has 2, its Sonnet blocked
     await set('codex=1, claude=2, claude/claude-sonnet-5-5=0')
@@ -493,7 +493,7 @@ describe.skipIf(!browser)('restarting an agent', () => {
       expect(await sonnet.locator('[data-note]').textContent()).toBe('Blocked')
       await sonnet.click()
       expect(await line.textContent()).toMatch(
-        /^Claude\/claude-sonnet-5-5 is blocked \(0 allowed\)\. It can’t restart on it: pick another model, or change the limit in Settings → Limits\. Quota: 5 h \d+%/,
+        /^Claude\/claude-sonnet-5-5 is blocked \(0 allowed\)\. It can’t restart on it: pick another model, or change the limit in Settings → Models → Limits & usage\. Quota: 5 h \d+%/,
       )
       expect(await sheet.getByRole('button', { name: 'Restart', exact: true }).isDisabled()).toBe(true)
       // one with room: its count, and it restarts

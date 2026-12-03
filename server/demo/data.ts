@@ -612,7 +612,7 @@ export function demoSample(): Sample {
   }
 }
 
-/** what holds the demo's tasks for Settings → Limits' Waiting now: a fiction like the rest of the demo, in the shape the
+/** what holds the demo's tasks for Settings → Models → Limits & usage' Waiting now: a fiction like the rest of the demo, in the shape the
  *  live engine holds them. A space's group reads its settings (gtm's cap) and its working tasks */
 export function heldFor(
   s: Settings,
@@ -632,7 +632,7 @@ export function heldFor(
   }
 }
 
-/** the whole line of waiting tasks for Settings → Limits' Waiting now, in the demo's fiction. The To do ones are the
+/** the whole line of waiting tasks for Settings → Models → Limits & usage' Waiting now, in the demo's fiction. The To do ones are the
  *  demo's own tasks; the others are fixtures like heldFor's, so a reviewer can see every kind on the page. HP-205 and
  *  HP-206 form a chain whose root, HP-201, waits on you (as its question in the chat shows). None comes due here. */
 export function queueFor(tasks: Task[], s: Settings): LimitsQueue {

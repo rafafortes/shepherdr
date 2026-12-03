@@ -332,7 +332,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** the event loop, watched: what held it when it stalled (stall.ts) */
   readonly stall = new StallWatch()
 
-  /** Settings → Limits' view, kept for the next asker (limitsNow): the whole queue and every table are one build, and
+  /** Settings → Models → Limits & usage' view, kept for the next asker (limitsNow): the whole queue and every table are one build, and
    *  several screens may have the page open. Nothing of it outlives LIMITS_KEPT of the moment it was built, and a
    *  setting change or a held line that changed drops it at once. */
   private limitsKept?: { at: number; held: string; view: LimitsView }
@@ -867,7 +867,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     return { settings: this.settings, host: HOST, spaces: this.matrixSpaces(), running }
   }
 
-  /** Settings → Models → Summary and Settings → Limits: the providers and models, what runs and waits, the usage and
+  /** Settings → Models → Summary and Settings → Models → Limits & usage: the providers and models, what runs and waits, the usage and
    *  run-outs, the warnings. Both read it from the same inputs: a provider or model a cap entry names shows even with no
    *  agent or usage yet, and a capped model shows even where opencode.models filters it out of the menus */
   private summaryNow(): ModelsSummary {
@@ -903,7 +903,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     return { now, settings: this.settings, host: HOST, spaces, rows, usage: this.usage, agents, tasks, watch, quota: this.quotas.summary(now), runs, heldBy, providers, capped }
   }
 
-  /** Settings → Limits (limits-view.ts): every limit of this machine at its levels with the numbers now, the spaces' and the
+  /** Settings → Models → Limits & usage (limits-view.ts): every limit of this machine at its levels with the numbers now, the spaces' and the
    *  providers' caps, and what waits and why. Read only: a cell's write is the setting action at its place.
    *
    *  One build serves every screen that has the page open for LIMITS_KEPT ms: the view is the whole queue (a walk over
@@ -2738,7 +2738,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     // a catalog default is a guess, not what this agent was observed on: without both starting values there is no
     // honest way to put a failed switch back, so this is the restart decision again
     if (!from.model || !from.effort) return fallback()
-    // the same Settings → Limits that a restart obeys: a full or blocked model is never switched to
+    // the same Settings → Models → Limits & usage that a restart obeys: a full or blocked model is never switched to
     const hold = this.engine.capHold(x.space ?? '', keyOf(to.kind, to.model), x.t ? x.t.id : key)
     if (hold) throw new Error(this.engine.capRefusal('Not restarted', hold))
     const st = this.agents.status(key)
@@ -4382,7 +4382,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return { ok: true, named: namedModels(site), plan: r.plan }
       }
       case 'models-matrix':
-        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key) })
+        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key), ...(a.place ? { include: a.place } : {}) })
       case 'models-summary':
         return this.summaryNow()
       case 'models-available':
@@ -5280,7 +5280,7 @@ export const FIRST_LOOK = 60_000
 const OVERVIEW_MAX = 240
 /** how often what waits on you is looked at for your alert command (tellWaits): a wait is told at most this long late */
 const WAIT_LOOK = 5_000
-/** how long Settings → Limits' view is kept for the next asker, ms: one build serves every screen with the page open,
+/** how long Settings → Models → Limits & usage' view is kept for the next asker, ms: one build serves every screen with the page open,
  *  and the page asks no more often than this while something changes (src/LimitsPage.tsx). Dropped at once when a
  *  setting changes or a held task comes or goes (source.ts limitsNow) */
 const LIMITS_KEPT = 1_000

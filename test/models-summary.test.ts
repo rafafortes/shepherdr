@@ -23,7 +23,7 @@ import {
   type SummaryInput,
   type TaskFact,
 } from '../server/live/models-summary.ts'
-import { opencodeList, setModels, type CliModels } from '../server/live/models.ts'
+import { opencodeList, setModels, setScope, type CliModels } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
 import { HOUR, UsageLedger, type RunOut } from '../server/live/usage-ledger.ts'
 import { tmp } from './tmp.ts'
@@ -220,6 +220,21 @@ describe('the summary: providers, models, usage, run-outs, what runs now', () =>
     const u = ledger('sum-backfill')
     u.markBackfilled(NOW - 5)
     expect(modelsSummary(input(settings(), u)).backfilled).toBe(NOW - 5)
+  })
+})
+
+describe('a model the available list leaves out', () => {
+  test('is marked where a cap still names it, so a screen can set it apart; one the list keeps is not', () => {
+    const s = settings({ machine: { 'models.maxAtOnce': 'claude/claude-haiku-5-5=2, claude/claude-opus-5-5=1' } })
+    setScope('claude', ['claude-opus-*'])
+    try {
+      const sum = modelsSummary(input(s, ledger('sum-unavailable'), { capped: ['claude/claude-haiku-5-5', 'claude/claude-opus-5-5'] }))
+      const models = provider(sum, 'claude').models
+      expect(models.find((m) => m.key === 'claude/claude-haiku-5-5')?.unavailable).toBe(true)
+      expect(models.find((m) => m.key === 'claude/claude-opus-5-5')?.unavailable).toBeUndefined()
+    } finally {
+      setScope('claude', undefined)
+    }
   })
 })
 

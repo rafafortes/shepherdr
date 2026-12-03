@@ -13,6 +13,7 @@ async function openModels(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: /^Summary/ }).click()
   await settled(page)
   return page.locator('section[aria-label="Summary"]')
 }
@@ -158,6 +159,7 @@ describe.skipIf(!browser)('the cap on a provider or model, in the Summary', () =
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
       await settings.getByRole('button', { name: 'Models', exact: true }).tap()
+      await page.getByRole('tab', { name: /^Summary/ }).tap()
       await settled(page)
       const s = page.locator('section[aria-label="Summary"]')
       await s.scrollIntoViewIfNeeded()

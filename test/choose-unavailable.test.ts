@@ -98,7 +98,12 @@ describe('the words of a model off the available list', () => {
   })
 
   test('why every option is blocked, and what to change: 0 allowed, off the list, or both', () => {
-    expect(blockedWords([zero])).toEqual({ is: 'blocked (0 allowed)', fix: 'change its agent or a limit', at: ' in Settings → Limits', row: 'Blocked: every model it may use is 0 allowed' })
+    expect(blockedWords([zero])).toEqual({
+      is: 'blocked (0 allowed)',
+      fix: 'change its agent or a limit',
+      at: ' in Settings → Models → Limits & usage',
+      row: 'Blocked: every model it may use is 0 allowed',
+    })
     expect(blockedWords([gone])).toEqual({
       is: 'not on the available models list',
       fix: 'change its agent or the available models',
@@ -108,7 +113,7 @@ describe('the words of a model off the available list', () => {
     expect(blockedWords([gone, zero])).toEqual({
       is: 'blocked (0 allowed, or not on the available models list)',
       fix: 'change its agent, a limit or the available models',
-      at: ' in Settings → Limits or Settings → Models',
+      at: ' in Settings → Models → Limits & usage',
       row: 'Blocked: every model it may use is 0 allowed or not on the available models list',
     })
   })

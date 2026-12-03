@@ -643,7 +643,7 @@ export interface RestartHint {
 }
 
 /** whether one more agent fits on a model now, for the chat the restart sheet is for (its space's limits, its own run not
- *  counted), under Settings → Limits (server/live/rooms.ts) */
+ *  counted), under Settings → Models → Limits & usage (server/live/rooms.ts) */
 export interface RestartRoom {
   /** room: it can start now; full: an entry is at its limit (it waits for a free slot); blocked: an entry is 0, nothing
    *  starts on it; out: its provider is out now */
@@ -924,8 +924,9 @@ export interface ModelReplaceResult {
 export interface ModelsMatrix {
   machine: { id: string; name: string }
   slots: MatrixSlot[]
-  /** the plain columns after the roles: a key of its own, its title, and what it takes (a choice or a number) */
-  plain: { key: string; title: string; options?: string[]; num?: SettingRow['num'] }[]
+  /** the plain keys after the roles: a key of its own, its title, and what it takes (a choice or a number); `aside`: not a
+   *  column of the table, drawn under it */
+  plain: { key: string; title: string; options?: string[]; num?: SettingRow['num']; aside?: true }[]
   rows: MatrixRow[]
   /** by the CLI's name (Codex, Claude Code, pi): what each one takes */
   catalog: Record<string, MatrixCatalog>
@@ -1051,6 +1052,8 @@ export interface SummaryModel extends SummaryRow {
   /** the model key (provider/model) and the model's name in words */
   key: string
   label: string
+  /** the model is left out of its CLI's list of available models, though a cap, a slot, a run or usage still names it */
+  unavailable?: true
 }
 export interface SummaryProvider extends SummaryRow {
   provider: string
@@ -1141,7 +1144,7 @@ export interface ModelsAvailable {
   move: AvailableMove
 }
 
-/** Settings → Limits (limits-view.ts): every limit this machine holds, at each level it is set, with the numbers now. A
+/** Settings → Models → Limits & usage (limits-view.ts): every limit this machine holds, at each level it is set, with the numbers now. A
  *  cell is one setting in one row (Everywhere, this machine, or a space): its control as Settings draws it (`row`, with
  *  the value its level reads), where that value comes from, and the live number beside it. Its writes are the setting
  *  action at `place` */
@@ -1766,7 +1769,7 @@ export type Action =
    *  an executable setting (alerts.command and its kind) needs this or the main machine's proof, which a worker reads
    *  over its live link; the shepherdr command writes settings directly and has neither (SEC-04). */
   | { type: 'setting'; key: string; value: string | null; place?: string; capability?: string }
-  /** a space's move up or down the queue in Settings → Limits → Spaces: every value the move writes, at the space each
+  /** a space's move up or down the queue in Settings → Models → Limits & usage → Spaces: every value the move writes, at the space each
    *  names (null clears it). One action, so a move happens whole or not at all and two moves cannot interleave */
   | { type: 'space-order'; moves: { place: string; value: string | null }[] }
   /** Settings → Models: move a whole CLI/model/effort entry, or insert one on the row's CLI, at one scope in one write */
@@ -1777,7 +1780,7 @@ export type Action =
    *  first. Running tasks keep what they run on */
   | { type: 'apply-to-waiting'; key: string; place?: string; dry?: boolean }
   /** Settings → Models: every level's model settings as one table (read only; cells write setting, chain moves write model-chain) */
-  | { type: 'models-matrix' }
+  | { type: 'models-matrix'; place?: string }
   /** Settings → Models → Summary: per provider and model, what they run, use and ran out of, and the warnings (read only) */
   | { type: 'models-summary' }
   /** Settings → Models, "Make this the default": a level's chain of one role written at Everywhere, and the levels whose own
@@ -1793,7 +1796,7 @@ export type Action =
    *  unavailable in their CLI's list, and those entries go, in one write. Without `apply` it only answers what it would do.
    *  Only ever asked for by the human; nothing runs it by itself */
   | { type: 'models-move-blocked'; apply?: boolean }
-  /** Settings → Limits: every limit of this machine at each level, the spaces' and the providers' caps, what waits and why (read only) */
+  /** Settings → Models → Limits & usage: every limit of this machine at each level, the spaces' and the providers' caps, what waits and why (read only) */
   | { type: 'limits-view' }
   /** Settings → Models → Quotas: read each quota now, at most once a minute per provider (quotas.ts refresh) */
   | { type: 'quota-refresh' }

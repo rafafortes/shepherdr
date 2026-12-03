@@ -1,4 +1,4 @@
-// Settings → Limits, Waiting now: what holds the held tasks, the advisor and reviews, the empty page, and 300 waiting
+// Settings → Models → Limits & usage, Waiting now: what holds the held tasks, the advisor and reviews, the empty page, and 300 waiting
 // tasks drawn lightly, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
@@ -40,11 +40,12 @@ async function openLimits(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+  await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Limits & usage' }).click()
   await settled(page)
 }
 
-describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop', () => {
   test('Waiting now groups the held tasks by what holds them, with each task id a link and the advisor and reviews listed', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
@@ -127,7 +128,8 @@ describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
       await world.act({ type: 'setting', key: 'machine.maxTasks', value: '7', place: 'm:vm-str' } as never)
       await page.goto(url())
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
-      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Limits', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: 'Limits & usage' }).click()
       await settled(page)
       const scheduled = page.getByRole('region', { name: 'Scheduled' })
       await scheduled.getByRole('button', { name: 'Scheduled' }).click()
@@ -174,7 +176,7 @@ describe.skipIf(!browser)('Settings → Limits on a desktop', () => {
   })
 })
 
-describe.skipIf(!browser)('Settings → Limits: the Waiting now sections and their buttons', () => {
+describe.skipIf(!browser)('Settings → Models → Limits & usage: the Waiting now sections and their buttons', () => {
   test('each section is a level 3 heading around its button, which says whether it is open and what it controls', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {

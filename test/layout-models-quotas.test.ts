@@ -1,24 +1,26 @@
-// Settings → Models → Quotas, on the screen: the quota switches and the warning share sit on the Models page above its
-// summary, not as a page of their own; a switch writes its setting (Everywhere); and the Quota column of the summary
-// shows each provider's windows with a bar, its source and age, a failed read's reason, and the hint that opens Secrets.
+// Settings → Models → Quotas, on the screen: the quota switches and the warning share sit on the Limits & usage tab above its
+// providers' table, not as a page of their own; a switch writes its setting (Everywhere); the Quota column of the Summary
+// tab and the Usage column of the Limits & usage tab show each provider's windows with a bar, its source and age, a failed
+// read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, settled } from './layout.ts'
 
 const { browser, url } = await layout()
 
-/** the Models page on a desktop, opened from Settings */
-async function openModels(page: Page) {
+/** the Models page on a desktop, opened from Settings, at a tab */
+async function openModels(page: Page, tab: 'Limits & usage' | 'Summary' = 'Limits & usage') {
   await page.goto(url())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click()
   await settled(page)
   return settings
 }
 
 describe.skipIf(!browser)('Settings → Models → Quotas on a desktop', () => {
-  test('the quota rows are on the Models page above its summary; no Quota page is listed in Settings', async () => {
+  test('the quota rows are on the Limits & usage tab above its providers; no Quota page is listed in Settings', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
       const settings = await openModels(page)
@@ -26,7 +28,7 @@ describe.skipIf(!browser)('Settings → Models → Quotas on a desktop', () => {
       const rows = page.locator('section[aria-label="Quotas"]')
       await rows.scrollIntoViewIfNeeded()
       for (const label of ['Claude Code', 'Command Code', 'OpenCode Go (estimate)', 'Warn when a provider is at']) expect(await rows.locator('dt').filter({ hasText: label }).count()).toBe(1)
-      // the warning share is a number, and sits above the summary's table
+      // the warning share is a number, and sits above the providers' table
       expect(await rows.getByText('80%').count()).toBe(1)
       const above = await rows.boundingBox()
       const table = await page.getByRole('table', { name: 'Providers and models' }).boundingBox()
@@ -77,7 +79,7 @@ describe.skipIf(!browser)('Settings → Models → Quotas on a desktop', () => {
 
 /** the Summary's table on a desktop, with the Models page open */
 async function summaryTable(page: Page) {
-  await openModels(page)
+  await openModels(page, 'Summary')
   const s = page.locator('section[aria-label="Summary"]')
   await s.scrollIntoViewIfNeeded()
   return s.getByRole('table', { name: 'Providers and models' })
@@ -146,6 +148,7 @@ describe.skipIf(!browser)('the Quota of a provider on a phone', () => {
       await page.getByRole('button', { name: 'Spaces', exact: true }).click()
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).tap()
+      await page.getByRole('tab', { name: /^Summary/ }).tap()
       await settled(page)
       const s = page.locator('section[aria-label="Summary"]')
       await s.scrollIntoViewIfNeeded()

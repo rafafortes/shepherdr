@@ -1,6 +1,6 @@
 // The one order of a machine's spaces in its queue: the spaces with a place (space.priority, a whole number from 1, set at
 // the space) first, first to last, then the spaces with none, which go by age as they always did. The engine's line, the
-// Spaces table of Settings → Limits and `shepherdr space list` all read it from here, so the three cannot disagree; each
+// Spaces table of Settings → Models → Limits & usage and `shepherdr space list` all read it from here, so the three cannot disagree; each
 // space's number is read once per computation, never per comparison (a snapshot sorts the line of every held task).
 
 /** the highest place a space's number may name (space.priority), and the range Settings checks: 1 is first */

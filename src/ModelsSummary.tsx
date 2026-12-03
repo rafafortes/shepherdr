@@ -1,11 +1,11 @@
-// Settings → Models → Summary (models-summary.ts), under the table: the warnings first (each with its fix in words, and
+// Settings → Models → Summary (models-summary.ts): the warnings first (each with its fix in words, and
 // a button into the cell that changes it where a setting does; Hide keeps it away for this browser session), then where
 // the work runs per provider and per model: what is configured and what runs and waits now, the tokens and calls of the
 // last 5 h, 24 h and 7 d (pi's cost is an estimate), the run-outs and whether it is out now, the share of the tokens of
 // a day and of a week, and the quota: each window with its bar, when it refills, where its figure came from and how old it
 // is, a failed read's reason, and the hint that asks for a key (QuotaView). A phone shows one card per provider.
 import clsx from 'clsx'
-import { Fragment, useState, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import type {
   ModelsSummary as Summary,
   QuotaFigure,
@@ -22,26 +22,15 @@ import type {
 } from '@shared/types.ts'
 import { useClock } from './clock.ts'
 import { openPage } from './settings-parts.tsx'
+import { hideWarning, shownWarnings, useHidden } from './summary-warnings.ts'
 import { ageWords, shareOf, tokens, windowWords } from '../shared/quota-words.ts'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
 import { CapCell, type CapsText } from './CapCell.tsx'
 import { Ghost, Small } from './ui.tsx'
 
-/** the warnings hidden in this browser session (sessionStorage: gone when the tab closes) */
-const HIDDEN = 'models-summary:hidden'
-
 const percent = (x: number) => `${Math.round(x * 100)}%`
 const when = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
-
-function readHidden(): string[] {
-  try {
-    return (JSON.parse(sessionStorage.getItem(HIDDEN) ?? '[]') as unknown[]).filter((x): x is string => typeof x === 'string')
-  } catch {
-    // a browser that keeps no session storage (a private window) shows every warning again
-    return []
-  }
-}
 
 /** what a row is configured as, in words, with the roles and the spaces it counts in as a tooltip */
 export function configuredWords(c: SummaryConfigured) {
@@ -114,18 +103,8 @@ function Shares({ row }: { row: SummaryProvider }) {
 
 /** the warnings still shown, each with its fix and its button (a Change into the cell, or a Hide for this session) */
 function Warnings({ list, go }: { list: SummaryWarning[]; go: (row: string, slot: string) => void }) {
-  const [hidden, setHidden] = useState<string[]>(readHidden)
-  const shown = list.filter((w) => !hidden.includes(w.id))
+  const shown = shownWarnings(list, useHidden())
   if (!shown.length) return null
-  const hide = (id: string) => {
-    const next = [...hidden, id]
-    setHidden(next)
-    try {
-      sessionStorage.setItem(HIDDEN, JSON.stringify(next))
-    } catch {
-      // a browser that keeps no session storage hides it until the screen is read again
-    }
-  }
   return (
     <section aria-label="Warnings" className="flex flex-col gap-2">
       <h3 className="font-medium">Warnings</h3>
@@ -143,7 +122,7 @@ function Warnings({ list, go }: { list: SummaryWarning[]; go: (row: string, slot
                   Change…
                 </Ghost>
               ) : null}
-              <Ghost onClick={() => hide(w.id)} aria-label={`Hide for this session: ${w.words}`}>
+              <Ghost onClick={() => hideWarning(w.id)} aria-label={`Hide for this session: ${w.words}`}>
                 Hide
               </Ghost>
             </div>
@@ -160,14 +139,12 @@ export default function ModelsSummary({
   s,
   phone,
   go,
-  extra,
   capOpen,
   onCapOpen,
 }: {
   s: Summary
   phone: boolean
   go: (row: string, slot: string) => void
-  extra?: ReactNode
   capOpen: string | null
   onCapOpen: (id: string | null) => void
 }) {
@@ -184,7 +161,6 @@ export default function ModelsSummary({
         </Ghost>
       </div>
       <Warnings list={s.warnings} go={go} />
-      {extra}
       {s.spaces?.length ? <SpaceUsage spaces={s.spaces} /> : null}
       {s.backfilled === undefined ? <Small className="text-pretty">Reading the logs once from their start: the numbers grow until it is done.</Small> : null}
       {s.providers.length ? (

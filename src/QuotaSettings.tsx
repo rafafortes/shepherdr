@@ -1,5 +1,5 @@
 // Settings → Models → Quotas: the switch of each provider's quota read and the share at which Shepherdr warns. They are
-// Settings' Quotas section (server settings.ts), drawn here above the summary instead of as a page of their own; each
+// Settings' Quotas section (server settings.ts), drawn on the Limits & usage tab, above its providers, instead of as a page of their own; each
 // write is the same setting action Settings uses, Everywhere, and a refusal says why under its row.
 import { useState } from 'react'
 import type { SettingRow } from '@shared/types.ts'

@@ -20,10 +20,12 @@ const ROLES: { role: MatrixRole; title: string; chain: Chain }[] = [
   { role: 'advisor', title: 'Advisor', chain: 'advisor' },
 ]
 
-/** the plain columns after the roles: one key each, its title on screen */
+/** the plain keys after the roles: one key each, its title on screen. The first two are columns of the table; `aside` is read
+ *  with the rest and drawn under it ("When the primary is back", at each level) */
 export const PLAIN_COLUMNS: ModelsMatrix['plain'] = [
   { key: 'space.maxTasks', title: 'Max tasks', num: { min: 0, max: 200, off: true, limit: true } },
   { key: 'merge.train', title: 'Merge train', options: optionsOf('merge.train') },
+  { key: 'backup.watchReturn', title: 'When the primary is back', options: optionsOf('backup.watchReturn'), aside: true },
 ]
 
 /** the home space's key: its settings are the `~` level (places.ts placeId.home) */
@@ -89,10 +91,11 @@ export interface MatrixLevel {
 
 /** the levels of this machine's table, in its order: Everywhere, this machine, then each space (the home space only when it
  *  sets one of the table's keys itself: its settings are the operator's to find in Settings) */
-export function matrixLevels(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[]): MatrixLevel[] {
+export function matrixLevels(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[], include?: string): MatrixLevel[] {
   const keys = [...new Set([...matrixSlots().flatMap((x) => [x.cli, x.model, x.effort]), ...PLAIN_COLUMNS.map((p) => p.key)])]
   const home = spaces.find((sp) => sp.key === HOME)
-  const homeSets = !!home && keys.some((k) => s.pick(k, { space: HOME }).from === 'space')
+  // the home space too where it sets one of them, or where a screen asks for its row (a Settings page that edits it)
+  const homeSets = !!home && (include === placeId.space(HOME, machine.host) || keys.some((k) => s.pick(k, { space: HOME }).from === 'space'))
   return [
     { id: 'all', name: 'Everywhere', kind: 'all', level: 'all' },
     { id: placeId.machine(machine.host), name: machine.name, kind: 'machine', level: 'machine' },
@@ -103,6 +106,8 @@ export function matrixLevels(s: Settings, machine: { host: string; name: string 
 /** what the table reads besides the settings: whether a model key's provider is out now (the engine's own read), until when */
 export interface MatrixOpts {
   out?: (key: string) => { until?: string } | undefined
+  /** a level whose row the screen needs though it sets nothing (the home space a Settings page edits), as a place id */
+  include?: string
 }
 
 /** whether the chain a level sets for a role is the very one it would read from the level above (it sets something) */
@@ -121,7 +126,7 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
   const slots = matrixSlots()
   const plain = PLAIN_COLUMNS
   const keys = [...new Set([...slots.flatMap((x) => [x.cli, x.model, x.effort]), ...plain.map((p) => p.key)])]
-  const levels = matrixLevels(s, machine, spaces)
+  const levels = matrixLevels(s, machine, spaces, opts.include)
   const rows: MatrixRow[] = levels.map(({ id, name, kind, level }) => {
     const values = Object.fromEntries(keys.map((k) => [k, valueAt(s, k, level, kind)]))
     // a model shows its label, a CLI its name: what the screen's words and the options speak

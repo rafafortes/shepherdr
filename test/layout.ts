@@ -24,7 +24,8 @@ export const settled = async (page: Page) => {
         .map((a) => a.finished.catch(() => {})),
     ),
   )
-  await page.locator('[data-suspense-fallback]').waitFor({ state: 'detached' })
+  // more than one can be on the way at once (a page's chains each come in on their own)
+  await page.waitForFunction(() => !document.querySelector('[data-suspense-fallback]'))
 }
 /** what read() gives once ok() takes it, or its last within the time, for an expect to say what it was: a width that
  *  slides, a value the server sends back */
@@ -72,12 +73,12 @@ export async function pickLimit(scope: Locator, n: string, max = 200) {
 }
 
 /** a table's rows in order, each by its name: a harness's heading row as `[name]`, a provider or a model as its name (a
- *  table's first header cell is its row's name, its own text first) */
+ *  table's first header cell is its row's name, its own text first); a row with no header cell (a fold's line) has none */
 export const rowLabels = (table: Locator) =>
   table.locator('tbody > tr').evaluateAll((rows) =>
-    rows.map((tr) => {
-      const th = tr.querySelector('th')!
-      return th.querySelector('span')?.firstChild?.textContent ?? `[${th.textContent}]`
+    rows.flatMap((tr) => {
+      const th = tr.querySelector('th')
+      return th ? [th.querySelector('span')?.firstChild?.textContent ?? `[${th.textContent}]`] : []
     }),
   )
 /** the place of `label` among the rows, or -1 */

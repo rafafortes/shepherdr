@@ -1,5 +1,5 @@
 // The room the restart sheet shows beside each CLI and model (server/live/rooms.ts): whether one more agent fits there now
-// under Settings → Limits (models.maxAtOnce), with the engine's own choice (choose.ts) over that key, in short for a list's
+// under Settings → Models → Limits & usage (models.maxAtOnce), with the engine's own choice (choose.ts) over that key, in short for a list's
 // row and in words for the line under the pickers. Every CLI with its own keys: Claude Code, Codex, Antigravity by their
 // own name, pi and OpenCode by harness.provider.
 import { describe, expect, test } from 'bun:test'
