@@ -3778,18 +3778,18 @@ export class Engine extends Emitter<Events> {
     return this.roomWaits.get(t.id)?.since ?? this.agents.waiting(this.key(t))[0]?.at ?? 0
   }
 
+  /** one waiting task's turn: its model is full, it waits on; blocked (0 allowed, set while it waited), it is said as a start
+   *  that went wrong and is no longer woken; else it starts again, and what waits for it goes in */
   private wake(t: TaskRec) {
     const key = this.key(t)
     const hold = this.launchHold(t)
     if (hold && !allBlocked(hold)) return this.waitForRoom(t, hold)
     this.roomWaits.delete(t.id)
-    this.resume(t.id).then(
-      () => {
-        if (this.agents.status(key) !== 'gone') void this.agents.deliver(key)
-      },
-      // coverage-exempt: resume rejects only for a cap hold, which was looked at just above with nothing awaited between
-      (e) => this.startRefused(key, e),
-    )
+    if (hold) return this.startRefused(key, new Error(this.capRefusal('Not started', hold)))
+    // resume is refused only by a cap hold, looked at just above (a launch that throws is its own startFailed)
+    void this.resume(t.id).then(() => {
+      if (this.agents.status(key) !== 'gone') void this.agents.deliver(key)
+    })
   }
 
   /**

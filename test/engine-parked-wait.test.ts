@@ -205,6 +205,44 @@ for (const h of KINDS) {
       expect(startsOf(w, a.key)).toBe(1)
     })
 
+    test('a task waiting for room whose model is then blocked (0 allowed) shows the trouble at the next pass, is not woken again, and your message clears it', async () => {
+      const w = fresh()
+      const dir = repo()
+      const all = [await parked(w, dir, 'block-a', h), await parked(w, dir, 'block-b', h)]
+      cap(w, `${h.key}=1`)
+      await Promise.all(all.map((x) => w.engine.tell(x.t.id, `carry on ${x.t.title}`)))
+      await until(() => startedAgain(w, all).length === 1)
+      const waiting = must(all.find((x) => startsOf(w, x.key) === 1))
+      await until(() => w.engine.statusOf(waiting.t) === 'queued')
+      const waits = (w.engine as unknown as { roomWaits: Map<string, unknown> }).roomWaits
+      expect(waits.has(waiting.t.id)).toBe(true)
+      // the model is blocked while it waits: the next pass says so, as a start that went wrong, and drops the wait
+      cap(w, `${h.key}=0`)
+      w.engine.wakeWaiting()
+      expect(waiting.t.trouble).toMatch(/couldn't start: Not started: .+ is blocked \(0 allowed\)/)
+      expect(w.engine.statusOf(waiting.t)).toBe('need')
+      expect(w.engine.subOf(waiting.t)).toMatch(/^Went wrong: /)
+      expect(w.posted.filter((p) => p.key === waiting.key && p.id.startsWith('start-failed:'))).toHaveLength(1)
+      expect(w.engine.startFailedAt(waiting.key)).toBeDefined()
+      expect(waits.has(waiting.t.id)).toBe(false)
+      expect(w.agents.waiting(waiting.key)).toHaveLength(1)
+      // it is not woken again: no second card, no start, its words stay
+      w.engine.wakeWaiting()
+      w.engine.release()
+      expect(w.posted.filter((p) => p.key === waiting.key && p.id.startsWith('start-failed:'))).toHaveLength(1)
+      expect(startsOf(w, waiting.key)).toBe(1)
+      expect(w.agents.waiting(waiting.key)).toHaveLength(1)
+      // the limit moves and you write to it, as for any start that went wrong: the trouble clears, it starts, the words go in
+      cap(w, `${h.key}=2`)
+      await w.engine.tell(waiting.t.id, 'from you')
+      await until(() => startsOf(w, waiting.key) === 2)
+      await until(() => delivered(w, waiting.key).length === 2)
+      expect(delivered(w, waiting.key)).toEqual([`carry on ${waiting.t.title}`, 'from you'])
+      expect(waiting.t.trouble).toBeUndefined()
+      expect(w.engine.startFailedAt(waiting.key)).toBeUndefined()
+      expect(w.engine.statusOf(waiting.t)).toBe('work')
+    })
+
     test('a launch that throws is said the same way, whoever sent the message', async () => {
       const w = fresh()
       const dir = repo()
