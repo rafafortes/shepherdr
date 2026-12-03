@@ -1,10 +1,22 @@
 // Notifications and the content's scope picker: UI regression coverage for SHE-263.
 import { describe, expect, test } from 'bun:test'
+import type { Page } from 'playwright-core'
 import { layout, settled } from './layout.ts'
 import { until } from './engine-world.ts'
 import { CODEX_WORDS, reviewerLineFor } from './reviewer-line.ts'
 
 const { browser, world, url } = await layout()
+
+/** the question about the waiting tasks that a write to the tasks' chain may ask: left for the next start (or Done, where nothing waits) */
+async function leaveWaiting(page: Page) {
+  const ask = page.getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
+  await ask.waitFor({ timeout: 1500 }).catch(() => undefined)
+  for (let i = 0; i < 3 && (await ask.count()); i++) {
+    const only = ask.getByRole('button', { name: 'Only new tasks', exact: true })
+    await ((await only.count()) ? only : ask.getByRole('button', { name: 'Done', exact: true })).click()
+    await page.waitForTimeout(200)
+  }
+}
 
 describe.skipIf(!browser)('notification settings', () => {
   test('a space edit and reset leave the machine, Everywhere and another home unchanged', async () => {
@@ -127,6 +139,7 @@ describe.skipIf(!browser)('chat agent choices', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
       await settings.getByRole('button', { name: 'Agents', exact: true }).click()
+      await settled(page)
       expect(await settings.textContent()).toContain('other installed CLIs cannot show replies here')
       expect(await settings.textContent()).toContain('Headless review is separate')
       for (const group of ['Tasks', 'Coordinators']) {
@@ -140,19 +153,23 @@ describe.skipIf(!browser)('chat agent choices', () => {
         expect(choices.map((v) => v.trim())).toEqual(['Claude Code', 'Codex', 'Pi', 'OpenCode', 'Antigravity'])
         await page.keyboard.press('Escape')
       }
-      // each role's backup CLI: the tasks' backs up unless set, the coordinators' is off
-      const backups = settings.getByRole('group', { name: 'Backups', exact: true })
-      for (const [i, choices] of [
-        [0, ['Codex', 'Off', 'Claude Code', 'Pi', 'OpenCode', 'Antigravity']],
-        [1, ['Off', 'Claude Code', 'Codex', 'Pi', 'OpenCode', 'Antigravity']],
-      ] as const) {
-        await backups
-          .nth(i)
-          .getByRole('button', { name: /^Backup: / })
-          .click()
-        expect((await page.getByRole('menuitemradio').allTextContents()).map((v) => v.trim())).toEqual([...choices])
-        await page.keyboard.press('Escape')
-      }
+      // each role's backup CLI, in the chain editor under the role's rows: the tasks' backs up unless set, the coordinators' is off
+      const chain = (group: string) => settings.getByRole('heading', { name: group, exact: true }).locator('..').getByRole('group', { name: 'Chain', exact: true })
+      await settings.getByRole('button', { name: 'Edit home · Tasks', exact: true }).click()
+      await chain('Tasks')
+        .getByRole('button', { name: /^Backup 1 agent: / })
+        .click()
+      // the one it is on leads the list
+      expect((await page.getByRole('menuitemradio').allTextContents()).map((v) => v.trim())).toEqual(['Codex', 'Off', 'Claude Code', 'Pi', 'OpenCode', 'Antigravity'])
+      await page.keyboard.press('Escape')
+      // the coordinators' has none yet (its Backup 1 is off): adding one starts it on the CLI of the entry before it
+      await settings.getByRole('button', { name: 'Edit home · Coordinators', exact: true }).click()
+      await chain('Coordinators').getByRole('button', { name: 'Add a backup', exact: true }).click()
+      await chain('Coordinators')
+        .getByRole('button', { name: /^Backup 1 agent: / })
+        .click()
+      expect((await page.getByRole('menuitemradio').allTextContents()).map((v) => v.trim())).toEqual(['Claude Code', 'Off', 'Codex', 'Pi', 'OpenCode', 'Antigravity'])
+      await page.keyboard.press('Escape')
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
     } finally {
       await page.close()
@@ -161,9 +178,8 @@ describe.skipIf(!browser)('chat agent choices', () => {
 })
 
 describe.skipIf(!browser)('two backups, each with its own model and effort', () => {
-  test("the coordinators' Model reads the tasks' one until it is set, and Reset follows it again", async () => {
+  test("the coordinators' backup reads the tasks' Model and Effort until it is set, and Reset to inherited follows them again", async () => {
     const store = world.stores['vm-str']
-    const before = world.sections
     store.set('task.fallback', 'Codex')
     store.set('coordinator.fallback', 'Claude Code')
     store.set('backup.model', 'GPT-6-Sol')
@@ -177,40 +193,35 @@ describe.skipIf(!browser)('two backups, each with its own model and effort', () 
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
       await settings.getByRole('button', { name: 'Agents', exact: true }).click()
-      // the tasks' backups, then the coordinators': each has a Model and an Effort row of its own
-      const backups = settings.getByRole('group', { name: 'Backups', exact: true })
-      const backup = backups.nth(1)
-      const models = backups.getByRole('button', { name: /^Backup model:/ })
-      const efforts = backups.getByRole('button', { name: /^Backup effort:/ })
-      expect(await models.count()).toBe(2)
-      expect(await efforts.count()).toBe(2)
-      // the tasks' own pair; the coordinators' is at default, so its rows read the tasks' pair's and say where from
-      expect(await models.nth(0).getAttribute('aria-label')).toBe('Backup model: GPT-6-Sol')
-      expect(await models.nth(1).getAttribute('aria-label')).toBe('Backup model: Default')
-      expect(await efforts.nth(1).getAttribute('aria-label')).toBe('Backup effort: Low')
-      expect(await backup.textContent()).toContain("From the tasks' backup (Everywhere)")
-      expect(await backup.textContent()).toContain("While default: the tasks' backup's.")
+      await settled(page)
+      const chain = (group: string) => settings.getByRole('heading', { name: group, exact: true }).locator('..').getByRole('group', { name: 'Chain', exact: true })
+      // the tasks' backup has its own pair; the coordinators' is at default, so it reads the tasks' pair
+      await settings.getByRole('button', { name: 'Edit home · Tasks', exact: true }).click()
+      await chain('Tasks').getByRole('button', { name: 'Backup 1 model: GPT-6-Sol', exact: true }).waitFor()
+      expect(await chain('Tasks').getByRole('button', { name: 'Backup 1 effort: Low', exact: true }).count()).toBe(1)
+      await settings.getByRole('button', { name: 'Edit home · Coordinators', exact: true }).click()
+      const coordinators = chain('Coordinators')
+      await coordinators.getByRole('button', { name: 'Backup 1 model: GPT-6-Sol', exact: true }).waitFor()
+      expect(await coordinators.getByRole('button', { name: 'Backup 1 effort: Low', exact: true }).count()).toBe(1)
+      expect(store.pick('coordinator.fallbackModel', { space: '~' }).from).not.toBe('space')
       // its own model, from the models its own CLI has
-      await models.nth(1).click()
+      await coordinators.getByRole('button', { name: 'Backup 1 model: GPT-6-Sol', exact: true }).click()
       await page.getByRole('menuitemradio', { name: 'Opus 5.5', exact: true }).click()
       await settled(page)
       expect(store.get('coordinator.fallbackModel', '~')).toBe('Opus 5.5')
       // the tasks' pair is its own still
       expect(store.get('backup.model')).toBe('GPT-6-Sol')
-      expect(await models.nth(0).getAttribute('aria-label')).toBe('Backup model: GPT-6-Sol')
-      expect(await models.nth(1).getAttribute('aria-label')).toBe('Backup model: Opus 5.5')
-      // set here: what a reset goes back to is the tasks' backup's model
-      await backup.getByRole('button', { name: 'Reset to GPT-6-Sol', exact: true }).waitFor()
-      expect(await backup.textContent()).toContain('Inherits GPT-6-Sol · Everywhere')
-      await efforts.nth(1).click()
+      await coordinators.getByRole('button', { name: 'Backup 1 model: Opus 5.5', exact: true }).waitFor()
+      await coordinators.getByRole('button', { name: 'Backup 1 effort: Low', exact: true }).click()
       await page.getByRole('menuitemradio', { name: 'High', exact: true }).click()
       await settled(page)
       expect(store.get('coordinator.fallbackEffort', '~')).toBe('high')
-      // Reset: the coordinators' pair follows the tasks' again
-      await backup.getByRole('button', { name: 'Reset to GPT-6-Sol', exact: true }).click()
-      await backup.getByRole('button', { name: 'Reset to GPT-6-Sol', exact: true }).waitFor({ state: 'detached' })
-      expect(store.get('coordinator.fallbackModel', '~')).toBe('default')
-      expect(await models.nth(1).getAttribute('aria-label')).toBe('Backup model: Default')
+      // Reset to inherited: the coordinators' pair follows the tasks' again
+      await coordinators.getByRole('button', { name: 'Reset to inherited', exact: true }).click()
+      await coordinators.getByRole('button', { name: 'Backup 1 model: GPT-6-Sol', exact: true }).waitFor()
+      expect(await coordinators.getByRole('button', { name: 'Backup 1 effort: Low', exact: true }).count()).toBe(1)
+      expect(store.pick('coordinator.fallbackModel', { space: '~' }).from).not.toBe('space')
+      expect(store.pick('coordinator.fallbackEffort', { space: '~' }).from).not.toBe('space')
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
     } finally {
       for (const k of ['task.fallback', 'coordinator.fallback', 'backup.model', 'backup.effort', 'coordinator.fallbackModel', 'coordinator.fallbackEffort'])
@@ -223,7 +234,7 @@ describe.skipIf(!browser)('two backups, each with its own model and effort', () 
 })
 
 describe.skipIf(!browser)('a chain of backups', () => {
-  test("+ Add a backup adds the next one on the same CLI, inside the tasks' Backups; Off takes it out; with no Backup 1 there is nothing to add", async () => {
+  test("Add a backup adds the next one on the same CLI, in the tasks' chain; Off takes it out; the coordinators' chain adds its first", async () => {
     const store = world.stores['vm-str']
     store.set('task.fallback', 'Codex')
     store.set('coordinator.fallback', 'off')
@@ -236,28 +247,35 @@ describe.skipIf(!browser)('a chain of backups', () => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
       await settings.getByRole('button', { name: 'Agents', exact: true }).click()
-      const [tasks, coordinators] = [0, 1].map((i) => settings.getByRole('group', { name: 'Backups', exact: true }).nth(i))
-      // the 2nd to 5th stay out of sight while off; Backup 1 of the coordinators is off, so it offers none
+      await settled(page)
+      const chain = (group: string) => settings.getByRole('heading', { name: group, exact: true }).locator('..').getByRole('group', { name: 'Chain', exact: true })
+      const tasks = chain('Tasks')
+      // the chain says its Primary and Backup 1 and nothing of the 2nd to 5th while they are off
+      const cell = tasks.getByRole('list', { name: 'home · Tasks', exact: true })
+      expect(await cell.getByRole('listitem').count()).toBe(2)
+      await settings.getByRole('button', { name: 'Edit home · Tasks', exact: true }).click()
       expect(await tasks.textContent()).not.toContain('Backup 2')
-      expect(await tasks.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(1)
-      expect(await coordinators.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(0)
-      await tasks.getByRole('button', { name: 'Add a backup', exact: true }).tap()
-      await settled(page)
+      await tasks.getByRole('button', { name: 'Add a backup', exact: true }).click()
+      await leaveWaiting(page)
       expect(store.get('task.fallback2', '~')).toBe('Codex')
-      // its three rows, and the next one to add after them, all in the tasks' Backups
-      await tasks.getByRole('button', { name: 'Backup 2: Codex', exact: true }).waitFor()
-      // the coordinators' Backup 1 is off, its Model a fixed row: the tasks' two backups have a pick each
-      expect(await tasks.getByRole('button', { name: /model:/ }).count()).toBe(2)
-      expect(await tasks.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(1)
+      // its three controls, and the chain says three
+      await tasks.getByRole('button', { name: 'Backup 2 agent: Codex', exact: true }).waitFor()
+      expect(await tasks.getByRole('button', { name: /^Backup \d (agent|model|effort):/ }).count()).toBe(6)
+      expect(await cell.getByRole('listitem').count()).toBe(3)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
-      // Off takes it out again, from its own pick
-      await tasks.getByRole('button', { name: 'Backup 2: Codex', exact: true }).click()
+      // Off takes it out again, from its own pick: the chain is two again
+      await tasks.getByRole('button', { name: 'Backup 2 agent: Codex', exact: true }).click()
       await page.getByRole('menuitemradio', { name: 'Off', exact: true }).click()
-      await settled(page)
+      await leaveWaiting(page)
       expect(store.get('task.fallback2', '~')).toBe('off')
-      await tasks.getByRole('button', { name: /^Backup 2:/ }).waitFor({ state: 'detached' })
-      expect(await tasks.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(1)
-      expect(await tasks.getByRole('button', { name: /model:/ }).count()).toBe(1)
+      await tasks.getByRole('button', { name: /^Backup 2 agent:/ }).waitFor({ state: 'detached' })
+      expect(await cell.getByRole('listitem').count()).toBe(2)
+      // the coordinators' Backup 1 is off: its chain is the Primary alone, and adding puts the first one on the Primary's CLI
+      await settings.getByRole('button', { name: 'Edit home · Coordinators', exact: true }).click()
+      expect(await chain('Coordinators').getByRole('list', { name: 'home · Coordinators', exact: true }).getByRole('listitem').count()).toBe(1)
+      await chain('Coordinators').getByRole('button', { name: 'Add a backup', exact: true }).click()
+      await chain('Coordinators').getByRole('button', { name: 'Backup 1 agent: Claude Code', exact: true }).waitFor()
+      expect(store.get('coordinator.fallback', '~')).toBe('Claude Code')
     } finally {
       for (const k of ['task.fallback', 'task.fallback2', 'coordinator.fallback']) for (const l of ['all', { space: '~' }] as const) store.set(k, null, l)
       world.sections = (await import('../server/demo/data.ts')).settings(world.stores)
