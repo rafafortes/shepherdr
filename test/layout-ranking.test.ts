@@ -34,8 +34,12 @@ async function openRanking(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Ranking', exact: true }).click()
+  // the page is a lazy chunk and draws nothing of its own until its rows are read: its landmark is there before settled() is asked
+  // and before a test counts what it holds, or both answer for the screen before the page
+  const ranking = page.locator('[data-ranking]')
+  await ranking.waitFor()
   await settled(page)
-  return page.locator('[data-ranking]')
+  return ranking
 }
 /** the table's rows, its headers' buttons */
 const rows = (table: Locator) => table.locator('tbody > tr')

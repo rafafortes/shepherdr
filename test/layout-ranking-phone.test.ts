@@ -17,8 +17,10 @@ describe.skipIf(!browser)('Settings → Ranking on a phone', () => {
       await page.getByRole('button', { name: 'Spaces', exact: true }).click()
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Ranking', exact: true }).tap()
-      await settled(page)
+      // the page draws nothing of its own until its rows are read: its landmark first, then what it holds is counted
       const s = page.locator('[data-ranking]')
+      await s.waitFor()
+      await settled(page)
       // cards, not a table
       expect(await s.getByRole('table').count()).toBe(0)
       const cards = s.locator('ul > li')
