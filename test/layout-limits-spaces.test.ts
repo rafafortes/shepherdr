@@ -50,7 +50,7 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
       const pop = page.getByRole('dialog', { name: 'Edit this setting' })
       await pop.waitFor()
       // a press outside the editor closes it, and writes nothing (Escape would close the sheet too)
-      await page.getByRole('heading', { name: 'Waiting now', exact: true }).click()
+      await page.getByRole('region', { name: 'Spaces', exact: true }).getByRole('heading', { name: 'Spaces', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       await page.getByRole('button', { name: /^vm-str · Max tasks working at once: 10/ }).waitFor()
       // the column's Everywhere mode: Everywhere gets 5, and each space loses its own value (gtm had 2)
@@ -88,16 +88,16 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
   test('a browser that keeps no storage still shows the page, and a column added stays for the page while it is open', async () => {
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      // the columns' keys are refused by the browser's storage: the page keeps them for this view only
+      // the columns' keys, and the Queue tab's folds, are refused by the browser's storage: they are kept for this view only
       await page.addInitScript(() => {
         const get = Storage.prototype.getItem
         const put = Storage.prototype.setItem
         Storage.prototype.getItem = function (k: string) {
-          if (k.startsWith('limits:')) throw new Error('no storage')
+          if (k.startsWith('limits:') || k.startsWith('queue:')) throw new Error('no storage')
           return get.call(this, k)
         }
         Storage.prototype.setItem = function (k: string, v: string) {
-          if (k.startsWith('limits:')) throw new Error('no storage')
+          if (k.startsWith('limits:') || k.startsWith('queue:')) throw new Error('no storage')
           put.call(this, k, v)
         }
       })
@@ -108,7 +108,8 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
         .getByRole('table', { name: 'Spaces' })
         .getByRole('button', { name: /^pi · Spark \(local\) in gtm: no sub-limit$/ })
         .waitFor()
-      // opening a Waiting section with no storage still works: its opened state is kept for this page only
+      // opening a Waiting section of the Queue tab with no storage still works: its opened state is kept for this page only
+      await page.getByRole('tab', { name: /^Queue/ }).click()
       await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: 'Scheduled' }).click()
       await page.getByRole('region', { name: 'Scheduled' }).getByText('Starts', { exact: false }).first().waitFor()
     } finally {

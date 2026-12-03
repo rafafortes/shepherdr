@@ -1,8 +1,9 @@
-// Settings → Models: one page, four tabs. Routing (the default: the profiles bar, Replace a model…, every level's chains in one
-// table, and When the primary is back), Available models, Limits & usage (every limit of this machine with what has been used)
-// and the Summary, with a count on its tab where it has warnings. The tab shown is kept in the Settings screen
-// (models-tabs.ts), so a reload and a step back land on it. Routing comes with the page; each other tab's code is brought in
-// when it is opened. A warning's Change… on a chain entry shows the Routing tab, which opens that entry's chain.
+// Settings → Models: one page, five tabs. Routing (the default: the profiles bar, Replace a model…, every level's chains in one
+// table, and When the primary is back), Available models, Limits & usage (every limit of this machine with what has been used),
+// the Queue (what waits now and why) and the Summary. The Summary's tab carries a count where it has warnings, the Queue's where
+// tasks are held for room. The tab shown is kept in the Settings screen (models-tabs.ts), so a reload and a step back land on it.
+// Routing comes with the page; each other tab's code is brought in when it is opened. A warning's Change… on a chain entry
+// shows the Routing tab, which opens that entry's chain.
 import clsx from 'clsx'
 import { lazy, useEffect, useState, type KeyboardEvent } from 'react'
 import type { ModelsSummary as Summary } from '@shared/types.ts'
@@ -14,6 +15,7 @@ import { shownWarnings, useHidden } from './summary-warnings.ts'
 
 const AvailableModels = lazy(() => import('./AvailableModels.tsx'))
 const LimitsTab = lazy(() => import('./LimitsPage.tsx'))
+const QueueTab = lazy(() => import('./QueuePage.tsx'))
 const SummaryTab = lazy(() => import('./SummaryTab.tsx'))
 
 export default function ModelsPage({ phone }: { phone: boolean }) {
@@ -33,6 +35,11 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
     }
   }, [snap])
   const warnings = summary ? shownWarnings(summary.warnings, hidden).length : 0
+  // the numbers on the tabs: the warnings the Summary shows, and the tasks held for room (the Queue's list)
+  const counts: Partial<Record<ModelsTab, { n: number; words: string }>> = {
+    summary: { n: warnings, words: `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` },
+    queue: { n: summary?.held ?? 0, words: `${summary?.held ?? 0} held for room` },
+  }
   // the arrow keys move along the tabs and show the one they land on; Home and End go to the first and the last
   const key = (e: KeyboardEvent) => {
     const at = TABS.findIndex((t) => t.id === tab)
@@ -54,6 +61,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
       >
         {TABS.map((t) => {
           const on = t.id === tab
+          const count = counts[t.id]
           return (
             <button
               key={t.id}
@@ -62,20 +70,28 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
               id={`models-tab-${t.id}`}
               aria-selected={on}
               aria-controls="models-panel"
-              aria-description={t.id === 'summary' && warnings ? `${warnings} ${warnings === 1 ? 'warning' : 'warnings'}` : undefined}
+              aria-description={count?.n ? count.words : undefined}
               tabIndex={on ? 0 : -1}
               onClick={() => setModelsTab(t.id)}
               className={clsx(
                 'press-dim relative -mb-px flex items-center gap-1.5 border-b-2 focus-visible:rounded-row',
-                // a phone's four tabs share the width, a long name on two lines; a wider screen's keep their own
+                // a phone's five tabs share the width, a long name on two lines; a wider screen's keep their own
                 phone ? 'h-11 min-w-0 flex-1 justify-center px-1 text-center text-[0.75rem] leading-tight' : 'h-9 shrink-0 px-2.5 text-[0.8125rem] whitespace-nowrap coarse:h-11',
                 on ? 'border-fg font-medium text-fg' : 'border-transparent text-fg2 hover:text-fg',
               )}
             >
               {t.name}
-              {t.id === 'summary' && warnings ? (
-                <span aria-hidden="true" className="rounded-full bg-need px-1.5 text-[0.6875rem] leading-4 font-medium text-white tabular-nums">
-                  {warnings}
+              {count?.n ? (
+                <span
+                  aria-hidden="true"
+                  className={clsx(
+                    'rounded-full font-medium tabular-nums',
+                    t.id === 'summary' ? 'bg-need text-white' : 'bg-line2 text-fg',
+                    // on a phone the count sits in the tab's corner: it takes no width from a label that is already on two lines
+                    phone ? 'absolute top-0.5 right-0.5 px-1 text-[0.625rem] leading-3' : 'px-1.5 text-[0.6875rem] leading-4',
+                  )}
+                >
+                  {count.n}
                 </span>
               ) : null}
             </button>
@@ -100,6 +116,8 @@ function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; p
         </div>
       ) : tab === 'limits' ? (
         <LimitsTab phone={phone} />
+      ) : tab === 'queue' ? (
+        <QueueTab phone={phone} />
       ) : (
         <SummaryTab
           s={summary}

@@ -1,11 +1,11 @@
 // Settings → Models → Limits & usage (server/live/limits-view.ts): the machine's rows and their live numbers, each space's Max tasks and its
 // sub-limits by pattern (their own runs now, inside the machine's total), the providers that have an entry, the + column's
-// choices, and what waits now grouped by what holds it (with the advisor's questions and the reviews that wait too).
+// choices, and (queueView) what waits now grouped by what holds it, with the advisor's questions and the reviews that wait too.
 import { describe, expect, test } from 'bun:test'
 import { type Sample } from '../server/live/health.ts'
 import { modelsSummary, type SummaryInput } from '../server/live/models-summary.ts'
 import { modelsMatrix } from '../server/live/models-matrix.ts'
-import { entryPatterns, knownOf, limitsView, machineColumns, machineReason, waitingOf, type HeldFact, type LimitsInput } from '../server/live/limits-view.ts'
+import { entryPatterns, knownOf, limitsView, machineColumns, machineReason, queueView, waitingOf, type HeldFact, type LimitsInput, type QueueInput } from '../server/live/limits-view.ts'
 import type { LimitRow } from '../shared/types.ts'
 import { Settings } from '../server/live/settings.ts'
 import { comparePlace, NO_PLACE, placeOrder } from '../shared/space-order.ts'
@@ -28,8 +28,9 @@ const ledger = (name: string) => new UsageLedger(tmp(name), true)
 /** a 4-core machine at 6 on its 5-minute load (over its 1× cores start limit), 85% of its memory in use */
 const sample: Sample = { at: NOW, cores: 4, load: 6, load5: 6, memTotal: 100, memUsed: 85, disks: [{ path: '/', pct: 40, freeGb: 10, dev: 1 }], gpus: [] }
 
-/** the whole input of a view: the settings, the matrix and summary they make, and what runs and waits, with what a test changes */
-function input(s: Settings, over: Partial<LimitsInput> = {}): LimitsInput {
+/** the whole input of the two views (the Limits & usage tab's and the Queue's): the settings, the matrix and summary they make, and
+ *  what runs and waits, with what a test changes */
+function input(s: Settings, over: Partial<LimitsInput & QueueInput> = {}): LimitsInput & QueueInput {
   const matrix = modelsMatrix(s, { host: HOST, name: HOST }, SPACES)
   const summaryInput: SummaryInput = {
     now: NOW,
@@ -443,21 +444,32 @@ describe('the whole line of waiting tasks: held order, queued groups, the other 
 })
 
 describe('the Limits view as a whole', () => {
-  test('the view carries every table, the caps the editors write from, and the waiting groups', () => {
+  test('the view carries every table and the caps the editors write from, and not what waits: the Queue tab reads that apart', () => {
     const s = settings({ machine: { 'models.maxAtOnce': 'spark=4' }, spaces: { gtm: { 'space.maxTasks': '2' } } })
-    const view = limitsView(input(s, { held: [held({ id: 'C-1', why: 'slots' })], working: 10, sample }))
-    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'quota', 'spaces', 'waiting'].sort())
+    const all = input(s, { held: [held({ id: 'C-1', why: 'slots', space: 'gtm', spaceName: 'gtm' })], working: 10, sample })
+    const view = limitsView(all)
+    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'quota', 'spaces'].sort())
     expect(view.caps.machine).toBe('pi.spark=4')
     expect(view.caps.spaces.map((x) => x.key)).toEqual(['~', 'gtm'])
-    expect(view.waiting.groups.map((g) => g.id)).toEqual(['slots'])
+    // the held tasks are only counted, per space: the Spaces table's `1 held`
+    expect(view.spaces.rows.map((r) => [r.key, r.held])).toEqual([['gtm', 1]])
+    // the queue's view is the waiting groups alone, with the moment it was read
+    const queue = queueView(all)
+    expect(Object.keys(queue).sort()).toEqual(['at', 'waiting'])
+    expect(queue.at).toBe(NOW)
+    expect(queue.waiting.groups.map((g) => g.id)).toEqual(['slots'])
   })
 })
 
 describe('the demo world reads the same view (its own tasks, its fixtures for what holds them)', () => {
-  test('the demo answers limits-view: the machine from its health, gtm’s cap and held task, the advisor and review waits, and a write goes through the setting action', async () => {
+  test('the demo answers queue-view and limits-view: the machine from its health, gtm’s cap and held task, the advisor and review waits, and a write goes through the setting action', async () => {
     const { DemoWorld } = await import('../server/demo/world.ts')
     const w = new DemoWorld()
-    const v = (await w.act({ type: 'limits-view' })) as import('../shared/types.ts').LimitsView
+    const q = (await w.act({ type: 'queue-view' })) as import('../shared/types.ts').QueueView
+    const v = { ...q, ...((await w.act({ type: 'limits-view' })) as import('../shared/types.ts').LimitsView) }
+    expect(v.spaces.rows.find((r) => r.key === 'gtm')?.held).toBe(1)
+    // the number on the Queue tab is the summary's: the tasks the Queue lists as held
+    expect(((await w.act({ type: 'models-summary' })) as { held: number }).held).toBe(q.waiting.held)
     // the machine is over its load (the demo's health), so the held machine task says why
     expect(v.waiting.groups.map((g) => g.id)).toEqual(['machine', 'space:gtm'])
     expect(v.waiting.groups[0]!.limit).toContain('CPU is busy')

@@ -177,6 +177,8 @@ describe.skipIf(!browser)('Quota settings on a desktop: one closed line with its
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await open(page)
+      // what waits is the Queue tab's
+      await page.getByRole('tab', { name: /^Queue/ }).click()
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       await waiting.getByText('Quota switch point · OpenCode · OpenCode Go').first().waitFor()
       await waiting
@@ -229,6 +231,10 @@ describe.skipIf(!browser)('Quota settings on a phone (390 wide): the line wraps,
       const state = page.locator('[data-switch-state]').first()
       await state.scrollIntoViewIfNeeded()
       expect(await state.textContent()).toContain('New starts go to backups')
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      // the held task's words are on the Queue tab
+      await page.getByRole('tab', { name: /^Queue/ }).tap()
+      await page.getByRole('region', { name: 'Waiting now' }).waitFor()
       expect(await page.getByText(/Waiting: .* at \d+% \(Week, switch 80%\)/).count()).toBeGreaterThan(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally {

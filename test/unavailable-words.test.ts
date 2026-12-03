@@ -2,7 +2,7 @@
 // warnings for every slot (and role) that names one and for agents still running on one, the restart sheet's room for a
 // model, and the Limits page's group of tasks held because every model is blocked.
 import { afterEach, describe, expect, test } from 'bun:test'
-import { limitsView } from '../server/live/limits-view.ts'
+import { queueView } from '../server/live/limits-view.ts'
 import { modelsSummary, type SummaryInput } from '../server/live/models-summary.ts'
 import { type CliModels, scopePatterns, setModels, setScope, SCOPED_CLIS, excludedKey } from '../server/live/models.ts'
 import { placeId } from '../server/live/places.ts'
@@ -139,23 +139,18 @@ describe('the Limits page names what blocks the tasks held as blocked', () => {
   const held = (id: string, blockedBy?: { zero: boolean; unavailable: boolean }) => ({ id, space: '~', spaceName: 'home', why: 'blocked' as const, words: 'x', ...(blockedBy ? { blockedBy } : {}) })
   const title = (...facts: ReturnType<typeof held>[]) => {
     const s = new Settings({ everywhere: {}, machine: {}, spaces: {} })
-    const view = limitsView({
+    const view = queueView({
       now: NOW,
       settings: s,
       host: HOST,
-      machineName: HOST,
       matrix: { machine: { id: placeId.machine(HOST), name: HOST }, slots: [], plain: [], rows: [], catalog: {} },
-      summary: { at: NOW, providers: [], spaces: [], warnings: [], caps: { all: '', machine: '', place: placeId.machine(HOST), spaces: [] } },
-      runs: [],
       held: facts,
       working: 0,
-      waitingOnYou: 0,
       workingIn: {},
       herdr: true,
       advisor: [],
       reviews: [],
       queue: { queued: [], scheduled: [], todo: [], merges: [], behindYou: { tasks: 0, roots: [] } } as never,
-      known: [],
     })
     return view.waiting.groups.find((g) => g.id === 'blocked')?.title
   }

@@ -2524,6 +2524,12 @@ export class Engine extends Emitter<Events> {
     return this.startLine().order
   }
 
+  /** the space (the name its settings keep, `~` for home) of each task held now, in no order: what the Spaces table counts. The
+   *  line's sort and its waits (startLine) are not needed to count them */
+  heldSpaces(): string[] {
+    return this.tasks.filter((t) => this.holding(t) && !t.archived).map((t) => this.nameOf(t) ?? '~')
+  }
+
   /**
    * The held line in one cheap string, read on each ask for Settings → Models → Limits & usage: each held task's id, why, since and
    * first-in-line, in the tasks' own order. The view is kept between asks (source.ts limitsNow) and this is what says it

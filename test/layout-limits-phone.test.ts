@@ -1,8 +1,7 @@
 // Settings → Models → Limits & usage on a phone: one card per section, space and provider, a value edited under its line, the spaces in
-// queue order, and 300 waiting tasks, in a real browser (layout.ts).
+// queue order, in a real browser (layout.ts). What waits is the Queue tab's (layout-queue.test.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
-import type { LimitsQueue } from '../shared/types.ts'
 import { at, layout, settled } from './layout.ts'
 import { piOffers } from './pi-offers.ts'
 
@@ -25,17 +24,6 @@ async function fresh(page: Page) {
 
 /** whether the second element comes after the first in the page */
 const follows = (first: Locator, second: Locator) => second.elementHandle().then((h) => first.evaluate((el, other) => (el.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, h))
-
-/** 300 waiting tasks: 200 in one queued group (for Show all), the rest in the other kinds */
-function bigQueue(): LimitsQueue {
-  const task = (id: string, space: string, words: string) => ({ id, space, spaceName: space, words })
-  return {
-    queued: Array.from({ length: 200 }, (_, i) => task(`QP-${i}`, 'herdr-projects', `After QP-${i}-x`)),
-    scheduled: Array.from({ length: 50 }, (_, i) => task(`SP-${i}`, 'gtm', 'Starts Tomorrow 9:00')),
-    todo: Array.from({ length: 30 }, (_, i) => task(`TP-${i}`, 'gtm', 'Added 1h ago')),
-    merges: Array.from({ length: 20 }, (_, i) => task(`MP-${i}`, 'gtm', "Waiting for other's merge")),
-  }
-}
 
 /** the Limits page on a desktop, opened from Settings → How Shepherdr runs */
 async function openLimits(page: Page, phone = false) {
@@ -123,38 +111,6 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a phone', (
     } finally {
       await set('models.maxAtOnce', null, 'm:vm-str')
       await set('models.maxAtOnce', null, 'p:vm-str:gtm')
-      await page.close()
-    }
-  })
-  test('a phone shows one card per group, the count line, and Show all 200 with 300 waiting tasks', async () => {
-    const page = await browser!.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-    world.queueOverride = bigQueue()
-    try {
-      const t0 = Date.now()
-      await openLimits(page, true)
-      await page.getByRole('region', { name: 'Queued after other tasks' }).getByRole('button', { name: 'Queued after other tasks' }).tap()
-      const group = page.locator('li[data-group="queued:herdr-projects"]')
-      await group.waitFor()
-      const render = Date.now() - t0
-      console.log(`SHE-162 phone, 300 waiting tasks: rendered in ${render}ms`)
-      expect(render).toBeLessThan(15_000)
-      const waiting = page.getByRole('region', { name: 'Waiting now' })
-      expect(await waiting.locator('h2 + div').textContent()).toContain('200 queued after other tasks')
-      expect(await group.locator('ul > li').count()).toBe(10)
-      await group.getByRole('button', { name: 'Show all 200' }).tap()
-      expect(await group.locator('ul > li').count()).toBe(200)
-      // each other section opens to its own cards
-      for (const [name, text] of [
-        ['Scheduled', 'Starts'],
-        ['Waiting for a go', 'Added'],
-        ['Merges waiting', 'Waiting for other'],
-      ] as const) {
-        const sec = page.getByRole('region', { name })
-        await sec.getByRole('button', { name }).tap()
-        await sec.getByText(text, { exact: false }).first().waitFor()
-      }
-    } finally {
-      world.queueOverride = undefined
       await page.close()
     }
   })

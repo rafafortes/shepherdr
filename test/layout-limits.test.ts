@@ -320,7 +320,7 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage asks for its v
       const sent = await readsOf(page)
       expect(sent).toBeGreaterThanOrEqual(1)
       expect(sent).toBeLessThanOrEqual(2)
-      await page.getByRole('heading', { name: 'Waiting now', exact: true }).waitFor()
+      await page.getByRole('region', { name: 'Machine limits' }).waitFor()
     } finally {
       await page.close()
     }

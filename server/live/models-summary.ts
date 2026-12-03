@@ -167,6 +167,8 @@ export interface SummaryInput {
   runs?: RunOn[]
   /** the entry that holds each task now waiting for a model's cap, by its name (the model key or the provider) */
   heldBy?: string[]
+  /** how many tasks are held for room now (the Queue tab's number) */
+  held?: number
   /** whether a model key's provider is at or past the quota switch point of a space now (source.ts quotaAt: the space's own
    *  threshold, else the machine's or Everywhere's), and what a chain does where that alone holds every entry of it */
   quotaHold?: (key: string, spaceKey: string) => QuotaHold | undefined
@@ -452,7 +454,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
   // the providers in use first, by the week's tokens; then those nothing uses, by name
   rows.sort((a, b) => Number(a.idle) - Number(b.idle) || b.usage.d7.tokens - a.usage.d7.tokens || a.name.localeCompare(b.name))
   const warnings = [...warningsOf(f, conf, rows), ...quotaWarningsOf(f, conf, rows), ...quotaChainWarningsOf(f, conf)]
-  return { at: f.now, ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}), providers: rows, spaces: spaceUsageOf(f), warnings, caps: capsTextOf(f) }
+  return { at: f.now, ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}), providers: rows, spaces: spaceUsageOf(f), warnings, held: f.held ?? 0, caps: capsTextOf(f) }
 }
 
 /** models.maxAtOnce as each level holds its own text ('' where it sets none), this machine's place a write goes to, and

@@ -1,15 +1,16 @@
-// Settings → Models → Limits & usage, Waiting now: what holds the held tasks, the advisor and reviews, the empty page, and 300 waiting
-// tasks drawn lightly, in a real browser (layout.ts).
-import { afterAll, describe, expect, test } from 'bun:test'
+// Settings → Models → Queue, Waiting now: what holds the held tasks, the advisor and reviews, the empty page, and 300 waiting
+// tasks drawn lightly, in a real browser (layout.ts). The tab's own reads and the folds it keeps are in layout-queue-tab.test.ts.
+import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import type { LimitsQueue } from '../shared/types.ts'
 import { layout, settled } from './layout.ts'
-import { piOffers } from './pi-offers.ts'
 
-// pi lists nvidia and amd-tokenlab, which nothing in the demo uses: they are the providers under Other providers
-const restorePi = piOffers()
-afterAll(restorePi)
 const { browser, world, url } = await layout()
+/** the browser, where there is one (the tests below are skipped without it) */
+const chrome = () => {
+  if (!browser) throw new Error('no browser')
+  return browser
+}
 
 /** the file's tests share one world and one browser: each starts from the demo's own limits, with no column of this browser's */
 async function fresh(page: Page) {
@@ -23,6 +24,13 @@ async function fresh(page: Page) {
   await page.evaluate(() => localStorage.removeItem('limits:columns'))
 }
 
+/** the Queue tab's own folds, as an earlier test left them in this browser */
+const forget = (page: Page) =>
+  page.evaluate(() => {
+    localStorage.removeItem('queue:open')
+    localStorage.removeItem('limits:waiting')
+  })
+
 /** 300 waiting tasks: 200 in one queued group (for Show all), the rest in the other kinds */
 function bigQueue(): LimitsQueue {
   const task = (id: string, space: string, words: string) => ({ id, space, spaceName: space, words })
@@ -34,22 +42,24 @@ function bigQueue(): LimitsQueue {
   }
 }
 
-/** the Limits page on a desktop, opened from Settings → How Shepherdr runs */
-async function openLimits(page: Page, phone = false) {
+/** the Queue tab, opened from Settings → How Shepherdr runs → Models. Its list is a lazy chunk: the list is there before settled() is asked */
+async function openQueue(page: Page, phone = false) {
   await fresh(page)
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
-  await page.getByRole('tab', { name: 'Limits & usage' }).click()
+  await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
+  await page.getByRole('tab', { name: /^Queue/ }).click()
+  await page.getByRole('region', { name: 'Waiting now' }).waitFor()
   await settled(page)
 }
 
-describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop', () => {
+describe.skipIf(!browser)('Settings → Models → Queue on a desktop', () => {
   test('Waiting now groups the held tasks by what holds them, with each task id a link and the advisor and reviews listed', async () => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      await openLimits(page)
+      await openQueue(page)
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       await waiting.waitFor()
       await waiting.getByText('The machine is too busy', { exact: false }).first().waitFor()
@@ -63,11 +73,11 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
     }
   })
   test('Waiting now names every kind, numbers the held tasks in the engine order, marks the chain that needs you and remembers what you opened', async () => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await page.goto(url())
-      await page.evaluate(() => localStorage.removeItem('limits:waiting'))
-      await openLimits(page)
+      await forget(page)
+      await openQueue(page)
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       expect(await waiting.locator('h2 + div').textContent()).toBe('2 held for room · 3 queued after other tasks · 1 scheduled · 1 waiting for a go · 1 merge waiting')
       // one line per space with something waiting
@@ -98,12 +108,12 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
         await sec.getByText(text, { exact: false }).first().waitFor()
       }
       // what the viewer opened is kept across a fresh look
-      await openLimits(page)
+      await openQueue(page)
       expect(await page.getByRole('region', { name: 'Queued after other tasks' }).getByRole('button', { name: 'Queued after other tasks' }).getAttribute('aria-expanded')).toBe('true')
       expect(await page.getByRole('region', { name: 'Scheduled' }).getByRole('button', { name: 'Scheduled' }).getAttribute('aria-expanded')).toBe('true')
       // a stored value that is no object (another version, a hand) opens the page on its defaults, never breaks it
-      await page.evaluate(() => localStorage.setItem('limits:waiting', 'null'))
-      await openLimits(page)
+      await page.evaluate(() => localStorage.setItem('queue:open', 'null'))
+      await openQueue(page)
       expect(await page.getByRole('region', { name: 'Held for room' }).getByRole('button', { name: 'Held for room' }).getAttribute('aria-expanded')).toBe('true')
       expect(await page.getByRole('region', { name: 'Queued after other tasks' }).getByRole('button', { name: 'Queued after other tasks' }).getAttribute('aria-expanded')).toBe('false')
     } finally {
@@ -111,10 +121,10 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
     }
   })
   test('with nothing waiting it says what it always did, and an empty section says so too', async () => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     world.waitingEmpty = true
     try {
-      await openLimits(page)
+      await openQueue(page)
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       expect(await waiting.locator('h2 + div').textContent()).toBe('Nothing is held for room')
       await waiting.getByText('Every limit has room now: nothing waits for a slot, a load or a cap.').waitFor()
@@ -129,7 +139,9 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
       await page.goto(url())
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
-      await page.getByRole('tab', { name: 'Limits & usage' }).click()
+      await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
+      await page.getByRole('tab', { name: /^Queue/ }).click()
+      await page.getByRole('region', { name: 'Waiting now' }).waitFor()
       await settled(page)
       const scheduled = page.getByRole('region', { name: 'Scheduled' })
       await scheduled.getByRole('button', { name: 'Scheduled' }).click()
@@ -141,17 +153,17 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
     }
   })
   test('a group of 200 shows ten rows and Show all 200, and a line of 300 tasks builds and renders quickly', async () => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     world.queueOverride = bigQueue()
     try {
       const t0 = Date.now()
-      await openLimits(page)
+      await openQueue(page)
       await page.getByRole('region', { name: 'Queued after other tasks' }).getByRole('button', { name: 'Queued after other tasks' }).click()
       const group = page.locator('li[data-group="queued:herdr-projects"]')
       await group.waitFor()
       const render = Date.now() - t0
       const t1 = Date.now()
-      await world.act({ type: 'limits-view' })
+      await world.act({ type: 'queue-view' })
       const build = Date.now() - t1
       console.log(`SHE-162 300 waiting tasks: view built in ${build}ms, page rendered in ${render}ms`)
       expect(build).toBeLessThan(2000)
@@ -176,18 +188,18 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
   })
 })
 
-describe.skipIf(!browser)('Settings → Models → Limits & usage: the Waiting now sections and their buttons', () => {
+describe.skipIf(!browser)('Settings → Models → Queue: the Waiting now sections and their buttons', () => {
   test('each section is a level 3 heading around its button, which says whether it is open and what it controls', async () => {
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      await openLimits(page)
+      await openQueue(page)
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       // the heading holds the button (a button holding the heading would lose it to a screen reader)
       const heading = waiting.getByRole('heading', { level: 3, name: 'Held for room', exact: true })
       await heading.waitFor()
       const button = heading.getByRole('button', { name: 'Held for room', exact: true })
       expect(await button.getAttribute('aria-expanded')).toBe('true')
-      const controlled = (await button.getAttribute('aria-controls'))!
+      const controlled = (await button.getAttribute('aria-controls')) ?? ''
       expect(controlled).toBeTruthy()
       expect(await page.locator(`#${controlled}`).count()).toBe(1)
       expect(await page.locator(`#${controlled} li[data-group]`).count()).toBeGreaterThan(0)
@@ -216,9 +228,9 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage: the Waiting n
       todo: [],
       merges: [],
     }
-    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      await openLimits(page)
+      await openQueue(page)
       const section = page.getByRole('region', { name: 'Queued after other tasks' })
       await section.getByRole('button', { name: 'Queued after other tasks', exact: true }).click()
       const line = section.getByText(/tasks wait behind 2 tasks that need you:/).first()
@@ -229,6 +241,41 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage: the Waiting n
       expect(await ids.count()).toBe(2)
       await ids.nth(1).click()
       await page.waitForURL(/[?&]task=HP-202(&|$)/, { timeout: 10_000 })
+    } finally {
+      world.queueOverride = undefined
+      await page.close()
+    }
+  })
+})
+
+describe.skipIf(!browser)('Settings → Models → Queue on a phone', () => {
+  test('a phone shows one card per group, the count line, and Show all 200 with 300 waiting tasks', async () => {
+    const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    world.queueOverride = bigQueue()
+    try {
+      const t0 = Date.now()
+      await openQueue(page, true)
+      await page.getByRole('region', { name: 'Queued after other tasks' }).getByRole('button', { name: 'Queued after other tasks' }).tap()
+      const group = page.locator('li[data-group="queued:herdr-projects"]')
+      await group.waitFor()
+      const render = Date.now() - t0
+      console.log(`SHE-162 phone, 300 waiting tasks: rendered in ${render}ms`)
+      expect(render).toBeLessThan(15_000)
+      const waiting = page.getByRole('region', { name: 'Waiting now' })
+      expect(await waiting.locator('h2 + div').textContent()).toContain('200 queued after other tasks')
+      expect(await group.locator('ul > li').count()).toBe(10)
+      await group.getByRole('button', { name: 'Show all 200' }).tap()
+      expect(await group.locator('ul > li').count()).toBe(200)
+      // each other section opens to its own cards
+      for (const [name, text] of [
+        ['Scheduled', 'Starts'],
+        ['Waiting for a go', 'Added'],
+        ['Merges waiting', 'Waiting for other'],
+      ] as const) {
+        const sec = page.getByRole('region', { name })
+        await sec.getByRole('button', { name }).tap()
+        await sec.getByText(text, { exact: false }).first().waitFor()
+      }
     } finally {
       world.queueOverride = undefined
       await page.close()

@@ -1099,6 +1099,8 @@ export interface ModelsSummary {
   /** one line per space of this machine's table, in the table's order: what its tasks, reviewers and coordinator used */
   spaces: SummarySpaceUsage[]
   warnings: SummaryWarning[]
+  /** the tasks held for room now: the number on the Queue tab */
+  held: number
   /** models.maxAtOnce as each level holds it (its text, '' for none), and the machine's place id a write goes to: the
    *  cap editors write the entries at the level they pick */
   caps: { all: string; machine: string; place: string; spaces: SummarySpaceText[] }
@@ -1308,6 +1310,11 @@ export interface LimitsView {
   caps: ModelsSummary['caps']
   /** what the + column can add */
   known: LimitKnown[]
+}
+/** Settings → Models → Queue (limits-view.ts queueView): what waits now and why. Read apart from the Limits & usage view: it needs
+ *  none of its usage and providers, so the tab's read is cheap */
+export interface QueueView {
+  at: number
   waiting: WaitingNow
 }
 
@@ -1817,8 +1824,11 @@ export type Action =
    *  unavailable in their CLI's list, and those entries go, in one write. Without `apply` it only answers what it would do.
    *  Only ever asked for by the human; nothing runs it by itself */
   | { type: 'models-move-blocked'; apply?: boolean }
-  /** Settings → Models → Limits & usage: every limit of this machine at each level, the spaces' and the providers' caps, what waits and why (read only) */
+  /** Settings → Models → Limits & usage: every limit of this machine at each level, the spaces' and the providers' caps, with what
+   *  runs and what each provider used (read only) */
   | { type: 'limits-view' }
+  /** Settings → Models → Queue: every task that waits to start or to go on, and why (read only) */
+  | { type: 'queue-view' }
   /** Settings → Models → Quotas: read each quota now, at most once a minute per provider (quotas.ts refresh) */
   | { type: 'quota-refresh' }
   /** Settings → Models → profiles: the saved profiles and what the settings match now (read only) */

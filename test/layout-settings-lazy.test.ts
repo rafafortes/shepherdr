@@ -58,7 +58,7 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
     const asked: string[] = []
     try {
       page.on('request', (r) => {
-        const chunk = r.url().match(/\/(LimitsPage|SummaryTab|AvailableModels|ChainBlock)-[^/]*\.js$/)
+        const chunk = r.url().match(/\/(LimitsPage|QueuePage|SummaryTab|AvailableModels|ChainBlock)-[^/]*\.js$/)
         if (chunk) asked.push(chunk[1] as string)
       })
       await page.goto(url())
@@ -72,12 +72,15 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
       await page.getByRole('tab', { name: /^Limits & usage/ }).click()
       await page.getByRole('region', { name: 'Machine limits' }).waitFor()
       expect(asked).toEqual(['LimitsPage'])
+      await page.getByRole('tab', { name: /^Queue/ }).click()
+      await page.getByRole('region', { name: 'Waiting now' }).waitFor()
+      expect(asked).toEqual(['LimitsPage', 'QueuePage'])
       await page.getByRole('tab', { name: /^Summary/ }).click()
       await page.getByRole('region', { name: 'Summary' }).waitFor()
-      expect(asked).toEqual(['LimitsPage', 'SummaryTab'])
+      expect(asked).toEqual(['LimitsPage', 'QueuePage', 'SummaryTab'])
       await page.getByRole('tab', { name: /^Available models/ }).click()
       await page.getByRole('region', { name: 'Available models' }).waitFor()
-      expect(asked).toEqual(['LimitsPage', 'SummaryTab', 'AvailableModels'])
+      expect(asked).toEqual(['LimitsPage', 'QueuePage', 'SummaryTab', 'AvailableModels'])
       // a page with chains of its own asks for their editor when it opens, not before
       await settings.getByRole('button', { name: 'Agents', exact: true }).click()
       await page.getByRole('heading', { name: 'Chain', exact: true }).first().waitFor()

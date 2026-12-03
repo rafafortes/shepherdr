@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import { modelsMatrix } from '../server/live/models-matrix.ts'
 import { modelsSummary, type SummaryInput } from '../server/live/models-summary.ts'
-import { knownOf, limitsView, waitingOf, type HeldFact, type LimitsInput } from '../server/live/limits-view.ts'
+import { knownOf, limitsView, waitingOf, type HeldFact, type LimitsInput, type QueueInput } from '../server/live/limits-view.ts'
 import type { QuotaHold } from '../server/live/quota-switch.ts'
 import { Settings } from '../server/live/settings.ts'
 import { providerOf, UsageLedger } from '../server/live/usage-ledger.ts'
@@ -96,9 +96,6 @@ function view(s: Settings, over: { read?: { on: boolean; failed?: string; hint?:
     waitingOnYou: 0,
     workingIn: {},
     herdr: true,
-    advisor: [],
-    reviews: [],
-    queue: { queued: [], scheduled: [], todo: [], merges: [] },
     known: knownOf(matrix, summary),
   }
   return limitsView(input)
@@ -173,25 +170,19 @@ describe('a task held for the quota switch waits in a group of its own, and the 
     ]
     const s = settings()
     const matrix = modelsMatrix(s, { host: HOST, name: HOST }, SPACES)
-    const base = view(s)
     const groups = waitingOf({
       now: NOW,
       settings: s,
       host: HOST,
-      machineName: HOST,
       matrix,
-      summary: { at: NOW, providers: [], spaces: [], warnings: [], caps: base.caps },
-      runs: [],
       held,
       working: 0,
-      waitingOnYou: 0,
       workingIn: {},
       herdr: true,
       advisor: [],
       reviews: [],
       queue: { queued: [], scheduled: [], todo: [], merges: [] },
-      known: [],
-    } satisfies LimitsInput).groups
+    } satisfies QueueInput).groups
     expect(groups.map((g) => [g.id, g.title, g.limit])).toEqual([
       ['quota:claude', 'Quota switch point · claude', '5 h window at 86%, switch at 80% until Today 14:00'],
       ['model:pi · spark', 'Model cap · pi · spark', '1 of 1 at once'],
@@ -243,12 +234,12 @@ describe('the demo world answers the same: a reading above a threshold marks the
     const w = new DemoWorld()
     const v0 = (await w.act({ type: 'limits-view' })) as import('../shared/types.ts').LimitsView
     // off by default: no quota group, no marks
-    expect(v0.waiting.groups.some((g) => g.id.startsWith('quota:'))).toBe(false)
+    expect(((await w.act({ type: 'queue-view' })) as import('../shared/types.ts').QueueView).waiting.groups.some((g) => g.id.startsWith('quota:'))).toBe(false)
     expect(v0.providers.every((p) => !p.switch)).toBe(true)
     await w.act({ type: 'setting', key: 'quota.switchAt', value: '80%', place: `p:vm-str:gtm` })
     await w.act({ type: 'setting', key: 'quota.switchLast', value: 'wait for the refill', place: `p:vm-str:gtm` })
     const v = (await w.act({ type: 'limits-view' })) as import('../shared/types.ts').LimitsView
-    const group = v.waiting.groups.find((g) => g.id.startsWith('quota:'))
+    const group = ((await w.act({ type: 'queue-view' })) as import('../shared/types.ts').QueueView).waiting.groups.find((g) => g.id.startsWith('quota:'))
     expect(group?.title).toBe('Quota switch point · OpenCode · OpenCode Go')
     // the demo's ledger follows the wall clock's working hours (server/demo/usage.ts), so the estimate's share moves by a
     // point or two with the hour this runs at: it is read once here, and every view below is held to that one figure

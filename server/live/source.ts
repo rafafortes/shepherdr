@@ -36,6 +36,7 @@ import {
   type Peer,
   type Place,
   type Question,
+  type QueueView,
   type RankingQuery,
   type Section,
   type Snapshot,
@@ -78,7 +79,7 @@ import { Heartbeats, SKIPPED_LINE, Wakes, wakeProblem, wakesAnyway } from './hea
 import { herdr } from './herdr.ts'
 import { chatDir } from './inbox.ts'
 import { launchesAgents } from './launch-policy.ts'
-import { entryPatterns, type HeldFact, knownOf, limitsView } from './limits-view.ts'
+import { entryPatterns, type HeldFact, knownOf, limitsView, queueView } from './limits-view.ts'
 import { liveOK, type SwitchIO, switchLive } from './live-switch.ts'
 import { Machines } from './machines.ts'
 import { type Small, smaller } from './media.ts'
@@ -340,12 +341,14 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** the event loop, watched: what held it when it stalled (stall.ts) */
   readonly stall = new StallWatch()
 
-  /** Settings → Models → Limits & usage' view, kept for the next asker (limitsNow): the whole queue and every table are one build, and
-   *  several screens may have the page open. Nothing of it outlives LIMITS_KEPT of the moment it was built, and a
-   *  setting change or a held line that changed drops it at once. */
+  /** Settings → Models → Limits & usage' view and Queue's view, each kept for the next asker (limitsNow, queueNow): the tables and the
+   *  whole queue are a build each, and several screens may have the page open. Nothing of one outlives LIMITS_KEPT of the moment
+   *  it was built, and a setting change or a held line that changed drops both at once. */
   private limitsKept?: { at: number; held: string; view: LimitsView }
-  /** how many times the view was built since this started, never counting the asks a kept one answers */
+  private queueKept?: { at: number; held: string; view: QueueView }
+  /** how many times each view was built since this started, never counting the asks a kept one answers */
   limitsBuilds = 0
+  queueBuilds = 0
 
   /** processes of finished tasks still running, found hourly (RES-03); named in doctor with a ready kill line */
   orphansFound: Finding[] = []
@@ -861,7 +864,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** a role's chain was written (a move, an insert, a remove, a reset, the default or a replaced model): what reads the
    *  chains is dropped or looked at again, and the screens read the settings anew */
   private chainWritten(roles: string[]) {
-    this.limitsKept = undefined
+    this.dropViews()
     if (roles.includes('task') || roles.includes('coordinator')) {
       this.reconcileReturns()
       this.refreshGoingBack()
@@ -908,10 +911,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const now = Date.now()
     // what counts toward models.maxAtOnce now, and the entry each task held for a model's cap waits for
     const runs = this.engine.runs().map((r) => ({ key: r.key, space: r.space }))
-    const heldBy = this.engine
-      .heldTasks()
-      .filter((t) => t.held?.why === 'model' || t.held?.why === 'blocked')
-      .flatMap((t) => this.engine.waitingFor(t))
+    const held = this.engine.heldTasks()
+    const heldBy = held.filter((t) => t.held?.why === 'model' || t.held?.why === 'blocked').flatMap((t) => this.engine.waitingFor(t))
     return {
       now,
       settings: this.settings,
@@ -925,6 +926,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       quota: this.quotas.summary(now),
       runs,
       heldBy,
+      held: held.length,
       providers,
       capped,
       quotaHold: (key, spaceKey) => this.quotaAt(key, { space: spaceKey }),
@@ -933,12 +935,12 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   }
 
   /** Settings → Models → Limits & usage (limits-view.ts): every limit of this machine at its levels with the numbers now, the spaces' and the
-   *  providers' caps, and what waits and why. Read only: a cell's write is the setting action at its place.
+   *  providers' caps, and what each provider used. Read only: a cell's write is the setting action at its place. What waits is
+   *  not here but in the Queue tab's own view (queueNow): a tab reads only what it draws, and the part that costs is the summary.
    *
-   *  One build serves every screen that has the page open for LIMITS_KEPT ms: the view is the whole queue (a walk over
-   *  every task, three status reads each: SHE-162's 41 to 99 ms for 300 waiting tasks) and a busy hour pushes several
-   *  snapshots a second. A setting change, or a held line that changed, drops it at once (settingChanged, and the stamp
-   *  below); the build is a pass of the stall watch (`limits-view`), so a slow one is named. */
+   *  One build serves every screen that has the page open for LIMITS_KEPT ms: a busy hour pushes several snapshots a second. A
+   *  setting change, or a held line that changed, drops it at once (dropViews, and the stamp below); the build is a pass of
+   *  the stall watch (`limits-view`), so a slow one is named. */
   private limitsNow(): LimitsView {
     const now = Date.now()
     const held = this.engine.heldStamp()
@@ -950,14 +952,57 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     return view
   }
 
+  /** the Limits & usage view and the Queue view are dropped: what they read changed, and neither waits for its interval */
+  private dropViews() {
+    this.limitsKept = undefined
+    this.queueKept = undefined
+  }
+
   /** the view built from this machine now: the one read limitsNow serves until it is dropped */
   private buildLimits(now: number): LimitsView {
     const spaces = this.matrixSpaces()
     const matrix = modelsMatrix(this.settings, { host: HOST, name: NAME }, spaces)
     const summary = this.summaryNow()
-    const runs = this.engine.runs()
     const workingIn = Object.fromEntries(spaces.map((x) => [x.key, this.engine.workingIn(x.key)]))
-    // the engine's line, computed once: the Waiting list and each row's words read it from here
+    return limitsView({
+      now,
+      settings: this.settings,
+      host: HOST,
+      machineName: NAME,
+      matrix,
+      summary,
+      runs: this.engine.runs().map((r) => ({ key: r.key, space: r.space, role: r.role, ...(r.role === 'task' && r.id ? { id: r.id } : {}) })),
+      held: this.engine.heldSpaces().map((space) => ({ space })),
+      working: this.engine.working(),
+      waitingOnYou: this.engine.waitingOnYou(),
+      workingIn,
+      sample: this.health.last,
+      herdr: this.agents.reachable,
+      known: knownOf(matrix, summary),
+    })
+  }
+
+  /** Settings → Models → Queue (limits-view.ts queueView): every task that has not started or waits to go on, and why. Kept and
+   *  dropped as the Limits view is (one build serves every screen with the page open), and a pass of the stall watch of its own
+   *  (`queue-view`). It reads the engine's line and the queue only, never the summary: the usage of every provider and model is
+   *  what makes the Limits & usage view slow (one pass of it takes most of that view's time). */
+  private queueNow(): QueueView {
+    const now = Date.now()
+    const held = this.engine.heldStamp()
+    const kept = this.queueKept
+    if (kept && kept.held === held && now - kept.at < LIMITS_KEPT) return kept.view
+    const view = this.stall.run('queue-view', () => this.buildQueue(now))
+    this.queueBuilds++
+    this.queueKept = { at: now, held, view }
+    return view
+  }
+
+  /** the Queue view built from this machine now: the one read queueNow serves until it is dropped */
+  private buildQueue(now: number): QueueView {
+    const spaces = this.matrixSpaces()
+    const matrix = modelsMatrix(this.settings, { host: HOST, name: NAME }, spaces)
+    const workingIn = Object.fromEntries(spaces.map((x) => [x.key, this.engine.workingIn(x.key)]))
+    // the engine's line, computed once: the held groups and each row's words read it from here
     const line = this.engine.startLine(now)
     const held = line.order.map((t): HeldFact => {
       const key = this.places.space(t.project)?.name ?? '~'
@@ -983,24 +1028,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       return x ? [{ chat: r.chat, ...(r.chat.includes('/') ? { task: r.chat.split('/')[0] } : {}), words: `${x.asker} asks: ${x.q.title}` }] : []
     })
     const reviews = this.engine.reviewWaits().map((r) => ({ task: r.id, space: this.places.shownName(r.space), words: `Waits for a reviewer: ${r.words}` }))
-    return limitsView({
+    return queueView({
       now,
       settings: this.settings,
       host: HOST,
-      machineName: NAME,
       matrix,
-      summary,
-      runs: runs.map((r) => ({ key: r.key, space: r.space, role: r.role, ...(r.role === 'task' && r.id ? { id: r.id } : {}) })),
       held,
       working: this.engine.working(),
-      waitingOnYou: this.engine.waitingOnYou(),
       workingIn,
       sample: this.health.last,
       herdr: this.agents.reachable,
       advisor,
       reviews,
       queue: this.engine.queueWaiters(now),
-      known: knownOf(matrix, summary),
     })
   }
 
@@ -2199,8 +2239,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
 
   /** what a changed default sets going: Done tasks archived on time, held ones started where there is room */
   private settingChanged(key: string) {
-    // what it reads is out of date: the Limits view is dropped, not kept until its interval is over
-    this.limitsKept = undefined
+    // what it reads is out of date: the Limits and Queue views are dropped, not kept until their interval is over
+    this.dropViews()
     if (key === 'tasks.archiveAfter') this.engine.autoArchive()
     // a limit that changed may free a held task (or hold one): the held ones are looked at again
     if (key.startsWith('machine.') || key.startsWith('quota.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
@@ -4399,7 +4439,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         const r = this.settings.setMany(moves)
         // a space's place is a setting the Limits view shows: dropped, as the setting action's own writes are
         if (r.ok) {
-          this.limitsKept = undefined
+          this.dropViews()
           this.emit('snapshot')
         }
         return r
@@ -4469,6 +4509,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       }
       case 'limits-view':
         return this.limitsNow()
+      case 'queue-view':
+        return this.queueNow()
       case 'quota-refresh':
         return this.quotas.refresh()
       case 'profiles':

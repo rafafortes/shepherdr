@@ -2,9 +2,9 @@
 // machine's start limits and its alerts), each of its spaces (Max tasks, Merge train, and the sub-limit of each provider or
 // model), and each provider with its models under it (the cap, what runs by role, what is held, whether it is out, and
 // its quota). A provider nothing uses yet (every provider a CLI offers, with no cap, run or usage) is under Other providers,
-// open, so its cap can be set before it is used. Beside them, what waits now and why. Every cell writes the setting it
-// shows, at its row's level, through the setting action (limits-view.ts reads them): nothing new is stored, and the
-// profiles bar above holds them with the models.
+// open, so its cap can be set before it is used. What waits now and why is the Queue tab's (QueuePage.tsx); a count of held tasks
+// here (a space's `1 held`) opens it. Every cell writes the setting it shows, at its row's level, through the setting action
+// (limits-view.ts reads them): nothing new is stored, and the profiles bar above holds them with the models.
 // The desktop tables keep their first column and header in view; a phone shows one card per section, space and provider,
 // with the same editors. Bulk actions are confirmed first (a column's Set for every space…, a provider's Clear every
 // space's sub-limit). Beside each provider's cap its usage: the windows of its quota read, with their share and when they
@@ -15,26 +15,9 @@ import clsx from 'clsx'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BLOCKED as BLOCKED_WORDS, parseMaxAtOnce, withEntry, type MaxEntry } from '@shared/model-caps.ts'
 import { PLACE_MAX } from '@shared/space-order.ts'
-import type {
-  LimitCell,
-  LimitColumn,
-  LimitKnown,
-  LimitProvider,
-  LimitRow,
-  LimitSpaceRow,
-  LimitSwitch,
-  LimitTable,
-  LimitsView,
-  QueueTask,
-  QuotaFigure,
-  QuotaRead,
-  SettingRow,
-  WaitingGroup,
-  WaitingNow,
-  WaitingTask,
-} from '@shared/types.ts'
+import type { LimitCell, LimitColumn, LimitKnown, LimitProvider, LimitRow, LimitSpaceRow, LimitSwitch, LimitTable, LimitsView, QuotaFigure, QuotaRead, SettingRow } from '@shared/types.ts'
 import { useClock } from './clock.ts'
-import { act, openTask, useSnap } from './kernel.ts'
+import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Anchored, OnTop } from './anchored.tsx'
 import { CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
@@ -46,35 +29,15 @@ import { harnessGroups, inHarness } from '../shared/harness.ts'
 import QuotaSettings from './QuotaSettings.tsx'
 import { setModelsTab, shown } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
+import { TaskButton } from './TaskButton.tsx'
 import { Ghost, Menu, MenuItem, MoreIcon, Primary, Small, field, ic } from './ui.tsx'
 
 /** the + column's choices are kept in this browser: a column added with no entry yet stays until it is removed */
 const COLUMNS = 'limits:columns'
-/** the Waiting now sections and groups the viewer opened, kept in this browser: Held for room starts open */
-const WAIT_OPEN = 'limits:waiting'
-const WAIT_CARD = 'rounded-box bg-bg px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
-/** how many rows of a group show before its Show all button */
-const WAIT_ROWS = 10
 /** How long the page waits before it reads the view again after a change. A snapshot arrives with every change of any
  *  task (and one every 30 s at rest), and each read is the whole queue and every table built on the server: one read at
  *  most per this, never one per snapshot, and at once for a write made on this page (SHE-165). */
 const LIMITS_EVERY = 2_000
-function readOpen(): Record<string, boolean> {
-  try {
-    // a stored value that is no object (another version, a hand) keeps no section open instead of breaking the page
-    const v = JSON.parse(localStorage.getItem(WAIT_OPEN) ?? '{}') as unknown
-    return v && typeof v === 'object' ? (v as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
-}
-function saveOpen(o: Record<string, boolean>) {
-  try {
-    localStorage.setItem(WAIT_OPEN, JSON.stringify(o))
-  } catch {
-    /* a browser with no storage keeps its sections open for this page only */
-  }
-}
 function readColumns(): string[] {
   try {
     return (JSON.parse(localStorage.getItem(COLUMNS) ?? '[]') as unknown[]).filter((x): x is string => typeof x === 'string')
@@ -130,6 +93,23 @@ export function nameOf(v: LimitsView, pattern: string): string {
   return v.known.find((k) => k.pattern === pattern)?.name ?? v.providers.find((p) => p.provider === pattern)?.name ?? pattern
 }
 
+/** "2 working · 1 held": the held part is a button to the Queue tab, where those tasks wait and why */
+function WorkingHeld({ working, held }: { working: number; held: number }) {
+  return (
+    <>
+      {working} working
+      {held ? (
+        <>
+          {' · '}
+          <button type="button" onClick={() => setModelsTab('queue')} className="press-dim rounded-row text-accent hover:underline">
+            {held} held
+          </button>
+        </>
+      ) : null}
+    </>
+  )
+}
+
 /** each role's words, one and many */
 const ROLE_WORDS = { task: ['task', 'tasks'], coordinator: ['coordinator', 'coordinators'], advisor: ['advisor', 'advisor'], reviewer: ['reviewer', 'reviewers'] } as const
 
@@ -176,272 +156,6 @@ const isQuiet = (m: LimitProvider['models'][number]) => !m.atOnce.own && !m.atOn
 /** when a provider is out now, in words: until its known reset, or now */
 const outWords = (r: LimitProvider['runOuts']) =>
   r.out ? (r.until !== undefined ? `out until ${new Date(r.until).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}` : 'out now') : '—'
-
-/** a task's id as a button that opens it */
-function TaskButton({ id }: { id: string }) {
-  return (
-    <button type="button" onClick={() => openTask(id)} className="press-dim mr-1 rounded-row font-medium text-accent hover:underline">
-      {id}
-    </button>
-  )
-}
-
-/** the count of one kind, left out when there is none of it: "37 held for room", "1 merge waiting" */
-const countWords = (n: number, rest: string) => `${n} ${rest}`
-
-/** the Waiting now list: every task that has not started or waits to go on, in the order it will go, and why. Held tasks
- *  are numbered in the engine's own start order; the rest are queued after other tasks, scheduled, waiting for a go or
- *  waiting to merge. The advisor's questions and the review rounds wait too. Read only: an id opens its task. */
-export function Waiting({ w, phone }: { w: WaitingNow; phone: boolean }) {
-  const [open, setOpen] = useState<Record<string, boolean>>(readOpen)
-  const shown = (id: string, byDefault: boolean) => open[id] ?? byDefault
-  const toggle = (id: string, byDefault: boolean) =>
-    setOpen((prev) => {
-      const next = { ...prev, [id]: !(prev[id] ?? byDefault) }
-      saveOpen(next)
-      return next
-    })
-  const queued = w.queued.reduce((n, g) => n + g.tasks.length, 0)
-  const counts = [
-    ...(w.held ? [countWords(w.held, 'held for room')] : []),
-    ...(queued ? [countWords(queued, 'queued after other tasks')] : []),
-    ...(w.scheduled.length ? [countWords(w.scheduled.length, 'scheduled')] : []),
-    ...(w.todo.length ? [countWords(w.todo.length, 'waiting for a go')] : []),
-    ...(w.merges.length ? [countWords(w.merges.length, w.merges.length === 1 ? 'merge waiting' : 'merges waiting')] : []),
-  ]
-  const none = !counts.length && !w.advisor.length && !w.reviews.length
-  return (
-    <section aria-label="Waiting now" className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="font-medium">Waiting now</h2>
-        <Small>{counts.length ? counts.join(' · ') : 'Nothing is held for room'}</Small>
-      </div>
-      {none ? <Small className="text-pretty">Every limit has room now: nothing waits for a slot, a load or a cap.</Small> : null}
-      {w.spaceLines.some((s) => s.working || s.held || s.queued) ? (
-        <ul className="flex flex-col gap-0.5">
-          {w.spaceLines
-            .filter((s) => s.working || s.held || s.queued)
-            .map((s) => (
-              <li key={s.name} className="text-fg2 text-pretty">
-                <span className="font-medium">{s.name}:</span>{' '}
-                {[s.working ? `${s.working} working` : '', s.held ? `${s.held} held` : '', s.queued ? `${s.queued} queued` : ''].filter(Boolean).join(', ')}
-              </li>
-            ))}
-        </ul>
-      ) : null}
-      {counts.length ? (
-        <Fragment>
-          <WaitSection id="held" title="Held for room" byDefault open={shown} toggle={toggle}>
-            {w.groups.length ? (
-              <ul className={clsx('grid gap-2', phone ? '' : 'md:grid-cols-2')}>
-                {w.groups.map((g) => (
-                  <WaitGroup key={g.id} g={g} numbered open={shown} toggle={toggle} />
-                ))}
-              </ul>
-            ) : (
-              <Small className="text-pretty">Nothing here now.</Small>
-            )}
-          </WaitSection>
-          <WaitSection id="queued" title="Queued after other tasks" open={shown} toggle={toggle}>
-            {w.behindYou.tasks ? (
-              <Small className="text-pretty">
-                {w.behindYou.tasks} {w.behindYou.tasks === 1 ? 'task waits' : 'tasks wait'} behind {w.behindYou.roots.length} {w.behindYou.roots.length === 1 ? 'task that needs' : 'tasks that need'}{' '}
-                you:{' '}
-                {w.behindYou.roots.map((id, i) => (
-                  <Fragment key={id}>
-                    <TaskButton id={id} />
-                    {i < w.behindYou.roots.length - 1 ? ', ' : ''}
-                  </Fragment>
-                ))}
-              </Small>
-            ) : null}
-            {w.queued.length ? (
-              <ul className={clsx('grid gap-2', phone ? '' : 'md:grid-cols-2')}>
-                {w.queued.map((g) => (
-                  <WaitGroup key={g.id} g={g} open={shown} toggle={toggle} />
-                ))}
-              </ul>
-            ) : (
-              <Small className="text-pretty">Nothing here now.</Small>
-            )}
-          </WaitSection>
-          <WaitSection id="scheduled" title="Scheduled" open={shown} toggle={toggle}>
-            <WaitList id="scheduled" title="Starting soonest first" tasks={w.scheduled} phone={phone} open={shown} toggle={toggle} />
-          </WaitSection>
-          <WaitSection id="todo" title="Waiting for a go" open={shown} toggle={toggle}>
-            <WaitList id="todo" title="To do" tasks={w.todo} phone={phone} open={shown} toggle={toggle} />
-          </WaitSection>
-          <WaitSection id="merges" title="Merges waiting" open={shown} toggle={toggle}>
-            <WaitList id="merges" title="In line to merge" tasks={w.merges} phone={phone} open={shown} toggle={toggle} />
-          </WaitSection>
-        </Fragment>
-      ) : null}
-      {w.advisor.length || w.reviews.length ? (
-        <ul className={clsx('grid gap-2', phone ? '' : 'md:grid-cols-2')}>
-          {w.advisor.length ? (
-            <li className={WAIT_CARD}>
-              <span className="font-medium">Questions waiting for the advisor</span>
-              <ul className="flex flex-col gap-0.5 pt-1">
-                {w.advisor.map((a) => (
-                  <li key={a.chat} className="text-pretty text-fg2">
-                    {a.task ? <TaskButton id={a.task} /> : null}
-                    {a.words}
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ) : null}
-          {w.reviews.length ? (
-            <li className={WAIT_CARD}>
-              <span className="font-medium">Review rounds waiting for a reviewer</span>
-              <ul className="flex flex-col gap-0.5 pt-1">
-                {w.reviews.map((r) => (
-                  <li key={r.task} className="text-pretty text-fg2">
-                    <TaskButton id={r.task} />
-                    {r.words}
-                  </li>
-                ))}
-              </ul>
-            </li>
-          ) : null}
-        </ul>
-      ) : null}
-    </section>
-  )
-}
-
-/** one collapsible section of Waiting now: Held for room starts open, the rest closed; what the viewer opened is kept.
- *  Its title is a heading and the button inside it (a button holds no heading: assistive technology would lose it), and
- *  the button says whether it is open and which region it controls */
-function WaitSection({
-  id,
-  title,
-  byDefault = false,
-  open,
-  toggle,
-  children,
-}: {
-  id: string
-  title: string
-  byDefault?: boolean
-  open: (id: string, byDefault: boolean) => boolean
-  toggle: (id: string, byDefault: boolean) => void
-  children: ReactNode
-}) {
-  const isOpen = open(id, byDefault)
-  const content = `waiting-${id}`
-  return (
-    <section aria-label={title} className="flex flex-col gap-2">
-      <h3 className="font-medium">
-        <button
-          type="button"
-          aria-expanded={isOpen}
-          aria-controls={content}
-          onClick={() => toggle(id, byDefault)}
-          className="press-dim flex w-full items-center justify-between gap-2 rounded-row py-0.5 text-left hover:bg-hover"
-        >
-          {title}
-          <span aria-hidden="true" className="text-fg3">
-            {isOpen ? '−' : '+'}
-          </span>
-        </button>
-      </h3>
-      <div id={content} className={isOpen ? 'flex flex-col gap-2' : 'hidden'}>
-        {isOpen ? children : null}
-      </div>
-    </section>
-  )
-}
-
-/** one group in Waiting now: its count and at most its first rows, with Show all N for the rest */
-function WaitGroup({
-  g,
-  numbered = false,
-  open,
-  toggle,
-}: {
-  g: WaitingGroup
-  numbered?: boolean
-  open: (id: string, byDefault: boolean) => boolean
-  toggle: (id: string, byDefault: boolean) => void
-}) {
-  const id = `group:${g.id}`
-  const all = open(id, false)
-  const rows = all ? g.tasks : g.tasks.slice(0, WAIT_ROWS)
-  return (
-    <li data-group={g.id} className={WAIT_CARD}>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <span className="font-medium">
-          {g.title} <span className="tabular-nums text-fg2">· {g.tasks.length}</span>
-        </span>
-        {g.limit ? <Small className="text-pretty">{g.limit}</Small> : null}
-      </div>
-      <ul className="flex flex-col gap-0.5 pt-1">
-        {rows.map((t: WaitingTask) => (
-          <li key={t.id} className="flex min-w-0 flex-wrap gap-x-2 text-fg2">
-            {numbered ? <span className="tabular-nums text-fg3">{t.order! + 1}.</span> : null}
-            <TaskButton id={t.id} />
-            <span className="min-w-0 text-pretty">
-              {t.space} · {t.words}
-              {t.need ? <span className="text-need-fg">{t.words === `After ${t.need.id}` ? `, which ${t.need.words}` : ` · ${t.need.id} ${t.need.words}`}</span> : null}
-            </span>
-          </li>
-        ))}
-      </ul>
-      {g.tasks.length > WAIT_ROWS ? (
-        <button type="button" onClick={() => toggle(id, false)} className="press-dim mt-1 rounded-row font-medium text-accent hover:underline">
-          {all ? 'Show less' : `Show all ${g.tasks.length}`}
-        </button>
-      ) : null}
-    </li>
-  )
-}
-
-/** the flat kinds of Waiting now (scheduled, To do, merges): one group card, with its count and its first rows */
-function WaitList({
-  id,
-  title,
-  tasks,
-  phone,
-  open,
-  toggle,
-}: {
-  id: string
-  title: string
-  tasks: QueueTask[]
-  phone: boolean
-  open: (id: string, byDefault: boolean) => boolean
-  toggle: (id: string, byDefault: boolean) => void
-}) {
-  if (!tasks.length) return <Small className="text-pretty">Nothing here now.</Small>
-  const key = `group:${id}`
-  const all = open(key, false)
-  const rows = all ? tasks : tasks.slice(0, WAIT_ROWS)
-  return (
-    <ul className={clsx('grid gap-2', phone ? '' : 'md:grid-cols-2')}>
-      <li data-group={`list:${id}`} className={WAIT_CARD}>
-        <span className="font-medium">
-          {title} <span className="tabular-nums text-fg2">· {tasks.length}</span>
-        </span>
-        <ul className="flex flex-col gap-0.5 pt-1">
-          {rows.map((t) => (
-            <li key={t.id} className="flex min-w-0 flex-wrap gap-x-2 text-fg2">
-              <TaskButton id={t.id} />
-              <span className="min-w-0 text-pretty">
-                {t.spaceName} · {t.words}
-              </span>
-            </li>
-          ))}
-        </ul>
-        {tasks.length > WAIT_ROWS ? (
-          <button type="button" onClick={() => toggle(key, false)} className="press-dim mt-1 rounded-row font-medium text-accent hover:underline">
-            {all ? 'Show less' : `Show all ${tasks.length}`}
-          </button>
-        ) : null}
-      </li>
-    </ul>
-  )
-}
 
 /** one limit's value in its cell: its words (strong where this level sets it, faint where it inherits, with where from), its
  *  live number under them, and its editor (a desktop: a popover; a phone: under the line). A write that is refused keeps the
@@ -1060,8 +774,6 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
 
   return (
     <div className={clsx('flex w-full flex-col gap-5', phone ? 'px-4 pb-6 pt-4' : 'px-6 pt-5 pb-8')}>
-      <Waiting w={v.waiting} phone={phone} />
-
       <section aria-label="Machine limits" className="flex flex-col gap-2">
         <div className="flex flex-col">
           <h2 className="font-medium">Machine · {v.machine.name}</h2>
@@ -1094,7 +806,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
                 <div className="flex items-center gap-2 px-4 pt-3 pb-1">
                   <h3 className="min-w-0 flex-1 truncate font-medium">{row.name}</h3>
                   <Small>
-                    {row.working} working{row.held ? ` · ${row.held} held` : ''}
+                    <WorkingHeld working={row.working} held={row.held} />
                   </Small>
                 </div>
                 <ul className="flex flex-col px-4 pb-2">
@@ -1242,7 +954,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
                     <th scope="row" className="sticky left-0 z-10 bg-bg pr-4 py-1.5 text-left align-top font-normal">
                       <span className="block max-w-56 truncate text-fg">{row.name}</span>
                       <span className="block text-[0.75rem] text-fg3">
-                        {row.working} working{row.held ? ` · ${row.held} held` : ''}
+                        <WorkingHeld working={row.working} held={row.held} />
                       </span>
                     </th>
                     <td className="relative py-1.5 pr-3 align-top">

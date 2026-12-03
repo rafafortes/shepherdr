@@ -64,7 +64,7 @@ import { deleteSection, moveSpace, newSection, PINNED, type PlaceOrder, renameSe
 import { Browsers } from '../live/browser.ts'
 import { excerpt } from '../live/chatlines.ts'
 import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
-import { entryPatterns, type HeldFact, knownOf, limitsView } from '../live/limits-view.ts'
+import { entryPatterns, type HeldFact, knownOf, limitsView, queueView } from '../live/limits-view.ts'
 import { computeModelRanking } from '../live/model-ranking.ts'
 import { findModel, TABLE } from '../live/models.ts'
 import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
@@ -760,10 +760,21 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       watch: [],
       quota: demoQuota(this.usage, now),
       runs: this.runsNow(),
+      held: this.heldNow().held.length,
       providers,
       quotaHold: (key, spaceKey) => this.quotaAt(key, { space: spaceKey }),
       quotaLast: (spaceKey) => switchLastOf(this.stores[D.DEMO_HOST].get('quota.switchLast', spaceKey)),
     })
+  }
+
+  /** what holds the demo's tasks now (a fixture of the demo, D.heldFor), with its spaces' working tasks: the Limits & usage tab
+   *  counts them per space, the Queue tab lists them and the summary counts them for the Queue tab's number */
+  private heldNow() {
+    const s = this.stores[D.DEMO_HOST]
+    const working = this.tasks.filter((t) => t.status === 'work')
+    const workingIn = Object.fromEntries(this.matrixSpaces().map((x) => [x.key, working.filter((t) => t.place.split(':')[2] === x.key).length]))
+    const none: { held: HeldFact[]; advisor: { chat: string; task?: string; words: string }[]; reviews: { task: string; space: string; words: string }[] } = { held: [], advisor: [], reviews: [] }
+    return { ...(this.waitingEmpty ? none : D.heldFor(s, workingIn, this.quotaHeld())), workingIn, working: working.length }
   }
 
   /** the demo's one task held for the quota switch: gtm's GTM-23, whose chain is OpenCode on OpenCode Go alone, while gtm waits for the refill
@@ -844,11 +855,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         spaces.map((x) => x.key),
       ).map(providerOf),
     )
-    const working = this.tasks.filter((t) => t.status === 'work')
-    const workingIn = Object.fromEntries(spaces.map((x) => [x.key, working.filter((t) => t.place.split(':')[2] === x.key).length]))
-    const held: { held: HeldFact[]; advisor: { chat: string; task?: string; words: string }[]; reviews: { task: string; space: string; words: string }[] } = this.waitingEmpty
-      ? { held: [], advisor: [], reviews: [] }
-      : D.heldFor(s, workingIn, this.quotaHeld())
+    const held = this.heldNow()
     return limitsView({
       now: Date.now(),
       settings: s,
@@ -858,15 +865,34 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       summary,
       runs: this.runsNow(),
       held: held.held,
-      working: working.length,
+      working: held.working,
       waitingOnYou: this.tasks.filter((t) => t.status === 'need').length,
-      workingIn,
+      workingIn: held.workingIn,
+      sample: D.demoSample(),
+      herdr: true,
+      known: knownOf(matrix, summary),
+    })
+  }
+
+  /** Settings → Models → Queue as the live source builds it, over the demo's world: the held tasks are a fixture of the demo, and so is
+   *  the rest of the line (D.queueFor), whose To do tasks are the demo's own */
+  private queueNow() {
+    const s = this.stores[D.DEMO_HOST]
+    const matrix = modelsMatrix(s, { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces())
+    const held = this.heldNow()
+    return queueView({
+      now: Date.now(),
+      settings: s,
+      host: D.DEMO_HOST,
+      matrix,
+      held: held.held,
+      working: held.working,
+      workingIn: held.workingIn,
       sample: D.demoSample(),
       herdr: true,
       advisor: held.advisor,
       reviews: held.reviews,
       queue: this.waitingEmpty ? { queued: [], scheduled: [], todo: [], merges: [] } : (this.queueOverride ?? D.queueFor(this.tasks, s)),
-      known: knownOf(matrix, summary),
     })
   }
 
@@ -1184,6 +1210,8 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'limits-view':
         return this.limitsNow()
+      case 'queue-view':
+        return this.queueNow()
       case 'quota-refresh':
         // the demo reads no quota: its figures are fictional, and no CLI or API is called from it
         return { ok: false, error: 'The demo reads no quota: its figures are made up.' }

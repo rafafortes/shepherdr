@@ -15,6 +15,7 @@ import type {
   LimitTable,
   LimitsQueue,
   LimitsView,
+  QueueView,
   LimitSwitch,
   MatrixRole,
   ModelsMatrix,
@@ -70,6 +71,8 @@ export interface HeldFact {
   blockedBy?: { zero: boolean; unavailable: boolean }
 }
 
+/** what the Limits & usage tab is read from. The tasks that wait are not here: the Queue tab reads them (QueueInput), so each
+ *  tab's read builds only what it draws; this tab counts the held ones per space (the Spaces table's `1 held`) */
 export interface LimitsInput {
   now: number
   settings: Settings
@@ -80,9 +83,28 @@ export interface LimitsInput {
   /** what counts toward models.maxAtOnce now: the model key, the space's key (~ for home), the role that runs it and, for a
    *  task, its id */
   runs: (RunOn & { role: MatrixRole; id?: string })[]
-  held: HeldFact[]
+  /** the tasks held for room now, each by its space's key */
+  held: Pick<HeldFact, 'space'>[]
   working: number
   waitingOnYou: number
+  /** the working tasks of each space, by its key */
+  workingIn: Record<string, number>
+  /** the health sample (health.ts) and whether herdr answers */
+  sample?: Sample
+  herdr: boolean
+  /** the patterns the + column can add */
+  known: LimitKnown[]
+}
+
+/** what the Queue tab is read from: the held tasks as the engine holds them, the whole line of tasks waiting to start and the
+ *  questions and reviews that wait. It needs no usage, no providers and no summary: those are Limits & usage's */
+export interface QueueInput {
+  now: number
+  settings: Settings
+  host: string
+  matrix: ModelsMatrix
+  held: HeldFact[]
+  working: number
   /** the working tasks of each space, by its key */
   workingIn: Record<string, number>
   /** the health sample (health.ts) and whether herdr answers */
@@ -92,8 +114,6 @@ export interface LimitsInput {
   reviews: { task: string; space: string; words: string }[]
   /** the whole line of tasks waiting to start (queued, scheduled, To do and merges), as the engine lists them */
   queue: LimitsQueue
-  /** the patterns the + column can add */
-  known: LimitKnown[]
 }
 
 /** the setting's row as Settings draws it (its label, hint and control), with the value its level reads */
@@ -174,7 +194,7 @@ export function machineReason(sample: Sample | undefined, herdr: boolean, s: Set
 /** the held tasks grouped by what holds them, in the order the page names them: machine slots, the machine's load, its
  *  spaces' caps (one group each), the models' caps (one group each, by the entry that holds them), every model out, and the
  *  cut-off tasks that go back to work first */
-export function waitingOf(input: LimitsInput): WaitingNow {
+export function waitingOf(input: QueueInput): WaitingNow {
   // the held tasks come from the engine's heldTasks() already in start order: number them there, never sort them here
   const orderOf = new Map(input.held.map((h, i) => [h, i]))
   const task = (h: HeldFact): WaitingTask => ({ id: h.id, space: h.spaceName, words: h.words, order: orderOf.get(h) })
@@ -327,7 +347,7 @@ function byRoleOf(runs: LimitsInput['runs'], covered: (key: string) => boolean):
  *  comparator (shared/space-order.ts), the engine's own line and `shepherdr space list` reading it too. The home space has
  *  no place (source.ts HOME_NO_PLACE): a number a hand-edited settings.json keeps there moves nothing, as the arrows read
  *  it, so the table does not order by it either. */
-function listedSpaces(input: LimitsInput): { id: string; name: string; key: string }[] {
+function listedSpaces(input: Pick<LimitsInput, 'settings' | 'matrix' | 'host'>): { id: string; name: string; key: string }[] {
   const s = input.settings
   const listed = input.matrix.rows.filter((r) => r.kind === 'space').map((r) => ({ id: r.id, name: r.name, key: r.id.split(':')[2]! }))
   const homeSets = [...SPACE_KEYS, 'models.maxAtOnce'].some((k) => s.pick(k, { space: HOME }).from === 'space')
@@ -446,7 +466,13 @@ function providersOf(input: LimitsInput): LimitProvider[] {
   })
 }
 
-/** the view of Settings → Models → Limits & usage: every table, the providers and the waiting groups (read only; the writes are the setting action) */
+/** the view of Settings → Models → Queue: what waits now and why (read only). Built from the engine's line alone: the usage and
+ *  the providers of the Limits & usage tab are not read for it */
+export function queueView(input: QueueInput): QueueView {
+  return { at: input.now, waiting: waitingOf(input) }
+}
+
+/** the view of Settings → Models → Limits & usage: every table and the providers (read only; the writes are the setting action) */
 export function limitsView(input: LimitsInput): LimitsView {
   const { settings: s, matrix } = input
   const machinePlace = matrix.machine.id
@@ -460,6 +486,5 @@ export function limitsView(input: LimitsInput): LimitsView {
     providers: providersOf(input),
     caps: input.summary.caps,
     known: input.known,
-    waiting: waitingOf(input),
   }
 }

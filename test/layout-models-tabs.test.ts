@@ -1,6 +1,6 @@
-// Settings → Models is one page of four tabs: a real tablist (arrow keys, Home and End), Routing first, each other tab's code
-// brought in when it is opened, the tab kept through a reload and a step back, the count of warnings on Summary, a phone that
-// fits it; and Routing's "When the primary is back" at each level.
+// Settings → Models is one page of five tabs: a real tablist (arrow keys, Home and End), Routing first, each other tab's code
+// brought in when it is opened, the tab kept through a reload and a step back, the count of warnings on Summary and of the tasks
+// held for room on the Queue, a phone that fits all five; and Routing's "When the primary is back" at each level.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, settled, until } from './layout.ts'
@@ -34,13 +34,13 @@ describe.skipIf(!browser)('the tabs of Settings → Models on a desktop', () => 
     try {
       await openModels(page)
       const list = page.getByRole('tablist', { name: 'Models', exact: true })
-      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => e.textContent?.replace(/\d+$/, '').trim()))).toEqual(['Routing', 'Available models', 'Limits & usage', 'Summary'])
+      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => e.textContent?.replace(/\d+$/, '').trim()))).toEqual(['Routing', 'Available models', 'Limits & usage', 'Queue', 'Summary'])
       expect(await selected(page)).toBe('Routing')
       const panel = page.getByRole('tabpanel')
       expect(await panel.getAttribute('aria-labelledby')).toBe(await tab(page, 'Routing').getAttribute('id'))
       expect(await tab(page, 'Routing').getAttribute('aria-controls')).toBe(await panel.getAttribute('id'))
       // only the tab shown is in the tab order: the others are reached by the arrow keys
-      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => e.getAttribute('tabindex')))).toEqual(['0', '-1', '-1', '-1'])
+      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => e.getAttribute('tabindex')))).toEqual(['0', '-1', '-1', '-1', '-1'])
       // Routing is what the page opens on: its table, its profiles bar and the way back
       await page.getByRole('table', { name: 'Models by level', exact: true }).waitFor()
       await page.getByRole('region', { name: 'Profiles' }).waitFor()
@@ -61,6 +61,14 @@ describe.skipIf(!browser)('the tabs of Settings → Models on a desktop', () => 
       await page.getByRole('region', { name: 'Available models' }).waitFor()
       await page.keyboard.press('ArrowRight')
       expect(await selected(page)).toBe('Limits & usage')
+      // the Queue is the next tab, and its body comes in when it is shown
+      await page.keyboard.press('ArrowRight')
+      expect(await selected(page)).toBe('Queue')
+      await page.getByRole('region', { name: 'Waiting now' }).waitFor()
+      await page.keyboard.press('ArrowRight')
+      expect(await selected(page)).toBe('Summary')
+      await page.keyboard.press('Home')
+      expect(await selected(page)).toBe('Routing')
       await page.keyboard.press('End')
       expect(await selected(page)).toBe('Summary')
       await page.getByRole('region', { name: 'Summary' }).waitFor()
@@ -217,18 +225,22 @@ describe.skipIf(!browser)('When the primary is back, under the Routing table', (
 })
 
 describe.skipIf(!browser)('the tabs of Settings → Models on a phone', () => {
-  test('the four tabs fit a 390 px phone with the page still, each opens its body, and a tap shows it', async () => {
+  test('the five tabs fit a 390 px phone with the page still, the counts take no width, each opens its body, and a tap shows it', async () => {
     const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     try {
       await openModels(page, true)
       const list = page.getByRole('tablist', { name: 'Models', exact: true })
       // every tab is on the screen at once, a finger's height each, and the page does not scroll sideways
       expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
-      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual([44, 44, 44, 44])
+      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))).toEqual([44, 44, 44, 44, 44])
+      // no tab's words run past its own box, with the counts on Queue and Summary in their corners
+      expect(await list.getByRole('tab').evaluateAll((els) => els.map((e) => e.scrollWidth <= e.clientWidth))).toEqual([true, true, true, true, true])
+      expect(await tab(page, 'Queue').locator('span').count()).toBe(1)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       for (const [name, body] of [
         ['Available models', 'Available models'],
         ['Limits & usage', 'Machine limits'],
+        ['Queue', 'Waiting now'],
         ['Summary', 'Summary'],
       ] as const) {
         await tab(page, name).tap()

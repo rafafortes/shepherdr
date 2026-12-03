@@ -472,17 +472,21 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
 ## Models
 
 Settings → How Shepherdr runs → **Models** (after Agents) is the one place where the operator manages model switching and
-limits. It is a page of four tabs, a real tablist (the arrow keys, Home and End move along it; on a phone the four share the
-width): **Routing**, **Available models**, **Limits & usage** and **Summary**. The tab shown is kept with the page, so a
-reload the app makes itself and a step back in the browser land on it; each tab's code is brought in when it is opened
-(Routing comes with the page). **Limits** is no page of its own any more: it is a name for the Limits & usage tab, and
-anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`, an old note) lands there.
+limits. It is a page of five tabs, a real tablist (the arrow keys, Home and End move along it; on a phone the five share the
+width, a long name on two lines and a count in the tab's corner): **Routing**, **Available models**, **Limits & usage**,
+**Queue** and **Summary**. The tab shown is kept with the page, so a reload the app makes itself and a step back in the browser
+land on it; each tab's code is brought in when it is opened (Routing comes with the page). **Limits** is no page of its own any
+more: it is a name for the Limits & usage tab, and anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`,
+an old note) lands there. What waits now was part of that tab and is the Queue tab: `Queue`, `Waiting` and `Waiting now` name it
+the same way (`openPage('Queue', level)`).
 
 - **Routing** (the default, this section): the profiles bar, **Replace a model…**, the chain table, and **When the primary
   is back** at each level.
 - **Available models**: which models each CLI offers, [below](#available-models).
 - **Limits & usage**: every limit of this machine with what each provider has used, [below](#limits) and
   [Quotas](#quotas).
+- **Queue**: every task that waits to start or to go on, and why, [below](#queue); its tab carries the number of tasks held for
+  room, and no number when none is.
 - **Summary**: where the work runs and the warnings, [below](#summary); its tab carries the number of warnings it shows.
 
 **Routing** shows every level's agent settings in one table, so a space's
@@ -559,8 +563,8 @@ inside its cell, so five backups in all four roles never make the table scroll s
   table writes is the value Settings shows for that level. The table reads every level at once (`models-matrix`, a
   read action; the summary phase reads the same table).
 - Only this machine's levels are shown. Another machine's models are on that machine's Settings page.
-- The caps and limits of every space, provider and model (Max tasks, the sub-limits, what waits and why) are on the Limits &
-  usage tab, next to this one: see [Limits](#limits).
+- The caps and limits of every space, provider and model (Max tasks, the sub-limits) are on the Limits & usage tab, next to
+  this one: see [Limits](#limits); what waits and why is on the [Queue](#queue) tab.
 
 ### Available models
 
@@ -796,8 +800,8 @@ at 08:00 with the day one, and the bar says which of them is next.
 ## Limits
 
 Settings → How Shepherdr runs → Models → **Limits & usage** puts every limit of this machine in one place: the machine's own,
-each space's, and each provider's and model's, with the live numbers beside them, what each provider has used, and what
-waits now. (It was Settings → Limits, a page of its own; the name Limits opens this tab.) It writes the same settings Settings
+each space's, and each provider's and model's, with the live numbers beside them, and what each provider has used. What waits
+now is the [Queue](#queue) tab's. (It was Settings → Limits, a page of its own; the name Limits opens this tab.) It writes the same settings Settings
 writes, at the same level: nothing new is stored, and a cell's value is the one Settings shows for its row. The profiles bar is on
 the Routing tab (a profile saved there includes the limits by default). It reads the view when it opens, at once after a write
 made here, and otherwise at most once every two seconds while something changes; a hidden tab reads nothing, and reads once
@@ -838,7 +842,7 @@ when it is shown again.
   minutes is news once (and again once every one of them is back well under), as a CPU load is, so a machine holding
   every new start says why.
 - **Spaces** (one row per space of this machine, listed in queue order; home only when it sets one of these keys itself). **Priority** (the space's `space.priority`; a number, or off) comes first, with ↑ and ↓ buttons that move a space up or down among the numbered ones: ↑ swaps its number with the space above it and ↓ with the space below, writing only the values that change; ↓ on the last numbered space clears its number, so it goes back to by age; ↑ on a space with no number puts it last among the numbered ones, in one write, and its ↓ is off. A space with no number keeps none until you give it a place. Two spaces with the same number have no order between them here (this table keeps the order it lists them in; their tasks go by age), so a swap of two equal numbers would leave the list as it was and two different ones could carry a row past the numbers between them: while any two numbered spaces share a number, a move gives the numbered spaces 1, 2, 3, … in their new order instead, still writing only what changes. A number outside 1 to 200 is no place at all to the queue, and the arrows treat it as a space with no number. A move is one action, sent whole or refused whole, and every arrow is off until it answers, so two quick taps cannot take each other's place. The keyboard works them too (Tab to a button, Enter or Space), as does touch. One line under the table says it: `A space with no number goes by age, after the numbered ones.` **Max tasks** of the space
-  (`space.maxTasks`; `2 of 3 working · 1 held`) and **Merge train** (`merge.train`). Then one column per provider or model
+  (`space.maxTasks`; `2 of 3 working · 1 held`; the `1 held` under the space's name is a button to the [Queue](#queue) tab) and **Merge train** (`merge.train`). Then one column per provider or model
   that a `models.maxAtOnce` entry names at any level (`models.maxAtOnce` is in [Most agents at once](#models), above); **+
   column** adds one from the providers and models Shepherdr knows. A column added with no entry yet stays in this browser
   until its ⋯ removes it. A cell is the space's **sub-limit** for that provider or model: its own entry, with its own runs
@@ -853,23 +857,6 @@ when it is shown again.
   under it). Beside it: **running now** by role (tasks, coordinators, the advisor, reviewers), the tasks named after their
   count, each id a button that opens it (`3 tasks POL-313 POL-314 POL-315 · 1 coordinator`), **held**, **out now** (until
   when), and the **quota**, read only (the details are in Models). A local server is marked local.
-- **Waiting now** (at the top, read only). The whole line of this machine: every task that has not started, or waits to go
-  on, and why — not just the ones held for room. The count line names every kind that has any: **held for room**, **queued
-  after other tasks**, **scheduled**, **waiting for a go** and **merges waiting**. Above the groups, one line per space reads
-  how many of its tasks work, are held and are queued. **Held for room** is open first; the other sections start closed and
-  the page remembers what you opened. Its groups are the held tasks by what holds them, each with its count and its limit
-  now: **machine slots**, **this machine set to 0 tasks**, the **machine's** load, pressure or memory (or herdr that does not
-  answer), each **space's cap** (and each **space set to 0 tasks**), each **model's cap** (with the chain it waits on), **every
-  model blocked (0 allowed)**, **every model of a space out**, and the **cut-off tasks** that go back to work first. Within
-  them the tasks are numbered in the order `release()` starts them — first in line, then the space's priority, then age —
-  taken from the engine, never sorted again on the screen; the number is the task's place in the whole held line, so a
-  group may read 2, 5, 9. **Queued after other tasks** has a group per space in queue order,
-  each task with the engine's wait line (`After SHE-58, SHE-57`); a task whose chain ends at one you can act on names it
-  (`After SHE-58, which waits for your reply`) and a line counts them all, each id a button that opens it (`12 tasks wait
-  behind 1 task that needs you: SHE-58`). **Scheduled** shows when each starts, soonest first; **Waiting for a go** shows To do tasks with since when;
-  **Merges waiting** shows what each merge is behind. A group shows its count and its first ten rows with **Show all N**; a
-  phone draws one card per group. Then the questions waiting for the advisor and the review rounds waiting for a reviewer.
-  A task's id opens it; nothing here starts, stops or reorders a task.
 - **Bulk.** A column's ⋯ → **Set for every space…**: for Max tasks and Merge train, each space's own value, or **Everywhere,
   and reset the spaces** (each space and this machine lose their own, so every space reads Everywhere's); for a provider's or
   model's column, the same number as each space's sub-limit, the other entries kept. A provider's ⋯ → **Clear every space's
@@ -893,6 +880,35 @@ not answer, as [tasks](tasks.md) says.
 **What is not seen.** A cap counts this machine's own agents and coordinators only (the runs of [Most agents at once](#models),
 above): a request from another app or script on the same server is not counted, so a server that serves them too needs a lower
 cap. Another machine's tasks are not in this machine's caps, and its numbers are on its own Settings.
+
+## Queue
+
+Settings → How Shepherdr runs → Models → **Queue** is what waits now and why, the whole line of this machine, read only (it was the
+top of Limits & usage). Its tab carries the number of tasks held for room, as Summary's carries its warnings, and no number when none is
+(the number is the `held` of the summary the page already reads for those warnings, so it costs no read of its own).
+It is its own read of the server (`queue-view`), apart from Limits & usage's (`limits-view`): the Limits read adds up every model's
+usage, which the queue never needs, so opening this tab does not pay for it. Like the Limits tab it reads when it opens, at most once
+every two seconds while something changes, and not while the browser tab is hidden (once, when it is shown again). What you opened in
+its sections is kept in this browser (`queue:open`; the folds the list kept as `limits:waiting` while it was part of Limits & usage are
+read where there is none yet, so nobody's are lost).
+
+- **Waiting now**. The whole line of this machine: every task that has not started, or waits to go
+  on, and why — not just the ones held for room. The count line names every kind that has any: **held for room**, **queued
+  after other tasks**, **scheduled**, **waiting for a go** and **merges waiting**. Above the groups, one line per space reads
+  how many of its tasks work, are held and are queued. **Held for room** is open first; the other sections start closed and
+  the page remembers what you opened. Its groups are the held tasks by what holds them, each with its count and its limit
+  now: **machine slots**, **this machine set to 0 tasks**, the **machine's** load, pressure or memory (or herdr that does not
+  answer), each **space's cap** (and each **space set to 0 tasks**), each **model's cap** (with the chain it waits on), **every
+  model blocked (0 allowed)**, **every model of a space out**, and the **cut-off tasks** that go back to work first. Within
+  them the tasks are numbered in the order `release()` starts them — first in line, then the space's priority, then age —
+  taken from the engine, never sorted again on the screen; the number is the task's place in the whole held line, so a
+  group may read 2, 5, 9. **Queued after other tasks** has a group per space in queue order,
+  each task with the engine's wait line (`After SHE-58, SHE-57`); a task whose chain ends at one you can act on names it
+  (`After SHE-58, which waits for your reply`) and a line counts them all, each id a button that opens it (`12 tasks wait
+  behind 1 task that needs you: SHE-58`). **Scheduled** shows when each starts, soonest first; **Waiting for a go** shows To do tasks with since when;
+  **Merges waiting** shows what each merge is behind. A group shows its count and its first ten rows with **Show all N**; a
+  phone draws one card per group. Then the questions waiting for the advisor and the review rounds waiting for a reviewer.
+  A task's id opens it; nothing here starts, stops or reorders a task.
 
 ## Quotas
 
