@@ -244,6 +244,35 @@ describe('the held tasks decide again', () => {
     }
   })
 
+  test('nothing is released before the agents were looked at once: a read that ends as the server starts, and a first health tick, leave the held tasks alone', async () => {
+    let released = 0
+    const release = src.engine.release.bind(src.engine)
+    src.engine.release = ((now?: number) => {
+      released++
+      release(now)
+    }) as never
+    try {
+      // as start() leaves it until herdr has answered or failed to: no agent is known yet, a working one reads gone
+      src.agents.looked = false
+      src.claudeRead = claude(90)
+      await refresh()
+      src.claudeRead = async () => ({ hint: 'no key' })
+      await refresh()
+      src.healthTick()
+      expect(released).toBe(0)
+      // the look ended: the next read and the next tick release
+      src.agents.looked = true
+      await refresh()
+      const afterRead = released
+      expect(afterRead).toBeGreaterThan(0)
+      src.healthTick()
+      expect(released).toBe(afterRead + 1)
+    } finally {
+      src.agents.looked = true
+      src.engine.release = release as never
+    }
+  })
+
   test('the mode a space reads: its own, else the machine, Everywhere, and the default use it anyway', () => {
     expect(src.engine.quotaLast?.('a')).toBe('anyway')
     src.settings.set('quota.switchLast', 'wait for the refill', 'all')

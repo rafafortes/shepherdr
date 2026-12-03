@@ -244,8 +244,13 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     alert: (provider, window, title, body) =>
       this.alert({ id: randomUUID(), from: 'Shepherdr', title: clip(title, TITLE_MAX), body: clip(body, BODY_MAX), go: { place: placeId.home() }, tag: `quota:${provider}:${window}` }),
     emit: () => this.emit('snapshot'),
-    // a finished read may move a provider past its switch point or back under it: the held tasks decide again
-    read: () => this.engine.release(),
+    // a finished read may move a provider past its switch point or back under it: the held tasks decide again. Never
+    // before the agents were looked at once: the first reads run as the server starts, and one that ends at once (a hint,
+    // no key) found every working agent still unknown, so each cap read free and a held task started past it (2.0.99:
+    // two tasks past a space's cap of 2, one at each start of a swap)
+    read: () => {
+      if (this.agents.looked) this.engine.release()
+    },
     main: !BOX,
   })
   /** the primary models of the roles whose agents a backup took over: asked now and then whether they answer again
@@ -709,7 +714,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       this.sweptAt = now
       void this.sweepBrowsers().catch(() => undefined)
     }
-    this.engine.release(now)
+    // the held tasks start where there is room, once the agents were looked at (a herdr slow to answer as the server
+    // starts would leave every working agent unknown at the first tick, and each cap free)
+    if (this.agents.looked) this.engine.release(now)
     // a question the advisor waits to answer goes on once a harness of its chain has room (the same look as the caps), and
     // so does a task's review round that waits for a reviewer
     void this.retryAdvice().catch(() => undefined)

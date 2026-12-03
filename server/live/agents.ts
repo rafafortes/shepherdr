@@ -393,6 +393,10 @@ export class Agents extends Emitter<Events> {
   private unready = new Map<string, number>()
   unreadyFor = 60_000
   reachable = true
+  /** whether the look at herdr's agents that start() began has ended (herdr answered, or failed to). Until it has, no
+   *  agent is known and each one reads gone, a working one too: nothing may count the working ones yet, or every cap
+   *  reads free. True where nothing looks (a source that was never started) */
+  looked = true
   lastReach = Date.now()
   watchedPanes = new Set<string>()
   sessions = new ClaudeSessions()
@@ -457,6 +461,7 @@ export class Agents extends Emitter<Events> {
   }
 
   start() {
+    this.looked = false
     this.refresh()
     this.timer = setInterval(() => this.refresh(), 2000)
     // a hook event is read at once, not at the next look
@@ -796,6 +801,7 @@ export class Agents extends Emitter<Events> {
       this.checkStranded()
     } finally {
       this.refreshing = false
+      this.looked = true
     }
   }
 
