@@ -1304,6 +1304,23 @@ ${reviewerLineFor(CODEX_WORDS, 'X-1')}
     ])
     expect(readBrief('Fix it.')).toBeNull()
   })
+  test("a task that is not normal gets one more line, last, saying its priority, who set it and why; a normal one's block is as it was", () => {
+    const normal = settingsBlock('X-1', { ways })
+    // the Settings rows build the same lines with no priority: none appears there
+    expect(normal).not.toContain('Priority')
+    expect(settingsBlock('X-1', { ways, priority: { level: 'high', by: 'the human' } })).toBe(`${normal}\n- Priority: high, set by the human. Only so you know how much rides on this task.`)
+    // a reason's line breaks, its blanks and its closing full stops are gone, so the line is one and ends once
+    const block = settingsBlock('X-1', { ways, by: { merge: 'task' }, priority: { level: 'critical', by: 'lyvora-app coordinator', why: ' main is red\nand two tasks wait... ' } })
+    expect(block).toEndWith('\n- Priority: critical, set by lyvora-app coordinator: main is red and two tasks wait. It also goes first in line to start. Only so you know how much rides on this task.')
+    expect(settingsBlock('X-1', { ways, priority: { level: 'high' } })).toEndWith('\n- Priority: high. Only so you know how much rides on this task.')
+    // the screen reads it back as its own line, and it carries no "set by" mark of a setting
+    const read = readBrief(`Fix it.\n\n${block}\n\nQueued: wait.`)
+    expect(read?.lines.at(-1)).toEqual({
+      label: 'Priority',
+      text: 'critical, set by lyvora-app coordinator: main is red and two tasks wait. It also goes first in line to start. Only so you know how much rides on this task.',
+    })
+    expect(read?.after).toBe('Queued: wait.')
+  })
   test("Settings say who changed each line: a space's own, a machine's, every machine's, or the coordinator for one task", () => {
     const s = new Settings()
     expect(s.setBy()).toEqual({})

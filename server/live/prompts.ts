@@ -2,6 +2,7 @@
 // Settings block Shepherdr adds to the end of every new task's brief.
 import { join } from 'node:path'
 import { OLD_HEADS, SET_BY, SETTINGS_HEAD, type SetBy } from '../../shared/brief.ts'
+import type { RaisedLevel } from '../../shared/priority.ts'
 import type { Mode } from '../../shared/types.ts'
 import { has } from '../plugins.ts'
 import { ROOT } from '../root.ts'
@@ -223,6 +224,8 @@ export interface Told {
   fallback?: Reviewer | Reviewer[]
   agent?: Reviewer
   by?: Partial<Record<Said, SetBy>>
+  /** the task's priority when it is not normal, with who set it and the reason given (none for a normal task: no line) */
+  priority?: { level: RaisedLevel; by?: string; why?: string }
 }
 
 const plural = (xs: string[]) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`)
@@ -246,7 +249,7 @@ export const roundsLine = (rounds: number) => {
 }
 
 /** the Settings block's lines, each with what it comes from: plain words, each with its value first */
-export function settingsLines(id: string, t: Told): { said: Said; text: string }[] {
+export function settingsLines(id: string, t: Told): { said: Said | 'priority'; text: string }[] {
   const w = t.ways
   const fix = SEVERITIES.slice(0, Math.max(1, SEVERITIES.indexOf(w.mustFix) + 1))
   const merge =
@@ -256,7 +259,7 @@ export function settingsLines(id: string, t: Told): { said: Said; text: string }
         ? `after GitHub checks. Merge it yourself once it works and all of GitHub's checks pass (shepherdr checks ${id}, then shepherdr merge ${id}).`
         : `on its own. Merge it yourself once it works (shepherdr merge ${id}). Wait only for checks your base branch requires; shepherdr checks ${id} waits for all of them.`
   // every line shows, review off too: nothing hidden, an override included
-  const lines: { said: Said; text: string }[] = [
+  const lines: { said: Said | 'priority'; text: string }[] = [
     { said: 'review', text: w.review ? 'Review: on. Have your change reviewed by fresh eyes before it merges.' : "Review: off. No review; the lines on reviewing below don't apply." },
     ...(t.reviewer ? [{ said: 'reviewer' as const, text: reviewerLine(t.reviewer, w.review ? t.fallback : undefined, id) }] : []),
     {
@@ -267,7 +270,17 @@ export function settingsLines(id: string, t: Told): { said: Said; text: string }
   ]
   lines.push({ said: 'merge', text: `Merge: ${merge}` })
   if (t.agent) lines.push({ said: 'agent', text: `Agent: ${onWords(t.agent)}. Only so you know what you run on.` })
-  return lines.map((l) => ({ ...l, text: marked(l.text, t.by?.[l.said]) }))
+  if (t.priority) lines.push({ said: 'priority', text: priorityLine(t.priority) })
+  // the priority line says who set it itself, and is no setting of Settings' to mark
+  return lines.map((l) => ({ ...l, text: l.said === 'priority' ? l.text : marked(l.text, t.by?.[l.said]) }))
+}
+
+/** the line a non-normal task's Settings block gets: its level, who set it and why, in one line (a reason's own line
+ *  breaks are gone, or the block would end there). It says what rides on the task, not how to work */
+function priorityLine(p: NonNullable<Told['priority']>) {
+  const first = p.level === 'critical' ? ' It also goes first in line to start.' : ''
+  const why = p.why?.replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
+  return `Priority: ${p.level}${p.by ? `, set by ${p.by}` : ''}${why ? `: ${why}` : ''}.${first} Only so you know how much rides on this task.`
 }
 
 /** a block line's text, with who set it where it differs from Shepherdr's own default */

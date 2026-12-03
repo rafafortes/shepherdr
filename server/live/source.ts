@@ -14,6 +14,7 @@ import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
 import { providerOfKey } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
+import { firstInLine } from '../../shared/priority.ts'
 import {
   type Action,
   type ActivityAnswer,
@@ -1024,7 +1025,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         spaceName: this.places.shownName(key),
         why,
         words: this.engine.holdLine(t, line),
-        ...(t.priority ? { priority: true } : {}),
+        ...(firstInLine(t) ? { priority: true } : {}),
         ...(why === 'blocked' && c && 'wait' in c
           ? {
               blockedBy: {

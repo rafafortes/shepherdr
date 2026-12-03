@@ -85,6 +85,7 @@ import { excludedKey, findModel, knowsModels, noModelsKey } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
+import { firstInLine, PRIORITY_LOG_MAX, priorityLevelOf, raisedLevelOf, type PriorityChange, type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
 import { allBlocked, blockedOnly, blockedWords, capWords, choose, quotaWords, waitShort, waitWhy, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
@@ -262,6 +263,12 @@ export interface TaskRec {
   /** first in line (start now, or a coordinator's priority mark for a fix of a red main): it goes ahead of the other
    *  held tasks and past the machine's load, pressure and spacing, never past its slots (room, release) */
   priority?: true
+  /** its priority when it is not normal (shepherdr task priority <id> high|critical, task add --priority=high): absent
+   *  means normal, and `normal` is never written. Read through priorityLevelOf, which takes anything else for normal.
+   *  Critical is first in line as well (firstInLine); a level never touches `priority`, which an older release reads */
+  priorityLevel?: RaisedLevel
+  /** the changes of its level, newest last, at most PRIORITY_LOG_MAX: when, who, from, to and the reason given */
+  priorityLog?: PriorityChange[]
   /** started now (or Start with…) on a worker of the human's choosing while its agent's record, waiting in its worktree
    *  or gone from it, was on another: its go restarts it on this first (go), and its start is judged on it (taskChain) */
   switchTo?: Harness
@@ -288,6 +295,8 @@ export interface Scheduled {
   reviewer?: Partial<Harness>
   /** its own extra launch flags, checked at add time against the CLI it will run */
   flags?: string[]
+  /** its priority when it is not normal, as the task record has it: read again when the task starts (materialize) */
+  priorityLevel?: RaisedLevel
 }
 
 /**
@@ -862,6 +871,52 @@ const short = (title: string) =>
         .slice(0, TITLE_MAX - 1)}…`
     : title
 
+/** the longest reason a change of priority keeps (its log, and the line of its task's brief) */
+const PRIORITY_WHY_MAX = 300
+
+/** a reason as one line of words: its blanks collapsed, cut at PRIORITY_WHY_MAX at a word; none when it says nothing */
+function oneLine(text?: string): string | undefined {
+  const t = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (t.length <= PRIORITY_WHY_MAX) return t || undefined
+  return `${t
+    .slice(0, PRIORITY_WHY_MAX)
+    .replace(/\s+\S*$/, '')
+    .slice(0, PRIORITY_WHY_MAX - 1)}…`
+}
+
+/** the keys of a task added at a level that is not normal: the level, and a log of one entry saying who set it and why */
+function priorityFields(o: { level: RaisedLevel; by: string; why?: string }): Pick<TaskRec, 'priorityLevel' | 'priorityLog'> {
+  return { priorityLevel: o.level, priorityLog: [{ at: Date.now(), by: o.by, from: 'normal', to: o.level, ...(o.why ? { why: o.why } : {}) }] }
+}
+
+/**
+ * A stored record's level and log made whole, once, as it is read: a level that is not high or critical (a newer
+ * release's, a hand-edited one, a `normal`, which is never written) goes, as does a log that is not a list, an entry
+ * with a part missing or of the wrong type, and entries past the log's cap. Whether anything changed.
+ */
+function tidyPriority(t: Pick<TaskRec, 'priorityLevel' | 'priorityLog' | 'scheduled'>): boolean {
+  let changed = false
+  const own = t as { priorityLevel?: unknown; priorityLog?: unknown }
+  if (own.priorityLevel !== undefined && !raisedLevelOf(own.priorityLevel)) {
+    delete own.priorityLevel
+    changed = true
+  }
+  if (t.scheduled?.priorityLevel !== undefined && !raisedLevelOf(t.scheduled.priorityLevel)) {
+    delete t.scheduled.priorityLevel
+    changed = true
+  }
+  if (own.priorityLog !== undefined) {
+    const list = Array.isArray(own.priorityLog) ? (own.priorityLog as Partial<PriorityChange>[]) : []
+    const whole = list.filter((c) => !!c && typeof c.at === 'number' && typeof c.by === 'string' && priorityLevelOf(c.from) === c.from && priorityLevelOf(c.to) === c.to).slice(-PRIORITY_LOG_MAX)
+    if (!Array.isArray(own.priorityLog) || whole.length !== list.length) {
+      if (whole.length) own.priorityLog = whole
+      else delete own.priorityLog
+      changed = true
+    }
+  }
+  return changed
+}
+
 /** A title someone writes is refused when it would not fit one line of the tasks list on a phone. */
 export function checkTitle(title: string) {
   const t = title.trim()
@@ -1220,6 +1275,9 @@ export class Engine extends Emitter<Events> {
       }
       // from an older way a task waited on another one's merge
       if (typeof t.after === 'string') delete t.after
+      // a priority level this release does not know (a newer release's, or a hand-edited file) reads as normal, and so
+      // does a stored `normal`, which is never written; its log is kept only as far as it is whole
+      snapped = tidyPriority(t) || snapped
       // from when the Watcher put what a task asks in a few words
       delete (t as { gist?: unknown }).gist
       // a hold older than the agent's latest launch (or on a task that already reported ready) is stale from before restart cleared held
@@ -1367,7 +1425,7 @@ export class Engine extends Emitter<Events> {
    *    watchMain ×2, toldFailed, merge ×2, inLineBehind, mergeNow, mergeOnGitHub, cleanup), a review round counted
    *    (reviewRound, attemptRound, retryReviews, sweepReviews, reviewMore), a task deleted (deleteTask ×2), and a
    *    task's own settings written by a command that reports done (queue ×2, schedule ×2, setWorker, setPriority,
-   *    plan, pin).
+   *    setPriorityLevel, plan, pin).
    *  - soon (saveSoon): status lines (settleOne ×2, quiet, hold), stall checks (checkStalls), the wait reasons release
    *    restates across the line (release ×3), progress reports (report); a plain hold() is here too, but one carrying
    *    go text, a new task's reserved id or words just added to its brief writes now (see hold).
@@ -1555,7 +1613,7 @@ export class Engine extends Emitter<Events> {
       if (t.trouble) return fitStatus(`Went wrong: ${t.trouble}`)
       // a To do row is its title alone
       if (status === 'todo') return ''
-      if (status === 'queued') return this.holding(t) ? `${t.priority ? 'First in line · ' : ''}${this.heldLabel(t, full, line)}` : this.waitLine(t)
+      if (status === 'queued') return this.holding(t) ? `${firstInLine(t) ? 'First in line · ' : ''}${this.heldLabel(t, full, line)}` : this.waitLine(t)
       if (status === 'need' && this.queued(t) && this.agents.status(key) !== 'blocked') return fitStatus(this.halts(t).join(' · '))
       if (status === 'need') return this.reasonOf(key) ?? NEED.reply
       // why its last merge stopped, while its agent is on it: a conflict to rebase by hand, or the gate's refusal
@@ -1791,6 +1849,7 @@ export class Engine extends Emitter<Events> {
     const doneAt = status === 'done' ? (t.doneAt ?? t.updated) : undefined
     const usage = this.usage?.chatUsage(key)
     const rating = this.evals?.ratingOf(t.id)
+    const level = raisedLevelOf(t.priorityLevel)
     return {
       id: t.id,
       ...(usage?.calls ? { usage } : {}),
@@ -1831,6 +1890,7 @@ export class Engine extends Emitter<Events> {
       outcome: this.outcomeOf(t),
       archived: t.archived,
       pinned: t.pinned,
+      ...(level ? { priorityLevel: level } : {}),
       // waiting out the provider, or a backup taking over: that line shows, not what its agent last reported
       report: this.retrying(t) || this.handing.has(t.id) ? undefined : reportOf(t.report, status),
     }
@@ -1955,7 +2015,7 @@ export class Engine extends Emitter<Events> {
       // allows, and the others join the line behind it
       const byPlace = placeOrder((space) => this.settings.spacePriority(space))
       const name = (t: TaskRec) => this.nameOf(t) ?? ''
-      const waiting = this.tasks.filter((t) => this.queued(t) && !t.scheduled).sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || byPlace(name(a), name(b)) || a.created - b.created)
+      const waiting = this.tasks.filter((t) => this.queued(t) && !t.scheduled).sort((a, b) => Number(firstInLine(b)) - Number(firstInLine(a)) || byPlace(name(a), name(b)) || a.created - b.created)
       // a task still waiting for its time is no queued task yet: it starts when it is due, then waits for the machine
       for (const t of waiting) {
         if (!this.open(t).length) this.goWhenRoom(t, goLine(t.after!, this.notes(t.after!)), `${t.after!.join(', ')} ${t.after!.length === 1 ? 'is' : 'are'} done`)
@@ -2203,7 +2263,7 @@ export class Engine extends Emitter<Events> {
     const m = this.machine?.()
     // one first in line goes past the machine's load and pressure, and ahead of the cut-off tasks' way back; never past
     // a herdr that doesn't answer, nor its space's models all out (it would only be cut off)
-    if (m && (!m.herdr || (m.busy && !t?.priority))) return { why: 'machine' }
+    if (m && (!m.herdr || (m.busy && !(t && firstInLine(t))))) return { why: 'machine' }
     if (!t) return {}
     const w = this.ownWait(t)
     return w ? { why: w } : {}
@@ -2217,7 +2277,7 @@ export class Engine extends Emitter<Events> {
    */
   private ownWait(t: TaskRec, pass?: Pass): HeldWhy | undefined {
     const w = this.startsWait?.(t)
-    if (w && !(w === 'resume' && t.priority)) return w
+    if (w && !(w === 'resume' && firstInLine(t))) return w
     const cap = this.spaceCap(t, pass)
     if (cap && cap.max === 0) return 'spaceZero'
     if (cap && cap.working >= cap.max) return 'space'
@@ -2431,7 +2491,7 @@ export class Engine extends Emitter<Events> {
   private reviewOrder(a: TaskRec, b: TaskRec) {
     const pa = this.spaceOrder(this.nameOf(a) ?? '')
     const pb = this.spaceOrder(this.nameOf(b) ?? '')
-    return Number(!!b.priority) - Number(!!a.priority) || comparePlace(pa, pb) || (a.reviewWait?.since ?? 0) - (b.reviewWait?.since ?? 0)
+    return Number(firstInLine(b)) - Number(firstInLine(a)) || comparePlace(pa, pb) || (a.reviewWait?.since ?? 0) - (b.reviewWait?.since ?? 0)
   }
 
   /**
@@ -2451,7 +2511,9 @@ export class Engine extends Emitter<Events> {
     const pass: Pass = { inSpace: new Map() }
     // a task that is not in the list yet (one being added) joins it for this look
     const tasks = also && !this.tasks.includes(also) ? [...this.tasks, also] : this.tasks
-    const order = tasks.filter((t) => t === also || (this.holding(t) && !t.archived)).sort((a, b) => Number(!!b.priority) - Number(!!a.priority) || byPlace(space(a), space(b)) || since(a) - since(b))
+    const order = tasks
+      .filter((t) => t === also || (this.holding(t) && !t.archived))
+      .sort((a, b) => Number(firstInLine(b)) - Number(firstInLine(a)) || byPlace(space(a), space(b)) || since(a) - since(b))
     const own = new Map(order.map((t) => [t.id, this.ownWait(t, pass)]))
     // the tasks ahead of each that could start, in the order they are ahead: a task held for its own space or model is
     // stepped over, so it neither waits nor is named
@@ -2560,14 +2622,14 @@ export class Engine extends Emitter<Events> {
   }
 
   /**
-   * The held line in one cheap string, read on each ask for Settings → Models → Limits & usage: each held task's id, why, since and
-   * first-in-line, in the tasks' own order. The view is kept between asks (source.ts limitsNow) and this is what says it
+   * The held line in one cheap string, read on each ask for Settings → Models → Limits & usage: each held task's id, why, since,
+   * first-in-line and priority level, in the tasks' own order. The view is kept between asks (source.ts limitsNow) and this is what says it
    * is still true: a task held or let go, or a wait of a held task that changed, makes another build; a space's place or
    * another setting drops the kept view itself.
    */
   heldStamp(): string {
     let out = ''
-    for (const t of this.tasks) if (t.held && !t.archived) out += `${t.id}:${t.held.why}:${t.held.since}:${t.priority ? 1 : 0};`
+    for (const t of this.tasks) if (t.held && !t.archived) out += `${t.id}:${t.held.why}:${t.held.since}:${firstInLine(t) ? 1 : 0}:${priorityLevelOf(t.priorityLevel)};`
     return out
   }
 
@@ -2643,7 +2705,7 @@ export class Engine extends Emitter<Events> {
             return !!d && this.statusOf(d) === 'work'
           })
         // first in line, as recheck() orders the ones freed at once: among equals, it goes before the others
-        if (t.priority) q.first = true
+        if (firstInLine(t)) q.first = true
         return q
       })
       // a stable sort: those whose blockers are all at work first, then a first-in-line task, then the engine's own order
@@ -2726,7 +2788,7 @@ export class Engine extends Emitter<Events> {
     const r = this.room(t)
     if (r.why) return r
     // a task marked first in line passes both the line and the spacing
-    if (!t.priority) {
+    if (!firstInLine(t)) {
       if (!this.startsNow(now)) return { why: 'turn' }
       const line = this.startLine(now, t)
       const at = line.order.indexOf(t)
@@ -2779,7 +2841,7 @@ export class Engine extends Emitter<Events> {
           return
         }
         // one first in line doesn't wait for the spacing either
-        if (!t.priority && !this.startsNow(now)) {
+        if (!firstInLine(t) && !this.startsNow(now)) {
           // the room is there and the spacing is all that holds them now: each row says what truly holds it — the wait of
           // its own space or model when it has one (the line's own wait), and the gap otherwise (hold and startGate say
           // the same when a task joins the line). A task ahead of it was started just now, so nothing else is left to say
@@ -2852,6 +2914,9 @@ export class Engine extends Emitter<Events> {
     flags?: string[]
     set?: Record<string, string>
     priority?: boolean
+    /** its priority level (task add --priority=high), who set it and the reason given, kept in its log and its brief;
+     *  none or normal: a normal task */
+    level?: { level: PriorityLevel; by: string; why?: string }
     /** a pull request already open that this task takes, resolved and checked before it was added (--pr) */
     pr?: TakenPr
   }) {
@@ -2866,6 +2931,11 @@ export class Engine extends Emitter<Events> {
     p.key = prefix
     this.data.next[prefix] = n
     const work = o.desc ?? (title !== o.title ? o.title : '')
+    // the level it is added at (none for normal), with who set it and the reason as one line
+    const given = o.level
+    const raised = raisedLevelOf(given?.level)
+    const level = given && raised ? { level: raised, by: given.by, why: oneLine(given.why) } : undefined
+    const raise = level ? priorityFields(level) : {}
     if (o.at !== undefined) {
       // for a time: no agent yet, and no Settings read yet (its brief, its agent and its ways are built when it starts)
       const t: TaskRec = {
@@ -2883,6 +2953,7 @@ export class Engine extends Emitter<Events> {
         ...(o.pr ? { pr: takenPrRecord(o.pr) } : {}),
         ...(after.length ? { after } : {}),
         ...(o.priority ? { priority: true as const } : {}),
+        ...raise,
         scheduled: {
           at: o.at,
           desc: work,
@@ -2891,6 +2962,7 @@ export class Engine extends Emitter<Events> {
           ...(Object.keys(o.agent ?? {}).length ? { agent: o.agent } : {}),
           ...(o.flags !== undefined ? { flags: o.flags } : {}),
           ...(Object.keys(o.reviewer ?? {}).length ? { reviewer: o.reviewer } : {}),
+          ...(raised ? { priorityLevel: raised } : {}),
         },
         ...(Object.keys(o.agent ?? {}).length ? { chosen: true as const } : {}),
         ...(o.flags !== undefined ? { flagsChosen: true as const } : {}),
@@ -2915,7 +2987,7 @@ export class Engine extends Emitter<Events> {
     const ways = this.settings.ways(p.name, set)
     // the backup reviewer, off unless the human set one (its own keys, or the coordinator's --set for this task)
     const fallback = this.settings.reviewerBackups(p.name, set)
-    const how = settingsBlock(id, { ways, reviewer, fallback, agent, by })
+    const how = settingsBlock(id, { ways, reviewer, fallback, agent, by, priority: level })
     const desc = [work, o.later ? LATER : '', how].filter(Boolean).join('\n\n')
     const t: TaskRec = {
       id,
@@ -2935,6 +3007,7 @@ export class Engine extends Emitter<Events> {
       rounds: ways.rounds,
       ...(o.pr ? { pr: takenPrRecord(o.pr) } : {}),
       ...(o.priority ? { priority: true as const } : {}),
+      ...raise,
       ...(Object.keys(o.agent ?? {}).length ? { chosen: true as const } : {}),
       ...(o.flags !== undefined ? { flagsChosen: true as const } : {}),
       ...(Object.keys(o.reviewer ?? {}).length ? { reviewerChosen: true as const } : {}),
@@ -2999,7 +3072,13 @@ export class Engine extends Emitter<Events> {
       ...(Object.keys(s.agent ?? {}).length ? { agent: 'task' as const } : {}),
     }
     const ways = this.settings.ways(p.name, set)
-    t.desc = [s.desc, s.later ? LATER : '', settingsBlock(t.id, { ways, reviewer, fallback: this.settings.reviewerBackups(p.name, set), agent, by })].filter(Boolean).join('\n\n')
+    // its priority, as it was when it was added or last changed while it waited
+    const raised = raisedLevelOf(s.priorityLevel)
+    if (raised) t.priorityLevel = raised
+    else delete t.priorityLevel
+    const last = t.priorityLog?.at(-1)
+    const priority = raised ? { level: raised, by: last?.to === raised ? last.by : undefined, why: last?.to === raised ? last.why : undefined } : undefined
+    t.desc = [s.desc, s.later ? LATER : '', settingsBlock(t.id, { ways, reviewer, fallback: this.settings.reviewerBackups(p.name, set), agent, by, priority })].filter(Boolean).join('\n\n')
     t.agent = agent
     t.chosen = Object.keys(s.agent ?? {}).length ? true : undefined
     t.flagsChosen = s.flags !== undefined ? true : undefined
@@ -3598,6 +3677,33 @@ export class Engine extends Emitter<Events> {
     this.settleOne(t)
     this.release()
     return t
+  }
+
+  /**
+   * Change a task's priority level (shepherdr task priority <id> high, the screen's Priority…): the record, the one
+   * place a scheduled task reads it again from, and the log (who, from, to and the reason). The same level again changes
+   * nothing and logs nothing. Critical is first in line as well, so the line is looked at again, as setPriority does; a
+   * level moves no model yet (what a level runs on is Settings' business, and a started agent is left where it is).
+   * `normal` is never written: it takes the key away.
+   */
+  setPriorityLevel(id: string, level: PriorityLevel, o: { by: string; why?: string }): { task: TaskRec; from: PriorityLevel; to: PriorityLevel; changed: boolean } {
+    const t = this.req(id)
+    if (ended(t)) throw new Error(`${t.id} is Done already (${t.closed ? 'nothing to merge' : 'merged'})`)
+    const from = priorityLevelOf(t.priorityLevel)
+    if (from === level) return { task: t, from, to: level, changed: false }
+    const raised = raisedLevelOf(level)
+    if (raised) t.priorityLevel = raised
+    else delete t.priorityLevel
+    if (t.scheduled) {
+      if (raised) t.scheduled.priorityLevel = raised
+      else delete t.scheduled.priorityLevel
+    }
+    const why = oneLine(o.why)
+    t.priorityLog = [...(t.priorityLog ?? []), { at: Date.now(), by: o.by, from, to: level, ...(why ? { why } : {}) }].slice(-PRIORITY_LOG_MAX)
+    this.saveNow()
+    this.settleOne(t)
+    this.release()
+    return { task: t, from, to: level, changed: true }
   }
 
   /**

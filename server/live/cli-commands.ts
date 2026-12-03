@@ -12,9 +12,10 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
+import { firstInLine, PRIORITY_LEVELS, type PriorityLevel } from '../../shared/priority.ts'
 import { placeOrder } from '../../shared/space-order.ts'
 import { type Action, type Alert, doneNewestFirst, type ModelRanking, type Peer, type Place, type RankingQuery, type RestartInfo, ROW_MAX, STATUS_MAX, type TaskRating } from '../../shared/types.ts'
-import { startsWords, whenFrom } from '../../shared/when.ts'
+import { clockWords, startsWords, whenFrom } from '../../shared/when.ts'
 import { parseHosts, refusedHosts } from '../hosts.ts'
 import { has } from '../plugins.ts'
 import { ROOT } from '../root.ts'
@@ -238,6 +239,17 @@ export class CliCommands {
     const name = this.chatName(ctx.chat)
     // added in the turn that answered something you wrote
     return `${name}${ctx.chat.includes('/') ? '' : ' (you asked in chat)'}`
+  }
+
+  /** who a change of priority is logged as, and its task's brief says: the human at a terminal (the web app is the
+   *  human's too), or the space's coordinator */
+  private levelBy(ctx: { chat?: string }) {
+    return ctx.chat ? `${this.chatName(ctx.chat)} coordinator` : 'the human'
+  }
+
+  /** what first in line means for a task, after "is first in line: ": where it starts, and what still holds it */
+  private firstWords(t: TaskRec) {
+    return `it starts at the next free slot, past the machine's load, pressure and spacing (never past its ${this.settings.machine().max ?? 'unlimited'} slots)${t.after?.length ? `, once ${t.after.join(', ')} ${t.after.length === 1 ? 'is' : 'are'} done` : ''}`
   }
 
   /**
@@ -1403,11 +1415,31 @@ export class CliCommands {
       if (p.flags.has('after')) throw new Error('--after needs the tasks it waits for: --after SHE-12,SHE-13')
       const odd = [...Object.keys(p.opts), ...p.flags].filter(
         (f) =>
-          !['brief', 'desc', 'space', 'base', 'pr', 'after', 'at', 'in', 'later', 'priority', 'agent', 'model', 'effort', 'flags', 'reviewer', 'reviewer-model', 'reviewer-effort', 'set'].includes(f),
+          ![
+            'brief',
+            'desc',
+            'space',
+            'base',
+            'pr',
+            'after',
+            'at',
+            'in',
+            'later',
+            'priority',
+            'why',
+            'agent',
+            'model',
+            'effort',
+            'flags',
+            'reviewer',
+            'reviewer-model',
+            'reviewer-effort',
+            'set',
+          ].includes(f),
       )
       if (odd.length)
         throw new Error(
-          `Task add takes no --${odd[0]}: only --desc, --space, --base, --pr, --after, --at, --in, --later, --priority, --set, --agent, --model, --effort, --flags, --reviewer, --reviewer-model and --reviewer-effort`,
+          `Task add takes no --${odd[0]}: only --desc, --space, --base, --pr, --after, --at, --in, --later, --priority, --why, --set, --agent, --model, --effort, --flags, --reviewer, --reviewer-model and --reviewer-effort`,
         )
       // --set key=value: a How tasks work setting for this task, or what --agent, --reviewer and the like set
       const set: Record<string, string> = {}
@@ -1423,6 +1455,10 @@ export class CliCommands {
       if (p.flags.has('pr')) throw new Error('--pr needs a pull request number, or "" to let go')
       const bare = [...p.flags].filter((f) => f !== 'later' && f !== 'priority')[0]
       if (bare) throw new Error(`--${bare} needs a value`)
+      // --priority alone is first in line; --priority=high|critical is the task's priority level, and --why says why
+      const level = one(p, 'priority') === undefined ? undefined : levelArg(one(p, 'priority')!)
+      if (level && ctx.chat?.includes('/')) throw new Error("A task's agent doesn't set priorities: its coordinator or the human does.")
+      if (one(p, 'why') !== undefined && !level) throw new Error('--why goes with --priority=high or --priority=critical: it says why the task has that priority')
       const title = checkTitle(rest[0])
       const named = one(p, 'space')
       if (named && !this.places.byName(named) && !this.places.byKey(named) && !this.places.space(named)) {
@@ -1483,20 +1519,23 @@ export class CliCommands {
         flags,
         set,
         priority: p.flags.has('priority'),
+        level: level ? { level, by: this.levelBy(ctx), why: one(p, 'why') } : undefined,
       })
+      // a task added at a level that is not normal says so at the end of its answer; a normal one's words stay as they were
+      const raised = t.priorityLevel ? ` Its priority is ${t.priorityLevel}${t.priorityLevel === 'critical' ? ', which is first in line as well' : ''}.` : ''
       // one added for a time has no agent yet: nothing of Settings is read until it starts
       if (t.scheduled) {
         const starts = startsWords(t.scheduled.at, Date.now(), this.settings.zone())
         const waits = [t.after?.length ? `${t.after.join(', ')} ${t.after.length === 1 ? 'is' : 'are'} done` : '', 'the machine has room, as for any queued task'].filter(Boolean).join(' and ')
-        return `Added ${t.id}: ${t.title}, ${starts.toLowerCase()}. It has no agent yet: it starts by itself then, once ${waits}, on the Settings as they are then.${p.flags.has('later') ? ` Its agent then reads the brief and waits for a go (shepherdr task tell ${t.id} "go").` : ''}`
+        return `Added ${t.id}: ${t.title}, ${starts.toLowerCase()}. It has no agent yet: it starts by itself then, once ${waits}, on the Settings as they are then.${p.flags.has('later') ? ` Its agent then reads the brief and waits for a go (shepherdr task tell ${t.id} "go").` : ''}${raised}`
       }
       const on = [CLI_NAME[t.agent!.kind] ?? t.agent!.kind, t.agent!.model, t.agent!.effort && `${t.agent!.effort} effort`].filter(Boolean).join(', ')
       if (t.after?.length)
-        return `Added ${t.id}: ${t.title}, queued after ${t.after.join(', ')}. It has no agent, worktree or herdr space while it waits: once ${t.after.length === 1 ? 'that task is' : 'they are all'} done and the machine has room, its agent (${on}) starts on the brief. A message to it (shepherdr task tell ${t.id} …) starts its agent sooner, still queued.`
-      if (p.flags.has('later')) return `Added ${t.id}: ${t.title}, for later. Its agent (${on}) reads the brief now and waits for a go (shepherdr task tell ${t.id} "go").`
+        return `Added ${t.id}: ${t.title}, queued after ${t.after.join(', ')}. It has no agent, worktree or herdr space while it waits: once ${t.after.length === 1 ? 'that task is' : 'they are all'} done and the machine has room, its agent (${on}) starts on the brief. A message to it (shepherdr task tell ${t.id} …) starts its agent sooner, still queued.${raised}`
+      if (p.flags.has('later')) return `Added ${t.id}: ${t.title}, for later. Its agent (${on}) reads the brief now and waits for a go (shepherdr task tell ${t.id} "go").${raised}`
       if (t.held)
-        return `Added ${t.id}: ${t.title}, held: ${t.held.why === 'slots' ? `all ${this.settings.machine().max} slots are taken` : HELD_NAMED.has(t.held.why) ? this.heldWords(t.held.why, t) : 'the machine is busy'} (${this.workingLine()}). It shows as Queued and its agent (${on}) starts by itself when there's room, at its turn in the line (first in line, then each space's place, then oldest first).`
-      return `Added ${t.id}: ${t.title}. Its agent (${on}) starts on the brief now.${after.length ? ' What it would wait for is done already.' : ''}`
+        return `Added ${t.id}: ${t.title}, held: ${t.held.why === 'slots' ? `all ${this.settings.machine().max} slots are taken` : HELD_NAMED.has(t.held.why) ? this.heldWords(t.held.why, t) : 'the machine is busy'} (${this.workingLine()}). It shows as Queued and its agent (${on}) starts by itself when there's room, at its turn in the line (first in line, then each space's place, then oldest first).${raised}`
+      return `Added ${t.id}: ${t.title}. Its agent (${on}) starts on the brief now.${after.length ? ' What it would wait for is done already.' : ''}${raised}`
     }
     if (sub === 'list' || !sub) {
       const pr = one(p, 'space') ? this.projectFor(p, ctx) : null
@@ -1518,6 +1557,7 @@ export class CliCommands {
             archived: t.archived,
             pinned: t.pinned,
             ...(t.scheduled ? { scheduled: t.scheduled } : {}),
+            ...(t.priorityLevel ? { priorityLevel: t.priorityLevel } : {}),
           })),
           null,
           2,
@@ -1543,7 +1583,13 @@ export class CliCommands {
     switch (sub) {
       case 'show': {
         const v = this.engine.view(t)
-        if (p.flags.has('json')) return JSON.stringify(v, null, 2)
+        // its priority level (none: normal) and the log of its changes, oldest first
+        const changes = t.priorityLog ?? []
+        if (p.flags.has('json')) return JSON.stringify({ ...v, ...(changes.length ? { priorityLog: changes } : {}) }, null, 2)
+        const priority = v.priorityLevel ? `Priority: ${v.priorityLevel}${v.priorityLevel === 'critical' ? ' (first in line as well)' : ''}` : undefined
+        const priorityLog = changes.length
+          ? [`Priority log:`, ...changes.map((c) => `  ${clockWords(c.at, Date.now(), this.settings.zone())} · ${c.by} · ${c.from} → ${c.to}${c.why ? ` · ${c.why}` : ''}`)].join('\n')
+          : undefined
         // the rounds its agent counted, the one its coordinator may have added, and the commit the last one reviewed
         const rounds =
           t.reviews === undefined
@@ -1559,6 +1605,8 @@ export class CliCommands {
           `Added: ${v.created}`,
           v.branch ? `Branch: ${v.branch}` : '',
           v.base ? `Merges into: ${v.base}` : '',
+          priority,
+          priorityLog,
           rounds,
           reviewed,
           unreviewed,
@@ -1589,12 +1637,38 @@ export class CliCommands {
       }
       case 'priority': {
         if (ctx.chat?.includes('/')) throw new Error("A task's agent doesn't set priorities: its coordinator or the human does.")
-        const off = /^(off|no|none)$/i.test(rest[1] ?? '')
+        const word = (rest[1] ?? '').toLowerCase()
+        // a level (normal, high, critical): the task's priority, which a coordinator gives a reason for
+        if (PRIORITY_LEVELS.includes(word as PriorityLevel)) {
+          const level = word as PriorityLevel
+          if (p.flags.has('why')) throw new Error('--why needs the reason, in words: --why "its failure blocks three other tasks"')
+          const why = one(p, 'why')
+          if (ctx.chat && !why?.trim()) throw new Error(`Say why: shepherdr task priority ${t.id} ${level} --why "<the reason>". The human sees it in the task and its log.`)
+          const r = this.engine.setPriorityLevel(t.id, level, { by: this.levelBy(ctx), why })
+          if (!r.changed) return `${t.id}'s priority is ${level} already.`
+          this.emit('snapshot')
+          const first = firstInLine(r.task)
+          const tail =
+            level === 'critical'
+              ? ` Critical is first in line as well: ${this.firstWords(t)}.`
+              : r.from === 'critical'
+                ? first
+                  ? ` It stays first in line, as it was marked: shepherdr task priority ${t.id} off puts it back in line by its age.`
+                  : ' It is back in line by its age.'
+                : ''
+          // a priority moves no model yet: a running agent stays on what it runs on, so there is nothing for --now to move
+          const now = p.flags.has('now') ? ' --now has nothing to move yet: a priority changes no model.' : ''
+          return `${t.id}'s priority is ${level} now (it was ${r.from}).${tail}${now}`
+        }
+        if (rest[1] !== undefined && !/^(off|no|none)$/i.test(rest[1]))
+          throw new Error(`shepherdr task priority <id> [off], or shepherdr task priority <id> <${PRIORITY_LEVELS.join('|')}> [--why "<the reason>"]: not "${rest[1]}"`)
+        const off = rest[1] !== undefined
         this.engine.setPriority(t.id, !off)
         this.emit('snapshot')
-        return off
-          ? `${t.id} is back in line by its age.`
-          : `${t.id} is first in line: it starts at the next free slot, past the machine's load, pressure and spacing (never past its ${this.settings.machine().max ?? 'unlimited'} slots)${t.after?.length ? `, once ${t.after.join(', ')} ${t.after.length === 1 ? 'is' : 'are'} done` : ''}.`
+        // a critical task stays first in line: the mark and the level are two things
+        if (off && firstInLine(t))
+          return `${t.id} is no longer marked first in line, but it is critical, which is first in line as well: shepherdr task priority ${t.id} high (or normal) puts it back in line by its age.`
+        return off ? `${t.id} is back in line by its age.` : `${t.id} is first in line: ${this.firstWords(t)}.`
       }
       case 'queue': {
         const refs = p.opts.after ?? []
@@ -1944,12 +2018,20 @@ function rankingTable(ranking: ModelRanking): string {
 /** the weights a ranking used, as the last line of its table says them */
 const WEIGHT_WORDS = (ranking: ModelRanking) => (['delivery', 'quality', 'gate', 'stability', 'efficiency'] as const).map((k) => `${k} ${ranking.weights[k]}`).join(', ')
 
-function taskAddArgs(rest: string[], p: Parsed, space?: string): string[] {
+/** a priority level a command names (task add --priority=high): normal, high or critical, never a guess from another word */
+function levelArg(word: string): PriorityLevel {
+  const level = word.trim().toLowerCase()
+  if (!PRIORITY_LEVELS.includes(level as PriorityLevel)) throw new Error(`--priority=${word} is not a priority: normal, high or critical (--priority alone puts the task first in line)`)
+  return level as PriorityLevel
+}
+
+export function taskAddArgs(rest: string[], p: Parsed, space?: string): string[] {
   return [
     'task',
     'add',
     ...rest,
-    ...Object.entries(p.opts).flatMap(([key, values]) => (key === 'space' && space ? [space] : values).flatMap((value) => [`--${key}`, value])),
+    // --priority is a bare flag, so a level has to travel as --priority=high or the next word would be left over
+    ...Object.entries(p.opts).flatMap(([key, values]) => (key === 'space' && space ? [space] : values).flatMap((value) => (key === 'priority' ? [`--priority=${value}`] : [`--${key}`, value]))),
     ...[...p.flags].map((key) => `--${key}`),
   ]
 }

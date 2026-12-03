@@ -178,6 +178,19 @@
   happens (a start now takes the first backup with room, or waits first in line). Settings' task agent, model or effort changed in Settings can go to the waiting tasks
   the same way, when you answer yes to its question (or `shepherdr set … --apply-waiting`), and so can the reviewer: a
   waiting task's brief names the new one, and its agent hears it at its turn: see [settings](settings.md).
+- **Priority.** Every task has a priority: `normal` (the default), `high` or `critical`. It is not first in line, which
+  is queue order alone (the mark above: `shepherdr task priority <id>`, `--priority` and Start now); a priority is how
+  much rides on the task. The two meet in one place: a `critical` task is first in line as well, with all that first in
+  line means above, and `high` changes no order. A coordinator sets one with
+  `shepherdr task priority <id> <normal|high|critical> --why "<reason>"` (the reason is required from a coordinator, never
+  asked of you), or adds a task with `--priority=high` or `--priority=critical` and `--why`; a bare `--priority` is still
+  first in line and nothing more. A task's own agent never sets one. Marking and priority stay apart: `task priority <id>
+  off` ends the mark and never a level, so a `critical` task stays first in line until its priority is lowered. Each
+  change is logged (when, who, from, to, why; the last 20): `shepherdr task show <id>` prints the priority and its log
+  (`--json` adds `priorityLevel` and `priorityLog`), `shepherdr task list --json` gives `priorityLevel` for the tasks that
+  are not `normal`, and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
+  nothing, so a task from before reads as normal, and so does a level this release does not know. A priority changes no
+  model yet.
 - **The order between spaces.** When tasks of different spaces wait for the machine's room, or for a free reviewer, they
   stand in one queue. The first in line (above) goes first; then the space's `space.priority` (Settings → Models → Limits & usage →
   Spaces, `space.priority`, a whole number set at one space only: 1 first, spaces with no number after all numbered

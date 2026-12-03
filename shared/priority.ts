@@ -1,0 +1,42 @@
+// A task's priority: normal, high or critical (the word the CLI, the screen and the docs use; `priorityLevel` in code,
+// stored records and JSON, never a bare `level`, which already means a Settings scope). The server and the screen read it
+// from here, so they cannot disagree on the levels, on what an unknown value means, or on what puts a task first in line.
+//
+// It sits beside, and apart from, "first in line" (TaskRec.priority, the boolean `shepherdr task priority <id>` sets):
+// that is queue order alone, and the older release kept for rollback reads it as `!!priority`, so it never holds a
+// string. A level is a second, separate key; `critical` implies first in line (firstInLine below).
+
+/** the levels, lowest first; `normal` is what a task without one is */
+export const PRIORITY_LEVELS = ['normal', 'high', 'critical'] as const
+export type PriorityLevel = (typeof PRIORITY_LEVELS)[number]
+
+/** the level a record or a task row carries: `normal` is never written, absence means it */
+export type RaisedLevel = Exclude<PriorityLevel, 'normal'>
+
+/** how many changes of a task's level its log keeps, newest last */
+export const PRIORITY_LOG_MAX = 20
+
+/** one change of a task's level (TaskRec.priorityLog): when, who made it, what it was and became, and the reason given */
+export interface PriorityChange {
+  at: number
+  by: string
+  from: PriorityLevel
+  to: PriorityLevel
+  why?: string
+}
+
+/** the level a record keeps: high or critical, and nothing for normal (it is never written) or for anything unknown */
+export function raisedLevelOf(value: unknown): RaisedLevel | undefined {
+  return value === 'high' || value === 'critical' ? value : undefined
+}
+
+/** the one reader of a stored or typed level: anything it does not know (an older record, a newer release's level, a
+ *  hand-edited file, a wrong type) is `normal` */
+export function priorityLevelOf(value: unknown): PriorityLevel {
+  return raisedLevelOf(value) ?? 'normal'
+}
+
+/** whether a task is first in line to start: marked so (`task priority`, `task add --priority`, Start now), or critical */
+export function firstInLine(t: { priority?: unknown; priorityLevel?: unknown }): boolean {
+  return !!t.priority || priorityLevelOf(t.priorityLevel) === 'critical'
+}

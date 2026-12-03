@@ -24,6 +24,8 @@ const FLAGS = new Set([
   'all',
   'yes',
   'priority',
+  // task priority <id> <level> --now: bare, so the word after it is never taken for its value (it moves nothing yet)
+  'now',
   'apply-waiting',
   'limits',
   'check',
@@ -113,6 +115,7 @@ export const TOPIC = {
 `,
   tasks: `Tasks (coordinators add them; only when the human asks, or on Autopilot)
   shepherdr task add "<title>" --brief "<the brief>" [--space NAME] [--base BRANCH] [--pr N] [--after SHE-12,SHE-13] [--later]
+                                                 [--priority[=high|critical] [--why "<reason>"]]
                                                  [--at "tomorrow 9:00" | --in 6h] [--set KEY=VALUE ...] [--agent CLI]
                                                  [--model ID] [--effort LEVEL] [--flags "..."] [--reviewer CLI]
                                                  [--reviewer-model ID] [--reviewer-effort LEVEL]
@@ -138,6 +141,10 @@ export const TOPIC = {
                                                  Without --pr nothing changes.
                                                  --later: its agent reads the brief and waits for a go (To do); the go
                                                  is a message to it that says so (task tell).
+                                                 --priority alone puts it first in line (task priority, below);
+                                                 --priority=high or --priority=critical gives it that priority level
+                                                 (normal otherwise), and --why says why: it shows in task show and in the
+                                                 brief's Settings block.
                                                  --agent, --model and --effort pick the CLI (claude, codex, pi, …),
                                                  model and effort for this task instead of Settings': only what
                                                  that CLI and model take (shepherdr models), or default.
@@ -213,6 +220,14 @@ export const TOPIC = {
                                                  load, pressure and spacing, within its slots (for a fix of a red main
                                                  or merge gate); off: back in line by its age. task add --priority
                                                  marks a new one so
+  shepherdr task priority <id> <normal|high|critical> [--why "<reason>"]
+                                                 the task's priority level, normal unless set. A coordinator says why
+                                                 (--why is required; the human is never asked), and the change is
+                                                 logged with who made it. Critical is first in line as well; apart
+                                                 from that a level changes nothing yet (no order, no model, no running
+                                                 agent). A task's agent never sets one. task show says the level and
+                                                 its log; task list --json gives priorityLevel for the tasks that are
+                                                 not normal
   shepherdr task park [<id> …] [--yes]           the waiting tasks (queued after others, or held for room) that hold
                                                  an agent and a worktree from before a waiting task got none, and
                                                  which keep theirs (work in them, your words to them, an agent at

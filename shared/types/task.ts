@@ -1,5 +1,6 @@
 // The task view model: a task, its agent, what that agent runs on and what it last reported. shared/types.ts re-exports
 // these, and stays the one file every module imports the view model from (audit 2026-11-18, MAINT-04).
+import type { RaisedLevel } from '../priority.ts'
 import type { Status, TaskRating, UsageTotals } from '../types.ts'
 
 /** What a task's agent last reported of its job (shepherdr status): a status line, how far through it is, the minutes left. */
@@ -99,6 +100,8 @@ export interface Task {
   archived?: number
   /** when it was pinned (ms): it shows in the Pinned group at the top of its lists */
   pinned?: number
+  /** its priority when it is not normal (high or critical); none means normal, which is never written */
+  priorityLevel?: RaisedLevel
   /** the shared browser (the browser plugin), for a task not merged: whether it works on its machine, and if not why */
   browser?: { ready: boolean; hint?: string }
   /** what the human said of its work, once it was merged or closed: Settings → Models → Ranking weighs it (eval-ledger.ts) */
