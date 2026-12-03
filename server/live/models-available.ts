@@ -112,7 +112,8 @@ function modelOfEntry(kind: string, pattern: string, universe: Model[]): { model
  * becomes unavailable in its CLI's list, and its entry goes; an entry that names a model no CLI lists any more goes too.
  * Left alone: provider entries, every cap above 0, space-level entries, an account's models (the list is its CLI's, not an
  * account's), a model of a CLI whose list is not read yet, and a CLI's older models or pi's outside its enabledModels (not
- * part of the list). A CLI whose every model is at 0 is skipped, so a list is never left empty.
+ * part of the list). A CLI whose every model is at 0 is skipped, so a list is never left empty. When this machine's own caps
+ * are all taken out, Everywhere's caps apply here from then on, and the plan says which (`fallback`).
  */
 export function movePlan(f: AvailableInput): AvailableMove {
   const levels = capLevels(f.settings, f.spaces).filter((l): l is typeof l & { level: 'all' | 'machine' } => l.level !== 'space')
@@ -158,7 +159,17 @@ export function movePlan(f: AvailableInput): AvailableMove {
     }
     for (const x of items) entries.push({ pattern: x.entry.pattern, level: x.entry.level, kind, label: x.model.label })
   }
-  return { clis, entries: [...entries, ...gone], skipped, untouched }
+  const all = [...entries, ...gone]
+  // this machine's own caps left empty fall back to Everywhere's: the preview says which then apply here
+  const removed = (level: 'all' | 'machine', pattern: string) => all.some((e) => e.level === level && e.pattern === pattern)
+  const own = (level: 'all' | 'machine') => levels.find((l) => l.level === level)?.entries ?? []
+  const machineEmptied = own('machine').length > 0 && own('machine').every((e) => removed('machine', e.pattern))
+  const fallback = machineEmptied
+    ? own('all')
+        .filter((e) => !removed('all', e.pattern))
+        .map((e) => `${e.pattern}=${e.max}`)
+    : []
+  return { clis, entries: all, skipped, untouched, ...(fallback.length ? { fallback } : {}) }
 }
 
 /**

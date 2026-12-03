@@ -404,6 +404,7 @@ function MoveBlocked({ plan, onClose, onMoved }: { plan: AvailableMove; onClose:
               {c.name}: every model is at 0, so its list is left as it is.
             </li>
           ))}
+          {plan.fallback?.length ? <li className="text-pretty text-need-fg">This machine's own caps are left empty, so Everywhere's apply here from then on: {plan.fallback.join(', ')}.</li> : null}
         </ul>
         <Small className="text-pretty">
           {plan.entries.length} {plan.entries.length === 1 ? 'entry goes' : 'entries go'} in all

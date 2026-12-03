@@ -348,9 +348,26 @@ describe('Move blocked models here: carried out', () => {
   test('a level left with no entry goes back to what the level above gives, as the cap editors do; and a plan with nothing to do writes nothing', () => {
     seed()
     const s = fresh({ machine: { 'models.maxAtOnce': 'claude/claude-haiku-5-5=0' }, everywhere: { 'models.maxAtOnce': 'claude/claude-opus-5-5=4' } })
+    // and the plan says so beforehand: this machine's caps are left empty, and Everywhere's apply here
+    expect(movePlan(input(s)).fallback).toEqual(['claude/claude-opus-5-5=4'])
     expect(applyMove(s, movePlan(input(s)))).toEqual({ ok: true, keys: ['claude.models', 'models.maxAtOnce'] })
     expect(s.pick('models.maxAtOnce', 'machine')).toEqual({ value: 'claude/claude-opus-5-5=4', from: 'all' })
     expect(applyMove(s, movePlan(input(s)))).toEqual({ ok: true, keys: [] })
+  })
+
+  test("the plan names the caps of Everywhere that start to apply only when this machine's own are all taken out", () => {
+    seed()
+    const move = (machine: string, everywhere: string) => movePlan(input(fresh({ machine: { 'models.maxAtOnce': machine }, everywhere: { 'models.maxAtOnce': everywhere } })))
+    // every own entry goes, Everywhere keeps two (one of them a 0 that is its own business: the move takes it out too)
+    expect(move('claude/claude-haiku-5-5=0', 'claude/claude-opus-5-5=4, pi.spark=2').fallback).toEqual(['claude/claude-opus-5-5=4', 'pi.spark=2'])
+    expect(move('claude/claude-haiku-5-5=0', 'claude/claude-fable-5-1=0, claude/claude-opus-5-5=4').fallback).toEqual(['claude/claude-opus-5-5=4'])
+    // this machine keeps a cap of its own: nothing falls back
+    expect(move('claude/claude-haiku-5-5=0, claude/claude-opus-5-5=2', 'pi.spark=2').fallback).toBeUndefined()
+    // Everywhere has nothing left to apply
+    expect(move('claude/claude-haiku-5-5=0', '').fallback).toBeUndefined()
+    expect(move('claude/claude-haiku-5-5=0', 'claude/claude-fable-5-1=0').fallback).toBeUndefined()
+    // this machine sets no caps of its own: it reads Everywhere's already, so nothing changes for it
+    expect(movePlan(input(fresh({ everywhere: { 'models.maxAtOnce': 'claude/claude-haiku-5-5=0, pi.spark=2' } }))).fallback).toBeUndefined()
   })
 
   test('a refused write leaves none of it behind', () => {

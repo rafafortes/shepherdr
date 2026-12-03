@@ -351,6 +351,33 @@ describe.skipIf(!browser)('Move blocked models here', () => {
     }
   })
 
+  test("the preview says when this machine's caps are left empty and Everywhere's apply here from then on", async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await world.act({ type: 'setting', key: 'models.maxAtOnce', value: 'claude/claude-opus-5-5=4', place: 'all' })
+      await set('models.maxAtOnce', 'opencode.opencode/zen-paid=0')
+      const section = await openSection(page)
+      await section.getByRole('button', { name: 'Move blocked models here…' }).click()
+      const dialog = page.getByRole('alertdialog', { name: 'Move blocked models here' })
+      await dialog.getByText("This machine's own caps are left empty, so Everywhere's apply here from then on: claude/claude-opus-5-5=4.").waitFor()
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      // a machine that keeps a cap of its own says nothing of it
+      await set('models.maxAtOnce', 'opencode.opencode/zen-paid=0, claude/claude-haiku-5-5=2')
+      await section.getByRole('button', { name: 'Move blocked models here…' }).click()
+      await dialog.getByText('1 entry goes in all').waitFor()
+      // the page reads the plan again as the setting lands, so a plan read before it may still be on screen for a moment
+      await until(
+        () => dialog.getByText(/own caps are left empty/).count(),
+        (n) => n === 0,
+      )
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+    } finally {
+      await world.act({ type: 'setting', key: 'models.maxAtOnce', value: null, place: 'all' })
+      await set('models.maxAtOnce', null)
+      await page.close()
+    }
+  })
+
   test('the preview names a model that is left out already, and the entries of a CLI whose models are all at 0 stay', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {

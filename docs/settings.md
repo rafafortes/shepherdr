@@ -566,7 +566,8 @@ models).
   comes first, with the counts per CLI (`OpenCode: 37 models become unavailable`), the entries that name a model no CLI
   lists any more, and the entries that go in all. **Move** then leaves those models out of their CLI's list (written at
   this machine, in one write with the cap texts) and takes their 0 out of the level it is at (a level left with no
-  entry goes back to what the level above gives, as the cap editors do). A 0 on a model no CLI lists any more goes too.
+  entry goes back to what the level above gives, as the cap editors do: when that is this machine's own caps, the preview
+  says that Everywhere's caps apply here from then on, and names them). A 0 on a model no CLI lists any more goes too.
   It leaves alone every provider's own entry, every cap above 0, every space's own entries, an account's models, a model
   of a CLI whose list is not read yet, and a CLI's older models. A CLI whose every model is at 0 is skipped, so its list
   is never empty. Nothing moves by itself: it runs only when you press Move, never on load or on an update, and

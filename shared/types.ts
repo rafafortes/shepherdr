@@ -1050,6 +1050,9 @@ export interface AvailableMove {
   skipped: { kind: string; name: string }[]
   /** `=0` entries left alone: a provider's, an account's, a model of a CLI whose list is not read yet, a CLI's older model */
   untouched: number
+  /** this machine's own caps would be left empty, so Everywhere's apply here from then on: those that still stand there
+   *  (pattern=number); none when this machine keeps a cap of its own, or Everywhere has none */
+  fallback?: string[]
 }
 export interface ModelsAvailable {
   /** this machine's place id: where a write of a list goes */
