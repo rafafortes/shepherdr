@@ -521,10 +521,20 @@ inside its cell, so five backups in all four roles never make the table scroll s
 - **Reset to inherited** (in the editor) removes every key of the whole chain the row sets, in one change, so the row reads
   the levels above again.
 - **Make this the default…** (in the editor, for a space or this machine): the chain this level reads is written at
-  Everywhere, and every level that sets exactly that chain of its own is reset, so it follows Everywhere again, all in one
-  write. The preview names the levels that **follow Everywhere from then on**, those that **read the new chain too** (they
-  set none of it, or only some keys), and those that **keep a chain of their own** that differs. Nothing is written until
-  you confirm; a chain Everywhere has already, with no level to reset, is refused with the reason.
+  Everywhere, and the own chain of the levels you choose is removed, so they read it, all in one write. The dialog lists
+  **every level that sets a chain of its own for the role** (this machine, each space, the one you opened it from too), each
+  with a checkbox, **all checked**, and **Select all** / **Select none**. A line per level says what it runs now and what
+  happens: checked, `Runs now: Codex · GPT-6-Sol · high → Codex. Its own chain is removed. Will read Everywhere's chain.`;
+  unchecked, `Keeps its own: …`. The button says what it does (`Make it the default for 7 levels`). Unchecking a level keeps
+  its chain; the levels that set none of it, or only some keys, are named as **reading the new chain too**.
+  A level that is kept can sit between Everywhere and the others: when this machine keeps its own chain, the spaces that
+  were reset read the machine's, not the default, and the dialog says so in the warning colour (`gtm, herdr-projects will read
+  vm-str's chain, not the new default, because vm-str keeps its own.`); and when no level would read Everywhere's chain at all
+  (every level keeps its own, or the machine shadows the rest), it says that plainly instead of leaving it to be found.
+  The preview is the server's plan for the levels checked (the `chain-default` action takes their ids as `reset`, or `all`;
+  with none, as before, only the levels whose own chain is the very one they would read anyway are reset), and Apply
+  writes that same plan from the ids it is given, in one write; the waiting-tasks question follows, for Everywhere and for
+  each level that was reset. A chain Everywhere has already, with no level checked, is refused with the reason.
 - **Replace a model…** (above the table): pick a model that slots set themselves (`Codex · GPT-6-Sol · 3 slots`) and what
   takes its place (agent, model, and effort: each slot's own where the new model takes it, or one level for all). The preview
   lists every slot that changes, as `level · role · position: was → becomes`, and one write changes them all, each at its own

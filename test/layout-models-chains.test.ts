@@ -45,8 +45,6 @@ async function openModels(page: Page, phone = false) {
   await settled(page)
   return settings
 }
-/** a press outside the open editor closes it (Escape would close Settings with it) */
-const closeEditor = (page: Page) => page.getByRole('region', { name: 'Settings' }).getByRole('heading', { name: 'Models', exact: true }).first().click()
 const askedWaiting = (page: Page) => page.getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
 async function answerOnlyNew(page: Page) {
   await askedWaiting(page)
@@ -155,71 +153,6 @@ describe.skipIf(!browser)('chains in the table', () => {
       // the editor carries the mark on the entry's line too
       await gtm.click()
       await page.getByRole('dialog', { name: 'Edit this chain' }).getByText('blocked', { exact: true }).waitFor()
-    } finally {
-      await reset()
-      await page.close()
-    }
-  })
-})
-
-describe.skipIf(!browser)('Make this the default…', () => {
-  test('previews who follows Everywhere and who keeps their own, then writes it once at Everywhere and resets the ones that follow', async () => {
-    await reset()
-    // herdr-projects runs the very chain gtm does; vm-str sets only an effort of its own
-    vm().set('task.agent', 'Codex', { space: 'herdr-projects' })
-    await emit()
-    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
-    try {
-      const settings = await openModels(page)
-      await page.locator('[data-cell="p:vm-str:gtm|task"]').click()
-      const pop = page.getByRole('dialog', { name: 'Edit this chain' })
-      await pop.getByRole('button', { name: 'Make this the default…', exact: true }).click()
-      const dlg = page.getByRole('alertdialog', { name: "Make gtm's Tasks chain the default" })
-      await dlg.getByRole('list', { name: 'The chain' }).waitFor()
-      const text = (await dlg.textContent()) ?? ''
-      expect(await dlg.getByRole('listitem').allTextContents()).toEqual(['Codex · high', 'Codex'])
-      expect(text).toContain('Follow Everywhere from then on, their own copy of this chain removed: gtm, herdr-projects.')
-      expect(text).toContain("Read this chain too, as Everywhere's: vm-str (sets some keys of its own).")
-      // nothing is written by the preview
-      expect(vm().pick('task.agent', 'all').from).toBe('default')
-      await dlg.getByRole('button', { name: 'Make it the default', exact: true }).click()
-      await dlg.waitFor({ state: 'detached' })
-      expect(vm().pick('task.agent', 'all')).toEqual({ value: 'Codex', from: 'all' })
-      expect(vm().pick('task.agent', { space: 'gtm' }).from).toBe('all')
-      expect(vm().pick('task.agent', { space: 'herdr-projects' }).from).toBe('all')
-      // the machine's own effort stays where it was
-      expect(vm().pick('task.effort', 'machine').value).toBe('high')
-      await answerOnlyNew(page)
-      // Everywhere's own cell reads it, strong; and its editor has no "Make this the default"
-      expect(await page.locator('[data-cell="all|task"] [data-step="task.0"]').textContent()).toContain('Codex')
-      await page.locator('[data-cell="all|task"]').click()
-      expect(await page.getByRole('dialog', { name: 'Edit this chain' }).getByRole('button', { name: 'Make this the default…', exact: true }).count()).toBe(0)
-      await closeEditor(page)
-      expect(await settings.getByRole('table', { name: 'Models by level', exact: true }).count()).toBe(1)
-    } finally {
-      await reset()
-      await page.close()
-    }
-  })
-
-  test('a refusal is said in the dialog: nothing to change, and it writes nothing', async () => {
-    await reset()
-    // with this machine's own effort gone, herdr-projects reads Everywhere's chain for every key
-    vm().set('task.effort', null, 'machine')
-    await emit()
-    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
-    try {
-      await openModels(page)
-      // herdr-projects sets nothing: it is folded, and its chain is Everywhere's already
-      await page.getByRole('button', { name: /^1 space follows/ }).click()
-      await page.locator('[data-cell="p:vm-str:herdr-projects|task"]').click()
-      await page.getByRole('dialog', { name: 'Edit this chain' }).getByRole('button', { name: 'Make this the default…', exact: true }).click()
-      const dlg = page.getByRole('alertdialog', { name: "Make herdr-projects's Tasks chain the default" })
-      await dlg.getByRole('status').waitFor()
-      expect(await dlg.getByRole('button', { name: 'Make it the default', exact: true }).isDisabled()).toBe(true)
-      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await dlg.waitFor({ state: 'detached' })
-      expect(vm().pick('task.agent', 'all').from).toBe('default')
     } finally {
       await reset()
       await page.close()

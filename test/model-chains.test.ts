@@ -185,6 +185,146 @@ describe('Make this the default: the chain goes to Everywhere and the levels tha
   })
 })
 
+describe('Make this the default for the levels chosen: their own chain is removed, so they read it', () => {
+  const MACHINE = { ...SAME, 'task.model': 'claude-haiku-5-5', 'task.effort': 'low' }
+  const NEW = { ...SAME, 'task.model': 'claude-opus-5-5', 'task.effort': 'xhigh' }
+  const SIX = ['a', 'b', 'c', 'd', 'e', 'f'].map((key) => ({ key, name: key }))
+  /** the operator's host: this machine sets a chain of its own, five spaces repeat another one, and the source differs from both */
+  const host = () => fresh({ machine: { ...MACHINE }, spaces: { a: { ...NEW }, b: { ...SAME }, c: { ...SAME }, d: { ...SAME }, e: { ...SAME }, f: { ...SAME } } })
+  const MACHINE_ID = `m:${HOST}`
+  const space = (k: string) => `p:${HOST}:${k}`
+  const plan = (s: Settings, reset?: string[] | 'all') => {
+    const r = chainDefault(site(s, SIX), 'task', space('a'), reset)
+    if ('error' in r) throw new Error(r.error)
+    return r
+  }
+  const machine = (s: Settings) => s.chainAt('task', 'machine')
+  const read = (p: ReturnType<typeof plan>, id: string) => p.plan.reads.find((x) => x.id === id)
+
+  test('with nothing chosen it is what it always was: only Everywhere changes while every level keeps a chain that differs, and the plan says nobody reads it', () => {
+    const s = host()
+    const p = plan(s)
+    expect(p.plan.follow).toEqual([])
+    expect(p.plan.keep.map((x) => x.name)).toEqual(['box', 'a', 'b', 'c', 'd', 'e', 'f'])
+    expect(p.plan.change).toEqual([])
+    expect(p.moves.every((m) => m.level === 'all')).toBe(true)
+    // every level that sets a chain is offered, with what it runs now, and none is removed
+    expect(p.plan.own.map((x) => [x.name, x.reset])).toEqual([['box', false], ...SIX.map((x) => [x.name, false])])
+    expect(p.plan.own[0]?.chain).toEqual(['Claude Code · Haiku 5.5 · low', 'Codex · GPT-6-Sol', 'pi'])
+    expect(p.plan.own[1]?.chain).toEqual(['Claude Code · Opus 5.5 · xhigh', 'Codex · GPT-6-Sol', 'pi'])
+    // no level reads Everywhere's chain afterwards: each reads its own
+    expect(p.plan.reads.map((x) => [x.name, x.from])).toEqual([['box', 'own'], ...SIX.map((x) => [x.name, 'own'])])
+    // an empty list of levels is the same as none chosen here, except that it never lets a level follow by itself
+    const none = plan(s, [])
+    expect(none.moves).toEqual(p.moves)
+    expect(none.plan).toEqual(p.plan)
+  })
+
+  test('every level chosen: the machine and each space lose their own chain, the source too, and all of them read the default', () => {
+    const s = host()
+    const p = plan(s, 'all')
+    expect(p.plan.follow.map((x) => x.name)).toEqual(['box', 'a', 'b', 'c', 'd', 'e', 'f'])
+    expect(p.plan.keep).toEqual([])
+    expect(p.plan.own.every((x) => x.reset)).toBe(true)
+    expect(p.plan.reads.every((x) => x.from === 'everywhere')).toBe(true)
+    // each level reads the chain the source had, and the plan says so
+    expect(read(p, MACHINE_ID)?.chain).toEqual(['Claude Code · Opus 5.5 · xhigh', 'Codex · GPT-6-Sol', 'pi'])
+    // the writes name Everywhere's keys and then each level's own, so the question about the waiting tasks reaches every level
+    const writes = p.plan.writes
+    expect(writes[0]).toEqual({ key: 'task.agent', place: 'all' })
+    for (const id of [MACHINE_ID, ...SIX.map((x) => space(x.key))]) expect(writes.some((w) => w.place === id && w.key === 'task.model')).toBe(true)
+    expect(p.plan.writes.filter((w) => w.place === 'all')).toHaveLength(18)
+    // one write, and afterwards no level has a chain of its own
+    expect(s.setMany(p.moves)).toEqual({ ok: true })
+    for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      expect(s.pick('task.model', { space: k }).from).toBe('all')
+      expect(chain(s, 'task', k)).toEqual(chain(s, 'task'))
+    }
+    expect(s.pick('task.model', 'machine').from).toBe('all')
+    expect(machine(s)).toEqual(chain(s, 'task'))
+    expect(chain(s, 'task')[0]).toEqual({ cli: 'Claude Code', model: 'claude-opus-5-5', effort: 'xhigh' })
+  })
+
+  test('the machine kept, the spaces chosen: they read the machine, not the default, and the plan says so', () => {
+    const s = host()
+    const spaces = ['a', 'b', 'c', 'd', 'e', 'f'].map(space)
+    const p = plan(s, spaces)
+    expect(p.plan.follow.map((x) => x.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(p.plan.keep.map((x) => x.name)).toEqual(['box'])
+    expect(read(p, MACHINE_ID)?.from).toBe('own')
+    for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) {
+      expect(read(p, space(k))?.from).toBe('machine')
+      expect(read(p, space(k))?.chain).toEqual(['Claude Code · Haiku 5.5 · low', 'Codex · GPT-6-Sol', 'pi'])
+    }
+    expect(p.plan.reads.some((x) => x.from === 'everywhere')).toBe(false)
+    s.setMany(p.moves)
+    expect(machine(s)[0]?.model).toBe('claude-haiku-5-5')
+    expect(chain(s, 'task', 'b')).toEqual(machine(s))
+    expect(chain(s, 'task')[0]?.model).toBe('claude-opus-5-5')
+  })
+
+  test('some levels chosen: the others keep their own chain, and what the ones reset read is told for each', () => {
+    const s = host()
+    const before = { c: chain(s, 'task', 'c'), machine: machine(s) }
+    const p = plan(s, [MACHINE_ID, space('a'), space('b')])
+    expect(p.plan.follow.map((x) => x.name)).toEqual(['box', 'a', 'b'])
+    expect(p.plan.keep.map((x) => x.name)).toEqual(['c', 'd', 'e', 'f'])
+    expect(p.plan.own.map((x) => x.reset)).toEqual([true, true, true, false, false, false, false])
+    expect(read(p, MACHINE_ID)?.from).toBe('everywhere')
+    expect(read(p, space('c'))?.from).toBe('own')
+    s.setMany(p.moves)
+    expect(chain(s, 'task', 'c')).toEqual(before.c)
+    expect(machine(s)).not.toEqual(before.machine)
+    expect(chain(s, 'task', 'b')).toEqual(chain(s, 'task'))
+    expect(s.pick('task.model', { space: 'c' }).from).toBe('space')
+  })
+
+  test('only the machine chosen: the spaces keep their own and the source stays behind', () => {
+    const s = host()
+    const p = plan(s, [MACHINE_ID])
+    expect(p.plan.follow.map((x) => x.name)).toEqual(['box'])
+    expect(p.plan.keep.map((x) => x.name)).toEqual(['a', 'b', 'c', 'd', 'e', 'f'])
+    expect(p.plan.reads.map((x) => [x.name, x.from])).toEqual([['box', 'everywhere'], ...SIX.map((x) => [x.name, 'own'])])
+  })
+
+  test('a level that sets no chain of its own has nothing to remove, and an unknown one is no level', () => {
+    const s = fresh({ machine: { ...MACHINE }, spaces: { a: { ...NEW } } })
+    const p = plan(s, [space('b'), space('a')])
+    expect(p.plan.follow.map((x) => x.name)).toEqual(['a'])
+    // b sets nothing: it reads the machine's chain before and after
+    expect(read(p, space('b'))?.from).toBe('machine')
+    expect(chainDefault(site(s, SIX), 'task', space('a'), [space('nope')])).toEqual({ error: 'No such level.' })
+    expect(chainDefault(site(s, SIX), 'task', space('a'), ['all'])).toEqual({ error: 'No such level.' })
+  })
+
+  test('a machine that sets only one key has it removed when chosen, and reads the rest from the new default either way', () => {
+    const s = fresh({ machine: { 'task.effort': 'xhigh' }, spaces: { a: { ...SAME }, b: { ...SAME } } })
+    const kept = chainDefault(site(s, SIX.slice(0, 2)), 'task', space('a'), [space('a'), space('b')])
+    if ('error' in kept) throw new Error(kept.error)
+    // the machine keeps its effort and reads the rest from the default, and a and b read the machine's effort
+    expect(kept.plan.change).toEqual([{ id: MACHINE_ID, name: 'box', own: true }])
+    expect(read(kept, MACHINE_ID)?.from).toBe('own')
+    expect(read(kept, space('a'))?.from).toBe('machine')
+    const all = chainDefault(site(s, SIX.slice(0, 2)), 'task', space('a'), 'all')
+    if ('error' in all) throw new Error(all.error)
+    expect(all.plan.follow.map((x) => x.name)).toEqual(['box', 'a', 'b'])
+    s.setMany(all.moves)
+    expect(s.pick('task.effort', 'machine').from).toBe('all')
+    expect(chain(s, 'task', 'b')[0]?.effort).toBe('high')
+  })
+
+  test('the apply plans again from the ids it is given: a level that began to set its own chain meanwhile is left alone', () => {
+    const s = host()
+    const chosen = ['a', 'b'].map(space)
+    const first = plan(s, chosen)
+    s.set('task.model', 'claude-sonnet-5-5', { space: 'g' })
+    const again = chainDefault(site(s, [...SIX, { key: 'g', name: 'g' }]), 'task', space('a'), chosen)
+    if ('error' in again) throw new Error(again.error)
+    expect(again.plan.follow).toEqual(first.plan.follow)
+    expect(again.plan.keep.map((x) => x.name)).toContain('g')
+  })
+})
+
 describe('Replace a model…: the slots that set it take another, each at its own level', () => {
   /** Opus is set in three levels and four slots; one space only inherits it */
   const named = () =>

@@ -87,6 +87,60 @@ describe('Make this the default', () => {
   })
 })
 
+describe('Make this the default, for the levels chosen', () => {
+  test('the machine in between: nothing is read unless it is chosen too; a choice is one write that names every level it resets, and the engine looks again', async () => {
+    const a = await space('mc-pick-a')
+    const b = await space('mc-pick-b')
+    const machine = (await src.act({ type: 'models-matrix' })) as ModelsMatrix
+    const mid = machine.machine.id
+    await setAt('task.agent', 'Claude Code', mid)
+    await setAt('task.model', 'claude-haiku-5-5', mid)
+    for (const [k, v] of Object.entries({ ...SAME, 'task.model': 'claude-opus-5-5' })) for (const sp of [a, b]) await setAt(k, v, sp.place)
+    await setAt('task.model', 'claude-sonnet-5-5', a.place)
+    const released: number[] = []
+    const release = src.engine.release.bind(src.engine)
+    src.engine.release = (() => {
+      released.push(1)
+      return release()
+    }) as never
+    try {
+      // as it always was: Everywhere only, every level keeps its own, and the preview says nobody reads the default
+      const plain = (await src.act({ type: 'chain-default', role: 'task', place: a.place })) as ChainDefaultResult
+      expect(plain.plan?.follow).toEqual([])
+      expect(plain.plan?.reads.filter((x) => [mid, a.place, b.place].includes(x.id)).map((x) => x.from)).toEqual(['own', 'own', 'own'])
+      // every level that sets a chain is offered, and 'all' checks them all: the preview is the plan the apply writes
+      const all = (await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: 'all' })) as ChainDefaultResult
+      expect(all.plan?.own.filter((x) => [mid, a.place, b.place].includes(x.id)).map((x) => [x.name, x.reset])).toEqual([
+        [machine.machine.name, true],
+        [a.name, true],
+        [b.name, true],
+      ])
+      expect(all.plan?.reads.filter((x) => [mid, a.place, b.place].includes(x.id)).map((x) => x.from)).toEqual(['everywhere', 'everywhere', 'everywhere'])
+      expect(src.settings.pick('task.agent', 'all').from).toBe('default')
+      // the machine kept: the spaces reset read its chain, said before the write
+      const spaces = (await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: [a.place, b.place] })) as ChainDefaultResult
+      expect(spaces.plan?.reads.filter((x) => [mid, a.place, b.place].includes(x.id)).map((x) => x.from)).toEqual(['own', 'machine', 'machine'])
+      expect(released).toEqual([])
+      // applied with the ids it was asked about: Everywhere, then each level's own keys, in one write
+      const done = (await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: [mid, b.place], apply: true })) as ChainDefaultResult
+      expect(done.ok).toBe(true)
+      expect(done.plan?.writes.filter((w) => w.place !== 'all').map((w) => w.place)).toContain(mid)
+      expect(done.plan?.writes.filter((w) => w.place !== 'all').map((w) => w.place)).toContain(b.place)
+      expect(src.settings.pick('task.model', 'machine').from).toBe('all')
+      expect(src.settings.pick('task.model', { space: b.name }).from).toBe('all')
+      // the source keeps its own, as it was left out
+      expect(src.settings.pick('task.model', { space: a.name })).toEqual({ value: 'claude-sonnet-5-5', from: 'space' })
+      expect(released.length).toBeGreaterThan(0)
+      // an unknown level is refused with nothing written
+      expect(await src.act({ type: 'chain-default', role: 'task', place: a.place, reset: ['p:nowhere:nope'], apply: true })).toEqual({ ok: false, error: 'No such level.' })
+    } finally {
+      src.engine.release = release
+      for (const k of Object.keys(SAME)) await setAt(k, null, 'all')
+      for (const k of Object.keys(SAME)) for (const place of [mid, a.place, b.place]) await setAt(k, null, place)
+    }
+  })
+})
+
 describe('Replace a model…', () => {
   test('lists the models slots set, previews every slot it changes, then replaces them in one write', async () => {
     const a = await space('mc-replace-a')

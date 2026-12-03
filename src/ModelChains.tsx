@@ -5,8 +5,8 @@
 // two dialogs that write across levels in one save: "Make this the default" and "Replace a model…". chain-view.ts keeps the
 // words and the rules; ModelsPage.tsx writes.
 import clsx from 'clsx'
-import { useEffect, useState, type ReactNode } from 'react'
-import type { ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { ChainDefaultPlan, ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
 import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
@@ -357,22 +357,59 @@ function Levels({ words, list }: { words: string; list: { name: string; own?: tr
   )
 }
 
-/** "Make this the default": the chain a level reads for one role, written at Everywhere in one save, and every level whose
- *  own chain is the very same one reset to follow it. The preview is the server's own plan; Apply writes it */
+/** what a level reads afterwards, in words: Everywhere's chain, the machine's under it, or its own */
+function readsWords(r: ChainDefaultPlan['reads'][number], machine: string): string {
+  return `${r.from === 'everywhere' ? "Everywhere's" : r.from === 'machine' ? `${machine}'s` : 'its own'} chain`
+}
+
+/** "Make this the default": the chain a level reads for one role, written at Everywhere in one save, and the own chain of
+ *  every level that sets one removed, so they all read it: a checkbox per level, all checked, and what each loses and reads
+ *  afterwards. Unchecking a level keeps its chain. The preview is the server's own plan for the levels checked; Apply
+ *  writes that plan */
 export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; role: MatrixRole; title: string; onClose: () => void }) {
   const [res, setRes] = useState<ChainDefaultResult | null>(null)
+  // the levels whose own chain is removed: none known until the first plan names the levels that set one (all of them, checked)
+  const [picked, setPicked] = useState<string[] | null>(null)
+  const [own, setOwn] = useState<ChainDefaultPlan['own']>([])
+  // the plan of the first look is for exactly the levels it then checks: it is not asked for again
+  const known = useRef(false)
+  const [pending, setPending] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
+    if (known.current) {
+      known.current = false
+      return
+    }
     let live = true
-    act({ type: 'chain-default', role, place: row.id })
-      .then((r) => live && setRes(r as ChainDefaultResult))
-      .catch((e: Error) => live && setRes({ ok: false, error: e.message }))
+    // the plan shown stays until the next one arrives, so the dialog does not jump with every checkbox; Apply waits for it
+    setPending(true)
+    act({ type: 'chain-default', role, place: row.id, reset: picked ?? 'all' })
+      .then((r) => {
+        if (!live) return
+        const got = r as ChainDefaultResult
+        setRes(got)
+        setPending(false)
+        if (picked === null && got.plan) {
+          known.current = true
+          setOwn(got.plan.own)
+          setPicked(got.plan.own.filter((x) => x.reset).map((x) => x.id))
+        }
+      })
+      .catch((e: Error) => {
+        if (!live) return
+        setRes({ ok: false, error: e.message })
+        setPending(false)
+      })
     return () => {
       live = false
     }
-  }, [role, row.id])
+  }, [role, row.id, picked])
   const plan = res?.plan
+  const flip = (id: string) => setPicked((p) => ((p ?? []).includes(id) ? (p ?? []).filter((x) => x !== id) : [...(p ?? []), id]))
+  const machine = plan?.reads.find((r) => r.id.startsWith('m:'))?.name ?? 'this machine'
+  const under = plan?.reads.filter((r) => r.from === 'machine') ?? []
+  const nobody = !!plan && !plan.reads.some((r) => r.from === 'everywhere')
   // the same words can name two steps: each is told apart by how many of them came before it
   const seen = new Map<string, number>()
   const steps = (plan?.chain ?? []).map((words) => {
@@ -383,19 +420,20 @@ export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; rol
   const run = async () => {
     setBusy(true)
     setError('')
-    const r = (await act({ type: 'chain-default', role, place: row.id, apply: true }).catch((e: Error) => ({ ok: false, error: e.message }))) as ChainDefaultResult
+    const r = (await act({ type: 'chain-default', role, place: row.id, apply: true, reset: picked ?? 'all' }).catch((e: Error) => ({ ok: false, error: e.message }))) as ChainDefaultResult
     setBusy(false)
     if (!r.ok) return setError(r.error ?? "That didn't go through.")
     onClose()
     void askWaitingMany(r.plan?.writes ?? plan?.writes ?? [])
   }
+  const count = picked?.length ?? 0
   return (
     <Dialog
       title={`Make ${row.name}'s ${title} chain the default`}
       onCancel={onClose}
       buttons={
-        <Primary autoFocus disabled={!plan || busy} onClick={run}>
-          {busy ? 'Writing…' : 'Make it the default'}
+        <Primary autoFocus disabled={!plan || pending || busy} onClick={run}>
+          {busy ? 'Writing…' : count ? `Make it the default for ${count} ${count === 1 ? 'level' : 'levels'}` : 'Make it the default'}
         </Primary>
       }
     >
@@ -410,11 +448,62 @@ export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; rol
                 <li key={x.key}>{x.words}</li>
               ))}
             </ol>
-            <Levels words="Follow Everywhere from then on, their own copy of this chain removed:" list={plan.follow} />
-            <Levels words="Read this chain too, as Everywhere's:" list={plan.change} />
-            <Levels words="Keep a chain of their own that differs:" list={plan.keep} />
           </>
         ) : null}
+        {own.length ? (
+          <fieldset className="flex flex-col gap-1.5" aria-describedby="default-levels-note">
+            <legend className="pb-1 text-pretty" id="default-levels-note">
+              Levels that set a {title} chain of their own. A checked level has it removed and reads the default; unchecked, it keeps its own.
+            </legend>
+            {own.length > 1 ? (
+              <div className="flex gap-3">
+                <button type="button" onClick={() => setPicked(own.map((x) => x.id))} className="press-dim rounded-row font-medium text-accent hover:underline">
+                  Select all
+                </button>
+                <button type="button" onClick={() => setPicked([])} className="press-dim rounded-row font-medium text-accent hover:underline">
+                  Select none
+                </button>
+              </div>
+            ) : null}
+            <ul aria-label="Levels with a chain of their own" className="flex flex-col gap-2">
+              {own.map((o) => {
+                const on = (picked ?? []).includes(o.id)
+                const read = plan?.reads.find((r) => r.id === o.id)
+                // a checked level that reads the machine's chain, not the default, is said in the warning colour
+                const viaMachine = on && read?.from === 'machine'
+                return (
+                  <li key={o.id} data-level={o.id} className="flex flex-col gap-0.5">
+                    <label className="flex min-h-9 items-center gap-2 coarse:min-h-11">
+                      <input type="checkbox" checked={on} onChange={() => flip(o.id)} className="size-4 coarse:size-5" />
+                      <span className="font-medium text-fg">{o.name}</span>
+                    </label>
+                    <span className="pl-6 text-[0.8125rem] text-pretty wrap-anywhere text-fg2">
+                      {on ? 'Runs now' : 'Keeps its own'}: {o.chain.join(' → ') || 'off'}.{on ? ' Its own chain is removed.' : ''}
+                      {read ? (
+                        <span className={viaMachine ? 'text-need-fg' : undefined}>
+                          {' '}
+                          {on ? 'Will read' : 'Reads'} {readsWords(read, machine)}
+                          {viaMachine ? `, not the default: ${machine} keeps its own` : ''}.
+                        </span>
+                      ) : null}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          </fieldset>
+        ) : null}
+        {plan && nobody ? (
+          <p role="alert" className="text-pretty text-need-fg">
+            No level will read this default: every level keeps a chain of its own, so only Everywhere changes. Check the levels that should follow it.
+          </p>
+        ) : null}
+        {plan && under.length ? (
+          <p role="alert" className="text-pretty text-need-fg">
+            {under.map((r) => r.name).join(', ')} will read {machine}'s chain, not the new default, because {machine} keeps its own.
+          </p>
+        ) : null}
+        {plan ? <Levels words="Read this chain too, as Everywhere's:" list={plan.change} /> : null}
         {error ? <Refused text={error} /> : null}
       </div>
     </Dialog>
