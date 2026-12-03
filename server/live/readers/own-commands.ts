@@ -29,6 +29,7 @@ const ALLOWED = [
   'status',
   'review',
   'ask',
+  'advise',
   'plan',
   'pr',
   'checks',

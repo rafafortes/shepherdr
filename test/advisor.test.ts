@@ -2,7 +2,7 @@
 // the advisor on its card) or by itself once it waited (Settings → Agents → Advisor → Answers for you after). A real
 // LiveSource, a herdr socket that isn't there, what an agent is sent caught at the one place it goes, and the advisor's
 // run stubbed at the one place it runs: no CLI is run, and no model is asked anything.
-import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { execSync } from 'node:child_process'
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -656,7 +656,7 @@ describe('a question settled while the advisor reads (SHE-201)', () => {
 // relay, Shepherdr's own news and heartbeat (hidden text it types into the agent, which every CLI logs as an ordinary user
 // message) and the agent's reply (which ends its turn). Each CLI's lines are in its exact format and are read back through its own reader, so
 // the advisor's checks see what they see in a live log.
-type Who = 'user' | 'peer' | 'news' | 'wake' | 'agent'
+type Who = 'user' | 'peer' | 'news' | 'wake' | 'agent' | 'sent'
 const iso = (at: number) => new Date(at).toISOString()
 const LINES: Record<string, (who: Who, text: string, at: number, id: string) => object[]> = {
   claude: (who, text, at, id) => [
@@ -706,15 +706,17 @@ function log(kind: string, key: string) {
   return (who: Who, text: string, at: number) => {
     const id = String(++n)
     const wrote =
-      who === 'news'
-        ? hidden(text, 'news', { task: 'POL-5', event: 'ready' })
-        : who === 'wake'
-          ? hidden(text, 'heartbeat', { reason: 'run now' })
-          : who === 'peer'
-            ? fromAgentLine({ name: 'POL-9 coordinator' }, text)
-            : text
+      who === 'sent'
+        ? text
+        : who === 'news'
+          ? hidden(text, 'news', { task: 'POL-5', event: 'ready' })
+          : who === 'wake'
+            ? hidden(text, 'heartbeat', { reason: 'run now' })
+            : who === 'peer'
+              ? fromAgentLine({ name: 'POL-9 coordinator' }, text)
+              : text
     const got = read.parse(
-      LINES[kind](who === 'news' || who === 'wake' ? 'user' : who, wrote, at, id).map((o, i) => ({ text: JSON.stringify(o), offset: n * 10 + i })),
+      LINES[kind](who === 'news' || who === 'wake' || who === 'sent' ? 'user' : who, wrote, at, id).map((o, i) => ({ text: JSON.stringify(o), offset: n * 10 + i })),
       file,
     )
     events().set(key, [...(events().get(key) ?? []), ...got])
@@ -1298,5 +1300,621 @@ describe('the advisor run itself: one process group for all five CLIs', () => {
         await until(`the ${kind} child holding stdout to be gone`, () => !running(child))
       })
     }
+  })
+})
+
+// shepherdr advise: a space's coordinator consults the advisor itself. The advisor ran only on the human's tap (Ask the
+// advisor on a card) or by itself on a question that waited, so a coordinator the human told "ask the advisor what it
+// recommends" had no way to. The consult is asynchronous: the command returns at once, the advisor runs through the same
+// chain, caps and one-at-a-time lock as any other question, and its answer comes back as a card the human sees and as
+// Shepherdr's hidden news to the coordinator. It is a recommendation: it never answers a card, and a card is never closed
+// by it.
+describe('shepherdr advise: a coordinator consults the advisor itself', () => {
+  const OPENCODE = 'opencode-go/deepseek-v4.1-flash'
+  const KEYO = `pi.${OPENCODE}`
+  const CODEX = keyOf('codex')
+  const BY = `pi (${OPENCODE})`
+  const STORE = {
+    kind: 'choice' as const,
+    title: 'Which store for the outbox?',
+    choices: [{ label: 'SQLite', description: 'a file' }, { label: 'Postgres' }],
+  }
+  const ASKED = 'The advisor is asked; its answer comes to you as news and shows in your chat.'
+  const soon = async (f: () => boolean, ms = 5000) => {
+    const end = performance.now() + ms
+    while (!f()) {
+      if (performance.now() > end) throw new Error('timed out waiting for the consult')
+      await Bun.sleep(10)
+    }
+  }
+  /** what the coordinator was told as Shepherdr's hidden news of the advisor */
+  const news = (key: string) => to(key).filter((t) => t.startsWith('<shepherdr><news event="advice">'))
+  const consults = (key: string) => src.advices.consults(key)
+  /** the consult a coordinator ran, ended */
+  async function consult(w: World, q: Parameters<typeof src.consult>[1], note?: string) {
+    const r = src.consult(w.coord, q, note)
+    await r.done
+    return r
+  }
+  /** a coordinator's agent of one CLI, as a launch records it */
+  const coordinator = (w: World, kind: string) => {
+    src.agents.records[w.coord] = { key: w.coord, name: `shep-${w.p.name}`, kind, cwd: w.dir, workspace: w.p.name, logs: [], started: Date.now() } as never
+  }
+  const capped = (text: string) => expect(src.settings.set('models.maxAtOnce', text, 'machine').ok).toBe(true)
+  beforeEach(() => {
+    ;(src.engine as unknown as { leased: Map<string, unknown> }).leased.clear()
+  })
+
+  describe('the command', () => {
+    /** consult() stands in: what the words came to, and what it was told */
+    let got: { chat: string; q: unknown; note?: string }[] = []
+    beforeEach(() => {
+      got = []
+      src.consult = ((chat: string, q: unknown, note?: string) => {
+        got.push({ chat, q, note })
+        return { text: 'Stub.' }
+      }) as never
+    })
+    afterEach(() => {
+      delete (src as { consult?: unknown }).consult
+    })
+    const run = (...args: string[]) => src.cli(['advise', ...args], { chat: placeId.space('some-space') })
+
+    test('a question in words, its unquoted words one question', async () => {
+      expect(await run('Should I keep the old endpoint?')).toEqual({ out: 'Stub.\n', code: 0 })
+      expect(got).toEqual([{ chat: placeId.space('some-space'), q: { kind: 'words', title: 'Should I keep the old endpoint?' }, note: undefined }])
+      await run('Should', 'I', 'keep', 'it?')
+      expect(got.at(-1)?.q).toEqual({ kind: 'words', title: 'Should I keep it?' })
+    })
+
+    test('choices as ask takes them: their lines (the whole line, an = inside it too), multi, other and the human’s note', async () => {
+      await run('Which store?', '--choice', 'SQLite', '--choice', 'Postgres', '--desc', 'SQLite=a file', '--desc', 'Postgres=a server, x=1 ok')
+      expect(got.at(-1)).toEqual({
+        chat: placeId.space('some-space'),
+        q: {
+          kind: 'choice',
+          title: 'Which store?',
+          choices: [
+            { label: 'SQLite', description: 'a file' },
+            { label: 'Postgres', description: 'a server, x=1 ok' },
+          ],
+        },
+        note: undefined,
+      })
+      await run('Which stores?', '--choice', 'A', '--choice', 'B', '--choice', 'C', '--multi', '--other', '--note', '  It has to be shared with billing.  ')
+      expect(got.at(-1)).toEqual({
+        chat: placeId.space('some-space'),
+        q: { kind: 'choice', title: 'Which stores?', choices: [{ label: 'A' }, { label: 'B' }, { label: 'C' }], multi: true, other: true },
+        note: 'It has to be shared with billing.',
+      })
+      // a note of blanks is no note
+      await run('Q?', '--note', '   ')
+      expect(got.at(-1)?.note).toBeUndefined()
+    })
+
+    test('what it refuses to take: no question, one choice, options with no choice, a note with no words', async () => {
+      const bad = async (words: string[], said: string) => {
+        const r = await run(...words)
+        expect(r.code).toBe(1)
+        expect(r.out).toContain(said)
+      }
+      await bad([], 'shepherdr advise "<question>"')
+      await bad(['Which?', '--choice', 'Only one'], 'at least two')
+      await bad(['Which?', '--multi'], 'go with --choice')
+      await bad(['Which?', '--other'], 'go with --choice')
+      await bad(['Which?', '--desc', 'A=b'], 'go with --choice')
+      await bad(['Which?', '--note'], '--note needs')
+      expect(got).toEqual([])
+    })
+
+    test('ask still takes the same lines, now the whole of one with an = in it', async () => {
+      delete (src as { consult?: unknown }).consult
+      const w = await world('adv-consult-ask')
+      try {
+        await src.cli(['ask', 'Which store?', '--choice', 'SQLite', '--choice', 'Postgres', '--desc', 'Postgres=a server, x=1 ok'], { chat: w.coord })
+        const q = src.chats.chat(w.coord).messages.find((m) => m.question?.title === 'Which store?')?.question
+        expect(q?.choices).toEqual([{ label: 'SQLite' }, { label: 'Postgres', description: 'a server, x=1 ok' }])
+      } finally {
+        w.done()
+      }
+    })
+  })
+
+  describe('who may run it', () => {
+    test('only a space’s coordinator: not a task’s agent or reviewer, whichever CLI it runs, nor you at a terminal, nor a chat of no coordinator', async () => {
+      const w = await world('adv-consult-refuse')
+      try {
+        for (const kind of ASKERS) {
+          src.agents.records[w.key].kind = kind
+          const r = await src.cli(['advise', 'Which?'], { chat: w.key })
+          expect(r).toEqual({ out: "A task's agent doesn't consult the advisor: only a space's coordinator does, when the human asks for its view or to bring them a decision.\n", code: 1 })
+        }
+        expect((await src.cli(['advise', 'Which?'], { chat: `${w.id}/Reviewer` })).code).toBe(1)
+        expect(await src.cli(['advise', 'Which?'], {})).toEqual({ out: "shepherdr advise works from a space's coordinator Shepherdr started\n", code: 1 })
+        expect(await src.cli(['advise', 'Which?'], { chat: placeId.space('no-such-space') })).toEqual({ out: "Only a space's coordinator consults the advisor.\n", code: 1 })
+        expect(runs).toEqual([])
+        expect(consults(w.coord)).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+
+    test('where the space has no advisor, it says where to set one and asks nothing', async () => {
+      const w = await world('adv-consult-none')
+      try {
+        src.settings.set('advisor.agent', 'off', { space: w.p.name })
+        const r = await src.cli(['advise', 'Which?'], { chat: w.coord })
+        expect(r.code).toBe(1)
+        expect(r.out).toBe('No advisor is set for adv-consult-none: the human sets one in Settings → Agents → Advisor (advisor.agent), for this space, this machine or Everywhere.\n')
+        expect(runs).toEqual([])
+        expect(consults(w.coord)).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+
+    test('where no CLI of the advisor’s chain can run here, it says so instead of waiting for ever', async () => {
+      const w = await world('adv-consult-absent')
+      try {
+        src.engine.installed = () => false
+        const r = await src.cli(['advise', 'Which?'], { chat: w.coord })
+        expect(r.code).toBe(1)
+        expect(r.out).toBe("The advisor of adv-consult-absent can't run on this machine: none of its CLIs is installed (Settings → Agents → Advisor).\n")
+        expect(consults(w.coord)).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+  })
+
+  describe('the answer', () => {
+    test('from the command to the chat: it returns at once, the advisor reads the space’s folder, and its pick comes as a card and as news', async () => {
+      const w = await world('adv-consult-cli')
+      try {
+        const t0 = Date.now()
+        const say = log('claude', w.coord)
+        say('user', 'Ask the advisor what it recommends for the outbox store.', t0 - 3000)
+        say('agent', 'Which store for the outbox: SQLite or Postgres?', t0 - 2000)
+        let finish!: (r: { ok: boolean; out: string }) => void
+        src.runAdvisor = (async (h: { kind: string; model?: string }, prompt: string, cwd: string) => {
+          runs.push({ kind: h.kind, model: h.model, prompt, cwd })
+          return new Promise((resolve) => {
+            finish = resolve
+          })
+        }) as never
+        const r = await src.cli(['advise', 'Which store for the outbox?', '--choice', 'SQLite', '--choice', 'Postgres', '--desc', 'SQLite=a file', '--note', 'It has to be shared with billing.'], {
+          chat: w.coord,
+        })
+        // at once, with the run begun and not ended: nothing is said to anybody yet
+        expect(r.code).toBe(0)
+        expect(r.out).toContain(ASKED)
+        expect(runs.map((x) => [x.kind, x.model, x.cwd])).toEqual([['pi', OPENCODE, w.dir]])
+        expect(consults(w.coord)).toMatchObject([{ state: 'asking' }])
+        expect(cards(w.coord)).toEqual([])
+        expect(to(w.coord)).toEqual([])
+        // the prompt: whose question, no task brief, the coordinator's own chat, the options, the human's note
+        const prompt = runs[0].prompt
+        expect(prompt).toContain(`the coordinator of ${src.places.nameOf(w.coord)} asks for your recommendation on the question below`)
+        expect(prompt).not.toContain('is waiting for')
+        expect(prompt).not.toContain('The brief:')
+        expect(prompt).toContain('Human: Ask the advisor what it recommends for the outbox store.')
+        expect(prompt).toContain('1. SQLite — a file\n2. Postgres')
+        expect(prompt).toContain('with this note for you; where it and your own reading differ, the note wins:\nIt has to be shared with billing.')
+        finish(json({ decide: 'advisor', choice: 2, why: 'Billing already runs Postgres.', sure: true }))
+        await soon(() => news(w.coord).length === 1)
+        // the human's card, and the same words for the coordinator, said to be a recommendation
+        expect(cards(w.coord)).toEqual([`The advisor recommends: “Postgres”. Billing already runs Postgres. (${BY})`])
+        const told = news(w.coord)[0]
+        expect(told).toContain('“Which store for the outbox?”')
+        expect(told).toContain(`It recommends “Postgres”. Billing already runs Postgres. (${BY}).`)
+        expect(told).toContain('This is a recommendation, not the human’s decision: the human decides, unless they told you to follow the advisor.')
+        expect(stripHidden(told)).toBe('')
+        expect(consults(w.coord)).toMatchObject([{ state: 'sent', chat: w.coord, advice: { choice: 1, by: BY }, consult: { question: { kind: 'choice' }, note: 'It has to be shared with billing.' } }])
+        expect(consults(w.coord)[0].question).toMatch(/^consult:[0-9a-f]{8}$/)
+        // it is an advisor run like the others: it counts in the model's row (Settings → Models → Ranking), and alerts nobody
+        expect(src.advices.countOf(w.coord)).toBe(1)
+        expect(alerts).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+
+    test('a question in words gets its words; several picks get their labels; its own words stand where a choice takes them', async () => {
+      const w = await world('adv-consult-shapes')
+      try {
+        replies = [json({ decide: 'advisor', reply: 'Keep it for one more release and mark it deprecated.', why: 'Clients still call it.', sure: true })]
+        await consult(w, { kind: 'words', title: 'Keep the old endpoint, or remove it now?' })
+        expect(cards(w.coord).at(-1)).toBe(`The advisor recommends: “Keep it for one more release and mark it deprecated.”. Clients still call it. (${BY})`)
+        expect(news(w.coord).at(-1)).toContain('“Keep the old endpoint, or remove it now?”')
+        expect(news(w.coord).at(-1)).toContain('It recommends “Keep it for one more release and mark it deprecated.”.')
+        replies = [json({ decide: 'advisor', choices: [1, 3], why: 'Both are cheap.', sure: true })]
+        await consult(w, { kind: 'choice', title: 'Which checks?', choices: [{ label: 'Lint' }, { label: 'Types' }, { label: 'E2E' }], multi: true })
+        expect(cards(w.coord).at(-1)).toBe(`The advisor recommends: “Lint, E2E”. Both are cheap. (${BY})`)
+        replies = [json({ decide: 'advisor', other: 'Record Aldo now; keep Marisa open.', why: 'Only one is proven.', sure: true })]
+        await consult(w, { kind: 'choice', title: 'What do I record?', choices: [{ label: 'Both' }, { label: 'Neither' }], other: true })
+        expect(cards(w.coord).at(-1)).toBe(`The advisor recommends: “Record Aldo now; keep Marisa open.”. Only one is proven. (${BY})`)
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['sent', 'sent', 'sent'])
+        // no reason given: no blank in the card
+        replies = [json({ decide: 'advisor', choice: 1, sure: true })]
+        await consult(w, STORE)
+        expect(cards(w.coord).at(-1)).toBe(`The advisor recommends: “SQLite”. (${BY})`)
+      } finally {
+        w.done()
+      }
+    })
+
+    test('unsure, or the human’s to decide: no recommendation, the card and the news say so, and nothing is decided', async () => {
+      const w = await world('adv-consult-human')
+      try {
+        replies = [json({ decide: 'advisor', choice: 1, why: 'It depends on a number I cannot see.', sure: false })]
+        await consult(w, STORE)
+        expect(cards(w.coord).at(-1)).toBe(`The advisor leaves this to you: It depends on a number I cannot see. (${BY}).`)
+        expect(news(w.coord)[0]).toContain(`It leaves this to the human: It depends on a number I cannot see. (${BY}). It gives no recommendation.`)
+        expect(news(w.coord)[0]).toContain('the human decides')
+        replies = [json({ decide: 'human', why: 'It deletes a branch.', sure: true })]
+        await consult(w, { kind: 'words', title: 'Delete the stale branch?' })
+        expect(cards(w.coord).at(-1)).toBe(`The advisor leaves this to you: It deletes a branch. (${BY}).`)
+        expect(consults(w.coord).map((r) => [r.state, r.advice?.human])).toEqual([
+          ['human', 'It depends on a number I cannot see.'],
+          ['human', 'It deletes a branch.'],
+        ])
+      } finally {
+        w.done()
+      }
+    })
+
+    test('a run that gives no answer: its backup answers; with none left the human and the coordinator hear it could not', async () => {
+      const w = await world('adv-consult-failed')
+      try {
+        // the primary can't answer: its backup does
+        replies = [{ ok: false, out: '402 Insufficient account funds' }, json({ decide: 'advisor', choice: 2, why: 'B fits.', sure: true })]
+        await consult(w, STORE)
+        expect(runs.map((r) => r.kind)).toEqual(['pi', 'codex'])
+        expect(cards(w.coord).at(-1)).toContain('The advisor recommends: “Postgres”. B fits. (Codex')
+        expect(consults(w.coord)).toMatchObject([{ state: 'sent' }])
+        // neither does
+        runs.length = 0
+        replies = [
+          { ok: false, out: '402 Insufficient account funds' },
+          { ok: true, out: 'I looked at it.\n{"decide":"advisor","choice":9,"why":"neither","sure":true}' },
+        ]
+        await consult(w, STORE)
+        expect(runs.map((r) => r.kind)).toEqual(['pi', 'codex'])
+        expect(cards(w.coord).at(-1)).toContain('The advisor could not answer: I looked at it.')
+        expect(news(w.coord).at(-1)).toContain('It could not answer: I looked at it.')
+        expect(news(w.coord).at(-1)).toContain('Tell the human')
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['sent', 'failed'])
+        // nothing it said at all
+        replies = []
+        await consult(w, STORE)
+        expect(cards(w.coord).at(-1)).toBe('The advisor could not answer: nothing to say')
+      } finally {
+        w.done()
+      }
+    })
+
+    test('a run that throws gives its slot back, and the next harness of the chain answers', async () => {
+      const w = await world('adv-consult-throw')
+      try {
+        capped(`${KEYO}=1`)
+        src.runAdvisor = (async (h: { kind: string; model?: string }, prompt: string, cwd: string) => {
+          runs.push({ kind: h.kind, model: h.model, prompt, cwd })
+          if (h.kind === 'pi') throw new Error('spawn exploded')
+          return json({ decide: 'advisor', choice: 1, why: 'A.', sure: true })
+        }) as never
+        await consult(w, STORE)
+        expect(runs.map((r) => r.kind)).toEqual(['pi', 'codex'])
+        expect(src.engine.runs().filter((r) => r.role === 'advisor')).toEqual([])
+        expect(consults(w.coord)[0].state).toBe('sent')
+      } finally {
+        capped('off')
+        w.done()
+      }
+    })
+  })
+
+  describe('it answers nothing, and closes nothing', () => {
+    test('a card still open in the coordinator’s chat, and one in a task’s, stay as they were: the consult never sends an answer', async () => {
+      const w = await world('adv-consult-open')
+      try {
+        card(w.coord, 'ask:open1', 'Queue the audit now or tonight?', ['Now', 'Tonight'])
+        card(w.key, 'ask:open2', 'Which cache?', ['Memory', 'Disk'])
+        replies = [json({ decide: 'advisor', choice: 1, why: 'Now.', sure: true })]
+        await consult(w, { kind: 'choice', title: 'Queue the audit now or tonight?', choices: [{ label: 'Now' }, { label: 'Tonight' }] })
+        for (const [key, id] of [
+          [w.coord, 'ask:open1'],
+          [w.key, 'ask:open2'],
+        ]) {
+          expect(src.chats.log(key).answers[id]).toBeUndefined()
+          expect(src.advices.get(key, id)).toBeUndefined()
+          expect(src.chats.openCardsQuick(key).map((m) => m.question.id)).toEqual([id])
+        }
+        // the only thing sent to anybody is the news to the coordinator
+        expect(sent.map((s) => s.key)).toEqual([w.coord])
+        expect(news(w.coord)).toHaveLength(1)
+        expect(sent.filter((s) => s.text.includes('from="The advisor"'))).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+
+    for (const kind of ASKERS) {
+      test(`${kind}: its log tells the news, which starts a turn of its own and closes nothing, from the human’s words, which close a card`, async () => {
+        const w = await world(`adv-consult-log-${kind}`)
+        try {
+          coordinator(w, kind)
+          const t0 = Date.now()
+          const say = log(kind, w.coord)
+          say('user', 'Pick a store for the outbox.', t0 - 2000)
+          card(w.coord, 'ask:cd1', 'Which store for the outbox?', ['SQLite', 'Postgres'], 'Form', t0)
+          say('agent', 'Which store should it be? See the card.', t0 + 500)
+          replies = [json({ decide: 'advisor', choice: 2, why: 'Billing already runs Postgres.', sure: true })]
+          await consult(w, STORE)
+          expect(news(w.coord)).toHaveLength(1)
+          // what this CLI logs for it: a user line in Shepherdr's tag, which begins a turn and is no word of the human's
+          const read = say('sent', news(w.coord)[0], t0 + 1000)
+          expect(read.filter((e) => e.kind === 'turn-start')).toHaveLength(1)
+          expect(read.filter((e) => e.kind === 'user').map((e) => (e.kind === 'user' ? stripHidden(e.text) : 'not a user line'))).toEqual([''])
+          say('agent', 'The advisor recommends Postgres: billing already runs it. Shall I go with it?', t0 + 2000)
+          // the card it was asked beside waits on, as before: the consult is no answer and no move-on
+          expect(src.chats.closedSince(w.coord, t0)).toBe(false)
+          expect(src.chats.openCardsQuick(w.coord).map((m) => m.question.id)).toEqual(['ask:cd1'])
+          expect(src.chats.log(w.coord).answers['ask:cd1']).toBeUndefined()
+          expect(src.advices.get(w.coord, 'ask:cd1')).toBeUndefined()
+          expect(
+            src
+              .chat(w.coord)
+              ?.messages.filter((m) => m.who === 'you')
+              .map((m) => m.text),
+          ).toEqual(['Pick a store for the outbox.'])
+          expect(cards(w.coord)).toEqual([`The advisor recommends: “Postgres”. Billing already runs Postgres. (${BY})`])
+          // the human's own words do close it
+          say('user', 'Postgres, then.', t0 + 5000)
+          expect(src.chats.closedSince(w.coord, t0)).toBe(true)
+          expect(src.chats.openCardsQuick(w.coord)).toEqual([])
+        } finally {
+          w.done()
+        }
+      })
+
+      test(`${kind}: the human's words closed the card it was about, and the coordinator can still consult the advisor on it`, async () => {
+        const w = await world(`adv-consult-closed-${kind}`)
+        try {
+          coordinator(w, kind)
+          const t0 = Date.now()
+          const say = log(kind, w.coord)
+          say('user', 'Pick a store for the outbox.', t0 - 2000)
+          card(w.coord, 'ask:cd2', 'Which store for the outbox?', ['SQLite', 'Postgres'], 'Form', t0)
+          say('agent', 'Which store should it be? See the card.', t0 + 500)
+          // "Ask the advisor what it recommends": those words close the card, and with it the Ask the advisor button
+          say('user', 'Ask the advisor what it recommends.', t0 + 1000)
+          expect(src.chats.openCardsQuick(w.coord)).toEqual([])
+          expect(await src.act({ type: 'advise', chat: w.coord, question: 'ask:cd2' })).toMatchObject({ ok: false })
+          // the command needs no card
+          replies = [json({ decide: 'advisor', choice: 1, why: 'A file is enough.', sure: true })]
+          const r = await src.cli(['advise', 'Which store for the outbox?', '--choice', 'SQLite', '--choice', 'Postgres'], { chat: w.coord })
+          expect(r.code).toBe(0)
+          await soon(() => news(w.coord).length === 1)
+          expect(runs[0].prompt).toContain('Human: Ask the advisor what it recommends.')
+          expect(cards(w.coord).at(-1)).toBe(`The advisor recommends: “SQLite”. A file is enough. (${BY})`)
+        } finally {
+          w.done()
+        }
+      })
+    }
+
+    for (const kind of ASKERS) {
+      test(`${kind} as the advisor: the consult runs on it, and it is a CLI that runs read only`, async () => {
+        const w = await world(`adv-consult-as-${kind}`)
+        try {
+          for (const [k, v] of [
+            ['advisor.model', null],
+            ['advisor.fallback', 'off'],
+            ['advisor.agent', kind],
+          ] as [string, string | null][])
+            expect(src.settings.set(k, v, { space: w.p.name }).ok).toBe(true)
+          replies = [json({ decide: 'advisor', choice: 2, why: 'B.', sure: true })]
+          await consult(w, STORE)
+          expect(runs.map((r) => r.kind)).toEqual([kind])
+          expect(adviceArgs({ kind }, runs[0].prompt)?.cmd[0]).toBe(kind)
+          expect(cards(w.coord).at(-1)).toContain('The advisor recommends: “Postgres”. B.')
+          expect(news(w.coord)).toHaveLength(1)
+        } finally {
+          w.done()
+        }
+      })
+    }
+  })
+
+  describe('one at a time, on the caps', () => {
+    test('every harness full: it waits and its card names each one; a slot frees and it is asked then, once', async () => {
+      const w = await world('adv-consult-wait')
+      try {
+        capped(`${KEYO}=1, ${CODEX}=1`)
+        src.engine.lease('busy-a', 'advisor', KEYO, w.p.name)
+        src.engine.lease('busy-b', 'advisor', CODEX, w.p.name)
+        const r = await consult(w, STORE)
+        expect(r.text).toContain(ASKED)
+        expect(runs).toEqual([])
+        expect(consults(w.coord)).toMatchObject([{ state: 'waiting', consult: { question: { title: STORE.title } } }])
+        expect(cards(w.coord).at(-1)).toBe(`The advisor waits: pi · ${OPENCODE} (1 of 1 at once), Codex (default) (1 of 1 at once)`)
+        expect(news(w.coord)).toEqual([])
+        // Settings → Models → Queue lists it with the questions that wait for a harness
+        const view = (await src.act({ type: 'queue-view' })) as { waiting: { advisor: { chat: string; words: string }[] } }
+        expect(view.waiting.advisor).toEqual([{ chat: w.coord, words: `the coordinator of ${src.places.nameOf(w.coord)} asks: ${STORE.title}` }])
+        // nothing frees, nothing runs
+        await src.retryAdvice()
+        expect(runs).toEqual([])
+        // the primary's slot frees: it is asked now, as it would have been, and told so on its card
+        src.engine.unlease('busy-a')
+        replies = [json({ decide: 'advisor', choice: 1, why: 'Simple.', sure: true })]
+        await src.retryAdvice()
+        expect(runs.map((x) => x.kind)).toEqual(['pi'])
+        expect(cards(w.coord)).toEqual([`The advisor is asking ${BY} now.`, `The advisor recommends: “SQLite”. Simple. (${BY})`])
+        expect(news(w.coord)).toHaveLength(1)
+        expect(consults(w.coord)).toMatchObject([{ state: 'sent' }])
+        expect(src.advices.waiting()).toEqual([])
+        await src.retryAdvice()
+        expect(runs).toHaveLength(1)
+        src.engine.unlease('busy-b')
+      } finally {
+        capped('off')
+        w.done()
+      }
+    })
+
+    test('every model blocked by the limits (0 allowed): it is not asked, and its card says the limits block it', async () => {
+      const w = await world('adv-consult-blocked')
+      try {
+        capped(`opencode-go=0, ${CODEX}=0`)
+        await consult(w, STORE)
+        expect(runs).toEqual([])
+        expect(consults(w.coord)).toMatchObject([{ state: 'waiting' }])
+        expect(cards(w.coord).at(-1)).toBe('The advisor is blocked by the limits: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Models → Limits & usage.')
+        expect(news(w.coord)).toEqual([])
+      } finally {
+        capped('off')
+        w.done()
+      }
+    })
+
+    test('a harness that gave no answer is not run again while it waits: the one left with room answers it', async () => {
+      const w = await world('adv-consult-tried')
+      try {
+        capped(`${CODEX}=1`)
+        src.engine.lease('busy-c', 'advisor', CODEX, w.p.name)
+        // the primary runs and gives nothing; its backup is full
+        replies = [{ ok: false, out: 'Not logged in' }]
+        await consult(w, STORE)
+        expect(runs.map((r) => r.kind)).toEqual(['pi'])
+        expect(consults(w.coord)).toMatchObject([{ state: 'waiting', tried: [0] }])
+        src.engine.unlease('busy-c')
+        replies = [json({ decide: 'advisor', choice: 2, why: 'B.', sure: true })]
+        await src.retryAdvice()
+        expect(runs.map((r) => r.kind)).toEqual(['pi', 'codex'])
+        expect(consults(w.coord)).toMatchObject([{ state: 'sent' }])
+      } finally {
+        capped('off')
+        w.done()
+      }
+    })
+
+    test('while it waits, the advisor turned off, or every harness left tried, or its space gone: it is over, and the coordinator is told where it can be', async () => {
+      const w = await world('adv-consult-over')
+      try {
+        capped(`${KEYO}=1, ${CODEX}=1`)
+        src.engine.lease('busy-d', 'advisor', KEYO, w.p.name)
+        src.engine.lease('busy-e', 'advisor', CODEX, w.p.name)
+        // the advisor is turned off meanwhile
+        await consult(w, STORE)
+        expect(consults(w.coord)[0].state).toBe('waiting')
+        src.settings.set('advisor.agent', 'off', { space: w.p.name })
+        await src.retryAdvice()
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['failed'])
+        expect(cards(w.coord).at(-1)).toBe('The advisor could not answer: it is no longer set for this space.')
+        expect(news(w.coord)).toHaveLength(1)
+        expect(news(w.coord)[0]).toContain('It could not answer: it is no longer set for this space.')
+        // every harness left was tried: nothing is left to ask
+        src.settings.set('advisor.agent', 'pi', { space: w.p.name })
+        src.engine.unlease('busy-d')
+        replies = [{ ok: false, out: 'Not logged in' }]
+        await consult(w, STORE)
+        expect(consults(w.coord).at(-1)).toMatchObject({ state: 'waiting', tried: [0] })
+        src.settings.set('advisor.fallback', 'off', { space: w.p.name })
+        await src.retryAdvice()
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['failed', 'failed'])
+        expect(cards(w.coord).at(-1)).toBe('The advisor could not answer: no model of its chain is left to ask.')
+        expect(news(w.coord)).toHaveLength(2)
+        // its space is removed meanwhile: there is nobody to tell
+        src.settings.set('advisor.fallback', 'Codex', { space: w.p.name })
+        await consult(w, STORE)
+        expect(consults(w.coord).at(-1)).toMatchObject({ state: 'waiting' })
+        const before = sent.length
+        src.places.remove(w.p.name)
+        await src.retryAdvice()
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['failed', 'failed', 'failed'])
+        expect(sent).toHaveLength(before)
+        src.engine.unlease('busy-e')
+      } finally {
+        capped('off')
+        w.done()
+      }
+    })
+
+    test('while another question is advised it waits its turn, and goes on when that run ends', async () => {
+      const w = await world('adv-consult-queue')
+      try {
+        card(w.key, 'ask:q1', 'Which cache?', ['Memory', 'Disk'])
+        let finish!: (r: { ok: boolean; out: string }) => void
+        src.runAdvisor = (async (h: { kind: string; model?: string }, prompt: string, cwd: string) => {
+          runs.push({ kind: h.kind, model: h.model, prompt, cwd })
+          return runs.length === 1
+            ? new Promise((resolve) => {
+                finish = resolve
+              })
+            : (replies.shift() ?? { ok: false, out: 'nothing to say' })
+        }) as never
+        const first = src.advise(w.key, 'ask:q1')
+        const r = src.consult(w.coord, STORE)
+        // queued, not refused: its own words say so, it has no run yet and its card says whose turn it is
+        expect(r.text).toBe(`${ASKED} It is answering another question first; yours is next.`)
+        expect(r.done).toBeUndefined()
+        expect(runs).toHaveLength(1)
+        expect(consults(w.coord)).toMatchObject([{ state: 'waiting' }])
+        expect(cards(w.coord)).toEqual(['The advisor is answering another question first; yours is next.'])
+        replies = [json({ decide: 'advisor', choice: 2, why: 'B.', sure: true })]
+        finish(json({ decide: 'advisor', choice: 1, why: 'Memory is enough.', sure: true }))
+        expect(await first).toEqual({ ok: true })
+        await soon(() => news(w.coord).length === 1)
+        // the first question was answered first, the consult after it, each on its own run
+        expect(runs.map((x) => (x.prompt.includes('Which cache?') ? 'the card' : 'the consult'))).toEqual(['the card', 'the consult'])
+        expect(to(w.key).filter((t) => t.includes('from="The advisor"'))).toHaveLength(1)
+        expect(consults(w.coord)).toMatchObject([{ state: 'sent' }])
+        expect(cards(w.coord).at(-1)).toContain('The advisor recommends: “Postgres”. B.')
+      } finally {
+        w.done()
+      }
+    })
+
+    test('several wait in the order they were asked; three at a time are open, and a fourth is refused until one ends', async () => {
+      const w = await world('adv-consult-cap')
+      try {
+        let finish!: (r: { ok: boolean; out: string }) => void
+        const order: string[] = []
+        src.runAdvisor = (async (h: { kind: string; model?: string }, prompt: string, cwd: string) => {
+          runs.push({ kind: h.kind, model: h.model, prompt, cwd })
+          order.push(/Q-[ABCDE]/.exec(prompt)?.[0] ?? '')
+          return runs.length === 1
+            ? new Promise((resolve) => {
+                finish = resolve
+              })
+            : json({ decide: 'advisor', choice: 1, why: 'First.', sure: true })
+        }) as never
+        const ask = (q: string) => ({ kind: 'choice' as const, title: q, choices: [{ label: 'One' }, { label: 'Two' }] })
+        expect(src.consult(w.coord, ask('Q-A')).done).toBeDefined()
+        // asked together while the first runs: queued behind it, in order
+        expect(src.consult(w.coord, ask('Q-B')).done).toBeUndefined()
+        expect(src.consult(w.coord, ask('Q-C')).done).toBeUndefined()
+        expect(() => src.consult(w.coord, ask('Q-D'))).toThrow('3 of your questions to the advisor are still open: wait for their answers (they come as news) before you ask more.')
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['asking', 'waiting', 'waiting'])
+        finish(json({ decide: 'advisor', choice: 1, why: 'First.', sure: true }))
+        await soon(() => news(w.coord).length === 3)
+        expect(order).toEqual(['Q-A', 'Q-B', 'Q-C'])
+        expect(consults(w.coord).map((r) => r.state)).toEqual(['sent', 'sent', 'sent'])
+        // each answered: room for another
+        expect(src.consult(w.coord, ask('Q-E')).done).toBeDefined()
+        await soon(() => news(w.coord).length === 4)
+      } finally {
+        w.done()
+      }
+    })
+  })
+
+  test('its prompt says the coordinator asks for a recommendation that the human decides, where an ordinary question says it waits for an answer', () => {
+    const o = { question: STORE, asker: 'the coordinator of shop', chat: '', folder: '/w', human: 'Rafael' }
+    const p = advisorPrompt({ ...o, consult: true })
+    expect(p).toContain('the coordinator of shop asks for your recommendation on the question below: it will tell Rafael, who decides.')
+    expect(p).not.toContain('is waiting for')
+    expect(advisorPrompt(o)).toContain("the coordinator of shop is waiting for Rafael's answer to the question below.")
   })
 })

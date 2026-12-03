@@ -19,6 +19,7 @@ import { parseHosts, refusedHosts } from '../hosts.ts'
 import { has } from '../plugins.ts'
 import { ROOT } from '../root.ts'
 import { HOME, readJson, writeJson } from '../store.ts'
+import type { AdviceQuestion } from './advisor.ts'
 import type { Agents } from './agents.ts'
 import { agyModelId } from './agy.ts'
 import { HELP, helpTopic, helpVerb, one, type Parsed, summaryOpts } from './args.ts'
@@ -82,6 +83,7 @@ export class CliCommands {
   declare automations: Automations
   declare browsers: Browsers | null
   declare chatName: (key: string) => string
+  declare consult: (chat: string, q: AdviceQuestion, note?: string) => { text: string; done?: Promise<void> }
   declare chats: Chats
   declare checker: Checker
   declare deleteTask: (id: string, force: boolean) => Promise<string[]>
@@ -201,6 +203,18 @@ export class CliCommands {
   private taskAlert(t: TaskRec, status = this.engine.statusOf(t), sub = this.engine.subOf(t, status)) {
     const shown = status === 'need' || status === 'ready' || status === 'done' ? status : 'need'
     return taskAlert(t, shown, sub, { task: this.chats.chat(`${t.id}/Agent`), project: status === 'done' ? this.chats.chat(t.project) : undefined })
+  }
+
+  /** the choices a command's words give (ask and advise): each --choice label, and its --desc "<label>=<one line>" (the
+   *  line is all after the first =) */
+  private choicesOf(p: Parsed) {
+    const desc = Object.fromEntries(
+      (p.opts.desc ?? []).map((d) => {
+        const at = d.indexOf('=')
+        return (at < 0 ? [d.trim(), undefined] : [d.slice(0, at).trim(), d.slice(at + 1).trim()]) as [string, string | undefined]
+      }),
+    )
+    return { labels: p.opts.choice ?? [], desc }
   }
 
   projectFor(p: Parsed, ctx: { chat?: string; cwd?: string }) {
@@ -767,9 +781,8 @@ export class CliCommands {
       case 'ask': {
         if (!ctx.chat) throw new Error('shepherdr ask works from an agent Shepherdr started')
         const title = a1
-        const labels = p.opts.choice ?? []
+        const { labels, desc } = this.choicesOf(p)
         if (!title || labels.length < 2) throw new Error('shepherdr ask "<question>" --choice "<label>" --choice "<label>" …')
-        const desc = Object.fromEntries((p.opts.desc ?? []).map((d) => d.split('=').map((s) => s.trim()) as [string, string]))
         const id = `ask:${randomUUID().slice(0, 8)}`
         this.chats.post(ctx.chat, {
           id,
@@ -787,6 +800,28 @@ export class CliCommands {
         this.emit('chat', ctx.chat)
         this.emit('snapshot')
         return 'Asked. End your turn now; the answer arrives as an [… answered …] line.'
+      }
+      case 'advise': {
+        const usage = 'shepherdr advise "<question>" [--choice "<label>" --choice "<label>" …] [--desc "<label>=<one line>"] [--other] [--multi] [--note "<what the human said they want>"]'
+        if (!ctx.chat) throw new Error("shepherdr advise works from a space's coordinator Shepherdr started")
+        if (ctx.chat.includes('/')) throw new Error("A task's agent doesn't consult the advisor: only a space's coordinator does, when the human asks for its view or to bring them a decision.")
+        // the question is its words, quoted or not; choices are as ask takes them, and none is a question in words
+        const title = [a1, ...rest].filter(Boolean).join(' ').trim()
+        const { labels, desc } = this.choicesOf(p)
+        if (!title) throw new Error(usage)
+        if (labels.length === 1) throw new Error(`A choice has at least two --choice, or none for a question in words. ${usage}`)
+        if (!labels.length && (p.flags.has('multi') || p.flags.has('other') || Object.keys(desc).length)) throw new Error(`--multi, --other and --desc go with --choice. ${usage}`)
+        if (p.flags.has('note')) throw new Error(`--note needs the human's words: --note "<what they said they want>"`)
+        const q: AdviceQuestion = labels.length
+          ? {
+              kind: 'choice',
+              title,
+              choices: labels.map((label) => ({ label, ...(desc[label] ? { description: desc[label] } : {}) })),
+              ...(p.flags.has('multi') ? { multi: true } : {}),
+              ...(p.flags.has('other') ? { other: true } : {}),
+            }
+          : { kind: 'words', title }
+        return this.consult(ctx.chat, q, one(p, 'note')?.trim() || undefined).text
       }
       case 'attach':
         return this.attachCommand([a1, ...rest].filter(Boolean), p, ctx)

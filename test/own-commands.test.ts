@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { OWN_VERBS, ownCall, ownCommand } from '../server/live/readers/own-commands.ts'
+import { OWN_VERBS, ownCall, ownCommand, ownShellRules } from '../server/live/readers/own-commands.ts'
 import { hookSettings } from '../server/live/readers/hooks.ts'
 import { tmp } from './tmp.ts'
 
@@ -228,6 +228,27 @@ describe('the settings file a launch gets', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('shepherdr advise, a coordinator’s own command', () => {
+  const who = 'p:host:shop'
+  const line = `${command} advise "Which store?" --choice SQLite --choice Postgres --desc "SQLite=a file" --note "It has to be shared."`
+
+  test('Claude Code’s decider and Codex’s hook allow it with no card, and OpenCode has its allow rules; pi and agy follow their launch’s access', () => {
+    expect(OWN_VERBS).toContain('advise')
+    for (const text of [line, `SHEPHERDR_CHAT="${who}" ${line}`]) {
+      expect(ownCall(text, command, who, OWN_VERBS), text).toBe(true)
+      expect(ownCommand(command, 'Bash', { command: text }, who, OWN_VERBS), text).toBe(true)
+    }
+    const rules = ownShellRules(command, who)
+    expect(rules).toContainEqual({ action: 'shell', resource: `${command} advise *`, effect: 'allow' })
+    expect(rules).toContainEqual({ action: 'shell', resource: `SHEPHERDR_CHAT="${who}" ${command} advise *`, effect: 'allow' })
+    // as for every own verb: a compound line, another launch's chat or a substituted word still asks
+    for (const text of [`${line}; rm -rf /`, `${command} advise "$(rm y)"`, `SHEPHERDR_CHAT="OTHER-2/Agent" ${line}`]) {
+      expect(ownCall(text, command, who, OWN_VERBS), text).toBe(false)
+      expect(ownCommand(command, 'Bash', { command: text }, who, OWN_VERBS), text).toBe(false)
     }
   })
 })

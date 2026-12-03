@@ -1226,6 +1226,23 @@ the question about the tasks already created never comes up for it (`shepherdr s
   the advisor's (`from="The advisor"`), with a card in the chat (what it answered and why) and an alert. A task's plain
   question in words (its last words ask you something, and nothing else holds it) gets an answer in words the same
   way. A plan is never sent by itself: it only ever gets a suggestion.
+- **When a coordinator asks for it.** A space's coordinator consults the advisor itself with `shepherdr advise
+  "<question>" [--choice "<label>" …] [--desc "<label>=<one line>"] [--other] [--multi] [--note "<what you said you
+  want>"]`: a question in words, or a choice between options. It does when you ask for the advisor's view ("ask the
+  advisor what it recommends"), or to bring you a decision with a recommendation attached. Only a coordinator may, on
+  any of the five CLIs (one of its own commands, run with no permission prompt; a task's agent and a call outside
+  Shepherdr are refused), and only where the space has an advisor set. It needs no card, which matters because your words
+  after a card close it, and its Ask the advisor with it. The command returns at once and the run goes on behind it:
+  the same advisor and backups, the same caps (a run holds a slot of its model, and one that finds every harness full
+  waits and is asked again), and one run at a time (a consult queues behind a run in progress instead of being refused,
+  and a coordinator may have three open at once). The advisor reads the space's folder and the coordinator's chat, with no
+  task brief, and `--note` is what you said you want, which outweighs its own reading. A consult ends as a card in the
+  coordinator's chat for you (`The advisor recommends: “…”. <why> (<model>)`, `The advisor leaves this to you: …` or
+  `The advisor could not answer: …`) and the same words as Shepherdr's hidden news to the coordinator, which says it is a
+  recommendation and that you decide, unless you told it to follow the advisor. It answers no card and sends nothing to
+  any agent but that news, and the advisor's own rules stay (read only; what only you decide, and anything it is unsure
+  of, is left to you). Each consult is kept in `advice.json` as `consult:<id>` and counts in the model's row of Settings
+  → Models → Ranking like any other question; one that waits for room is listed under Models → Queue.
 - **When its asker has moved on.** A question whose asker has moved on is left to you, with no run and a card that says
   so; it is checked before the run and again at the moment of sending, which may be minutes later. A turn alone is no
   sign of it: a coordinator is woken all day by Shepherdr's own news (a task's card, a merge, a heartbeat) while its
@@ -1250,7 +1267,7 @@ the question about the tasks already created never comes up for it (`shepherdr s
   read, grep, find and ls tools, Codex in its read-only sandbox; no MCP servers, no session kept, no agent's secret,
   in the task's worktree (a coordinator's folder for its own questions), for at most eight minutes. It reads the
   question and its options, the brief, the chat so far and the repository, and ends with one line of JSON: its pick or
-  words, why, and whether it is sure. One question at a time, each once (`advice.json` keeps what it was asked).
+  words, why, and whether it is sure. One question at a time, each once (`advice.json` keeps what it was asked, a coordinator's consults too).
 
 ## Alert command
 

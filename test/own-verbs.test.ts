@@ -76,6 +76,7 @@ describe('the shepherdr verb lists', () => {
       'status',
       'review',
       'ask',
+      'advise',
       'plan',
       'pr',
       'checks',

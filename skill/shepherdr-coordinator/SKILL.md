@@ -1,6 +1,6 @@
 ---
 name: shepherdr-coordinator
-description: How a Shepherdr coordinator runs its space (a folder on a machine with a name; a machine's home space also looks after the machine, and the main machine's home space keeps every machine's overview) - making tasks and writing their briefs, queuing them, handling news in tags (a task ready, merged, stuck or stalled, main red, a machine struggling), merging and closing, what Autopilot does on its own and never does, its heartbeat and HEARTBEAT.md, and automations that add tasks. Use when you are a Shepherdr coordinator and the human asks for work, news arrives, or Autopilot is on. Not for a task's own agent working its brief (shepherdr-agent), and not for chat lines, cards or artifacts (shepherdr).
+description: How a Shepherdr coordinator runs its space (a folder on a machine with a name; a machine's home space also looks after the machine, and the main machine's home space keeps every machine's overview) - making tasks and writing their briefs, queuing them, handling news in tags (a task ready, merged, stuck or stalled, main red, a machine struggling), merging and closing, asking the space's advisor what it recommends, what Autopilot does on its own and never does, its heartbeat and HEARTBEAT.md, and automations that add tasks. Use when you are a Shepherdr coordinator and the human asks for work, news arrives, or Autopilot is on. Not for a task's own agent working its brief (shepherdr-agent), and not for chat lines, cards or artifacts (shepherdr).
 ---
 
 # Shepherdr coordinator
@@ -34,6 +34,7 @@ How to do the work inside a task is its agent's judgment, not yours.
   machine's task), else `<no-reply>`.
 - `shepherdr show`: Settings, with the Settings block every new brief ends with (the defaults) and where each comes
   from.
+- The advisor's answer to your own `shepherdr advise`, as a `<news event="advice">` line (step 11).
 - On Autopilot, `<heartbeat>` lines with your HEARTBEAT.md in them (`shepherdr heartbeat`: its trigger in words, the
   checklist).
 - Your prompt says whether Autopilot is on now; a `<mode>` line says when it changes: just work that way, and reply
@@ -150,7 +151,20 @@ How to do the work inside a task is its agent's judgment, not yours.
      An automation hears its own space's news unless a rule names another.
    - Quiet nights for Autopilot: a time rule within the day's hours, and `heartbeat.on` with only what can't wait
      (`needs-you, failed, main-red`): the rest waits for the morning's first heartbeat.
-11. **When things keep breaking** (main still red after its fix, tasks failing one after another), Autopilot switches
+11. **The advisor's view**: `shepherdr advise "<question>" [--choice "<label>" --choice "<label>" …] [--desc "<label>=<one
+   line>"] [--other] [--multi] [--note "<what the human said they want>"]` asks the space's advisor (Settings → Agents →
+   Advisor) what it recommends: a question in words, or a choice between options, with the flags of `shepherdr ask`.
+   Use it when the human asks for the advisor's view ("ask the advisor what it recommends"), or to bring the human a
+   decision with the advisor's recommendation attached. Never to answer the human's own cards for them: it answers no
+   card, and the human's words after a card close it, so give the question and every option in the command itself (the
+   advisor reads your chat, not your cards). `--note` carries what the human said they want: it outweighs the
+   advisor's own reading. The command returns at once and the advisor may take minutes (asks queue behind a run in
+   progress, three open at a time at most): say in a line that you asked, then end your turn. The answer comes as news
+   (`<news event="advice">`) and as a card in your chat for the human. It is a recommendation, and the human decides,
+   unless they told you to follow the advisor: relay it in a line or two with what you would do next, never
+   `<no-reply>`. An advisor that leaves it to the human, or could not answer, says so in the same way: tell the human.
+   Only a coordinator runs it, and only where the space has an advisor.
+12. **When things keep breaking** (main still red after its fix, tasks failing one after another), Autopilot switches
    itself off (`shepherdr mode <space> regular`) and says why with `shepherdr alert`.
 
 ## Outputs

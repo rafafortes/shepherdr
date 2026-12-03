@@ -4,6 +4,8 @@
 // question: it reads the question, the brief, the chat so far and the repository, and answers with a pick or its words,
 // why, and whether it is sure. It never answers a permission, a plan, or what only the human decides: those, and anything
 // it is unsure of, stay with the human. Its own primary and backup, as every other role has (settings.ts advisor).
+// A space's coordinator may also consult it itself (shepherdr advise): the same run for a question of its own, whose
+// advice comes back to the coordinator as news and to the human as a card, and answers nothing.
 import { readJson, writeJson } from '../store.ts'
 import { agyModelId, agyReviewSettings, headlessOutcome } from './agy.ts'
 import { isClaude, spawnAccountEnv } from './cli-accounts.ts'
@@ -53,7 +55,7 @@ const HUMANS_ONLY = [
 ]
 
 /** the run's prompt: who it answers for, the rules, the context, the question, and the one line it ends with */
-export function advisorPrompt(o: { question: AdviceQuestion; asker: string; brief?: string; chat: string; folder: string; human?: string; note?: string }): string {
+export function advisorPrompt(o: { question: AdviceQuestion; asker: string; brief?: string; chat: string; folder: string; human?: string; note?: string; consult?: boolean }): string {
   const q = o.question
   const who = o.human ?? 'the human'
   const choices = (q.choices ?? []).map((c, i) => `${i + 1}. ${c.label}${c.description ? ` — ${c.description}` : ''}`).join('\n')
@@ -61,8 +63,10 @@ export function advisorPrompt(o: { question: AdviceQuestion; asker: string; brie
     q.kind === 'choice'
       ? `{"decide": "advisor" or "human", ${q.multi ? '"choices": [numbers of the options you pick]' : '"choice": the number of the option you pick'}${q.other ? ', "other": "your own answer in words, instead of a pick, only if no option fits"' : ''}, "why": "one or two short sentences", "sure": true or false}`
       : '{"decide": "advisor" or "human", "reply": "your answer, in the words the agent should read", "why": "one or two short sentences", "sure": true or false}'
+  // a consult is no wait for an answer: the coordinator asks what to recommend, and tells the human, who decides
+  const waits = o.consult ? `${o.asker} asks for your recommendation on the question below: it will tell ${who}, who decides.` : `${o.asker} is waiting for ${who}'s answer to the question below.`
   return [
-    `You are the advisor of ${who}, who supervises coding agents in Shepherdr and does not always know enough to decide. ${o.asker} is waiting for ${who}'s answer to the question below. Answer it as an expert would, in ${who}'s interest: read the brief, the chat and the repository in ${o.folder} (read only — never edit, write, commit or run anything that changes something) and decide what is best for the work.`,
+    `You are the advisor of ${who}, who supervises coding agents in Shepherdr and does not always know enough to decide. ${waits} Answer it as an expert would, in ${who}'s interest: read the brief, the chat and the repository in ${o.folder} (read only — never edit, write, commit or run anything that changes something) and decide what is best for the work.`,
     `Leave the question to ${who} ("decide": "human") when you are not sure, or when the answer would decide any of: ${HUMANS_ONLY.join('; ')}. Say why in "why".`,
     o.brief ? `The brief:\n${o.brief}` : '',
     o.chat ? `The chat so far, latest last:\n\n${o.chat}` : '',
@@ -245,14 +249,19 @@ export function adviceWords(a: Omit<Advice, 'by'>, q: AdviceQuestion): string {
     .join(', ')
 }
 
+/** a coordinator's own consult (shepherdr advise): its record's question starts with this */
+export const CONSULT = 'consult:'
+
 /** one question's advice: asked, answered (and how), or left to the human */
 export interface AdviceRec {
   chat: string
-  /** the question it answers: a card's id, or `words:<id of the agent's last words>` for a plain question */
+  /** the question it answers: a card's id, `words:<id of the agent's last words>` for a plain question, or
+   *  `consult:<id>` for a coordinator's own consult */
   question: string
   at: number
-  /** asking: a run is going; waiting: no harness of its chain has room under the caps (and the card says which), it is
-   *  asked again when one does (source.retryAdvice) */
+  /** asking: a run is going; waiting: no harness of its chain has room under the caps (and the card says which), or, for
+   *  a consult, another run is going first; it is asked again when one has room (source.retryAdvice). sent: the answer
+   *  went to the agent (for a consult: its advice reached the coordinator, which answered nothing) */
   state: 'asking' | 'waiting' | 'suggested' | 'sent' | 'human' | 'failed' | 'settled'
   /** it went by itself (the question had waited), not on the human's word */
   auto?: boolean
@@ -263,7 +272,13 @@ export interface AdviceRec {
   card?: string
   /** the chain positions (0: the primary, n: backup n) whose run gave no answer: they are not run again for this question */
   tried?: number[]
+  /** a consult: what the coordinator asked, kept so that one that waits (for a harness with room, or the run before it)
+   *  is asked as it was, after a restart too. Records without it are questions of an agent */
+  consult?: { question: AdviceQuestion; note?: string }
 }
+
+/** a consult's record: the question it carries is what the coordinator asked */
+export type ConsultRec = AdviceRec & { consult: NonNullable<AdviceRec['consult']> }
 
 /** what the advisor was asked, per chat and question, kept across a restart (advice.json): never asked twice */
 export class Advices {
@@ -292,6 +307,13 @@ export class Advices {
     const out: Record<string, number> = {}
     for (const r of Object.values(this.data)) out[r.chat] = (out[r.chat] ?? 0) + 1
     return out
+  }
+
+  /** a chat's own consults, oldest first */
+  consults(chat: string): ConsultRec[] {
+    return Object.values(this.data)
+      .filter((r): r is ConsultRec => r.chat === chat && !!r.consult)
+      .sort((a, b) => a.at - b.at)
   }
 
   byCard(card: string): AdviceRec | undefined {

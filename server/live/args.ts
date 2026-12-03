@@ -324,6 +324,12 @@ export const TOPIC = {
   chat: `Chat
   shepherdr ask "<question>" --choice "<label>" ... [--desc "<label>=<one line>"] [--other] [--multi] [--ordinary]
       --ordinary: ordinary questions only; never permissions, startup approvals or plans
+  shepherdr advise "<question>" [--choice "<label>" ...] [--desc "<label>=<one line>"] [--other] [--multi] [--note "<what the human said they want>"]
+                                                 coordinators only: ask the space's advisor (Settings → Agents → Advisor) what
+                                                 it recommends, as a question in words or a choice, with the human's wish in
+                                                 --note. It returns at once: the answer comes to you as news and shows in
+                                                 your chat as a card. It is a recommendation: the human decides, unless they
+                                                 told you to follow the advisor. It answers no card, for you or the human
   shepherdr attach <file> [<file> …] [--caption "<one line>"]
                                                  a picture (any kind the chat draws: png, jpg, gif, webp, avif,
                                                  heic, svg …) or a video (mp4, m4v, webm, mov, ogv) the person sees
@@ -469,6 +475,7 @@ export const CLI_VERBS = [
   'checks',
   'plan',
   'ask',
+  'advise',
   'attach',
   'artifact',
   'render',
@@ -507,6 +514,7 @@ export const VERB_TOPIC: Record<Verb, Topic> = {
   checks: 'tasks',
   plan: 'tasks',
   ask: 'chat',
+  advise: 'chat',
   attach: 'chat',
   alert: 'chat',
   artifact: 'artifacts',

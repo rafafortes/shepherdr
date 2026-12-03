@@ -52,7 +52,7 @@ import { has, PLUGIN_KEY, pluginSection, setPluginOn } from '../plugins.ts'
 import { ROOT } from '../root.ts'
 import { Emitter, type Overview, type Source, type SourceEvents } from '../source.ts'
 import { HOME, home, readJson, writeJson } from '../store.ts'
-import { type Advice, type AdviceQuestion, type AdviceRec, Advices, adviceWords, advisorPrompt, advisorWords, canAdvise, parseAdvice, runAdvisor } from './advisor.ts'
+import { type Advice, type AdviceQuestion, type AdviceRec, Advices, adviceWords, advisorPrompt, advisorWords, canAdvise, CONSULT, type ConsultRec, parseAdvice, runAdvisor } from './advisor.ts'
 import { type AgentRecord, Agents, hidden, type Spec } from './agents.ts'
 import { type Parsed, parseArgs } from './args.ts'
 import { type ArtifactRec, Artifacts, browserChecker, type Checker } from './artifacts.ts'
@@ -263,6 +263,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   advices = new Advices()
   /** one advisor run at a time, the human's own first */
   private advising = false
+  /** the consults whose run goes on now (their records say asking): one lost with a restart is not counted open */
+  private consulting = new Set<string>()
   /** what your alert command was told of what waits on you (wait-alerts.ts) */
   waitAlerts = new WaitAlerts()
   /** run one advisor (a test puts its own here) */
@@ -1032,6 +1034,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       }
     })
     const advisor = this.advices.waiting().flatMap((r) => {
+      if (r.consult) return [{ chat: r.chat, words: `the coordinator of ${this.places.nameOf(r.chat) ?? r.chat} asks: ${r.consult.question.title}` }]
       const x = this.advisable(r.chat).find((y) => y.qid === r.question)
       return x ? [{ chat: r.chat, ...(r.chat.includes('/') ? { task: r.chat.split('/')[0] } : {}), words: `${x.asker} asks: ${x.q.title}` }] : []
     })
@@ -1586,55 +1589,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         human: this.user,
         note: note?.trim() || undefined,
       })
-      let advice: Advice | undefined
-      let said = ''
-      let wait: Blocked<{ n: number; h: Harness }>[] | undefined
-      // a question that waited says on its card that it is asked now, once, when a run starts
-      let announced = false
-      // the advisor, then each of its backups in turn: the first that has room under the caps and is not out (choose.ts) runs
-      // the question, held for the run as a lease; one that gives no answer falls to the next that has room; when every one
-      // left is full or out, the question waits (retryAdvice). Nothing is run while none has room
-      for (let left = this.adviceChain(x.space).filter((c) => !tried.includes(c.n)); left.length; ) {
-        const c = this.engine.decide(x.space, this.engine.chainOptions(left))
-        if ('wait' in c) {
-          wait = c.wait
-          break
-        }
-        const { n, h } = c.harness
-        // a question that waited gets its card told it is asked now, before the run
-        if (before?.state === 'waiting' && !announced) this.adviceWait(chat, qid, `The advisor is asking ${advisorWords(h)} now.`)
-        announced = true
-        const lease = `advisor:${chat}|${qid}`
-        this.engine.lease(lease, 'advisor', keyOf(h.kind, h.model), x.space)
-        let r: { ok: boolean; out: string }
-        try {
-          r = await this.runAdvisor(h, prompt, x.cwd)
-        } catch (e) {
-          r = { ok: false, out: (e as Error).message }
-        } finally {
-          this.engine.unlease(lease)
-        }
-        const parsed = r.ok ? parseAdvice(r.out, x.q) : undefined
-        if (parsed) {
-          advice = { ...parsed, by: advisorWords(h) }
-          break
-        }
-        tried.push(n)
-        this.advices.set({ ...rec, tried })
-        said = r.out.replace(/\s+/g, ' ').trim().slice(-200)
-        // what it said whole, for the day it needs explaining: the log keeps only its end
-        const kept = this.keepAdvisorOutput(chat, r.out)
-        console.error(`shepherdr: the advisor (${advisorWords(h)}) gave no answer for ${chat}: ${said || 'nothing it said made sense'}${kept ? ` (whole: ${kept})` : ''}`)
-        left = left.filter((o) => o.n !== n)
-      }
-      if (!advice && wait) {
-        // none of the harnesses left has room now: the question waits, and its card says which are full or out
-        this.advices.set({ ...rec, state: 'waiting', tried })
-        // every harness of its chain blocked (0 allowed): the question is not asked, and its card says the limits block it
-        if (allBlocked(wait)) {
-          const b = blockedWords(wait)
-          this.adviceWait(chat, qid, `${b.is === 'blocked (0 allowed)' ? 'The advisor is blocked by the limits' : 'The advisor cannot run'}: every model it may use is ${b.is}: ${b.fix}${b.at}.`)
-        } else this.adviceWait(chat, qid, `The advisor waits: ${waitWords(wait, { words: (x) => chainWords(x.h), shown: (s) => this.places.shownName(s) })}`)
+      const ran = await this.runChain({ chat, qid, space: x.space, cwd: x.cwd, prompt, q: x.q, rec, tried, waited: before?.state === 'waiting' })
+      const { advice, said } = ran
+      if (!advice && ran.wait) {
+        this.holdAdvice(rec, tried, ran.wait)
         return { ok: true }
       }
       if (!advice) {
@@ -1710,6 +1668,172 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     }
   }
 
+  /**
+   * shepherdr advise: a space's coordinator consults the advisor itself, for a question in words or a choice between
+   * options, with the human's note where they gave one. It returns at once and the run goes on behind it (an advisor may
+   * take eight minutes, longer than a CLI's tool call lives); `done` ends with that run, for the tests. It is advise's own
+   * run: the space's advisor and its backups, the caps and leases, one run at a time, and behind one that goes on it queues
+   * (a waiting record, which retryAdvice runs when that run ends) rather than refusing. It answers nothing and closes
+   * nothing: it ends in a card of the advice in the coordinator's chat, for the human, and the same words to the
+   * coordinator as hidden news (consultEnds). Throws what the coordinator is to be told it cannot do.
+   */
+  consult(chat: string, q: AdviceQuestion, note?: string): { text: string; done?: Promise<void> } {
+    const space = this.spaceKey(chat)
+    const cwd = this.places.coordinator(chat)?.cwd
+    if (!space || !cwd) throw new Error("Only a space's coordinator consults the advisor.")
+    const name = this.places.nameOf(chat) ?? chat
+    if (!this.settings.advisor(space)) throw new Error(`No advisor is set for ${name}: the human sets one in Settings → Agents → Advisor (advisor.agent), for this space, this machine or Everywhere.`)
+    if (!this.adviceChain(space).length) throw new Error(`The advisor of ${name} can't run on this machine: none of its CLIs is installed (Settings → Agents → Advisor).`)
+    // a coordinator that asks again and again would spend the advisor's runs: a few at a time, each one's answer frees its place
+    const open = this.advices.consults(chat).filter((r) => r.state === 'waiting' || this.consulting.has(r.question)).length
+    if (open >= MAX_CONSULTS) throw new Error(`${open} of your questions to the advisor are still open: wait for their answers (they come as news) before you ask more.`)
+    const rec: ConsultRec = { chat, question: `${CONSULT}${randomUUID().slice(0, 8)}`, at: Date.now(), state: 'asking', consult: { question: q, ...(note ? { note } : {}) } }
+    if (!this.advising) return { text: CONSULT_ASKED, done: this.runConsult(rec, space, cwd).catch(() => undefined) }
+    // behind a run that goes on: it waits for its turn, and retryAdvice runs it when that run ends
+    this.advices.set({ ...rec, state: 'waiting' })
+    this.adviceWait(chat, rec.question, CONSULT_QUEUED)
+    return { text: `${CONSULT_ASKED} It is answering another question first; yours is next.` }
+  }
+
+  /** one consult's run, from its first ask or from a wait (`before` carries what it was asked): the advisor's chain, then its
+   *  end (consultEnds), or a wait again where no harness has room */
+  private async runConsult(before: ConsultRec, space: string, cwd: string): Promise<void> {
+    const { chat, question: qid } = before
+    const q = before.consult.question
+    // a consult that waited keeps the harnesses that gave no answer: they are not run again for it
+    const tried = before.state === 'waiting' ? [...(before.tried ?? [])] : []
+    const rec: ConsultRec = { chat, question: qid, at: Date.now(), state: 'asking', consult: before.consult, ...(tried.length ? { tried } : {}) }
+    this.advising = true
+    this.consulting.add(qid)
+    this.advices.set(rec)
+    try {
+      const asker = `the coordinator of ${this.places.nameOf(chat) ?? chat}`
+      const prompt = advisorPrompt({ question: q, asker, chat: recentChat(this.chats.chat(chat).messages, asker), folder: cwd, human: this.user, note: before.consult.note, consult: true })
+      const ran = await this.runChain({ chat, qid, space, cwd, prompt, q, rec, tried, waited: before.state === 'waiting' })
+      if (!ran.advice && ran.wait) {
+        this.holdAdvice(rec, tried, ran.wait)
+        return
+      }
+      const asked = `You asked the advisor “${clip(q.title, 200)}”.`
+      if (!ran.advice) {
+        const why = ran.said || 'it gave no answer that fits the question'
+        this.consultEnds(rec, 'failed', `The advisor could not answer: ${why}`, `${asked} It could not answer: ${why.replace(/\.$/, '')}.${CONSULT_TAIL.failed}`)
+        return
+      }
+      const { advice } = ran
+      if (advice.human) {
+        this.consultEnds(
+          rec,
+          'human',
+          `The advisor leaves this to you: ${advice.human} (${advice.by}).`,
+          `${asked} It leaves this to the human: ${advice.human} (${advice.by}). It gives no recommendation.${CONSULT_TAIL.human}`,
+          advice,
+        )
+        return
+      }
+      const words = adviceWords(advice, q)
+      const why = advice.why ? ` ${advice.why}` : ''
+      this.consultEnds(rec, 'sent', `The advisor recommends: “${words}”.${why} (${advice.by})`, `${asked} It recommends “${words}”.${why} (${advice.by}).${CONSULT_TAIL.advised}`, advice)
+    } finally {
+      this.advising = false
+      this.consulting.delete(qid)
+      this.emit('snapshot')
+      // the run ended: one that waited for its turn, or for a slot, goes on now
+      void this.retryAdvice().catch(() => undefined)
+    }
+  }
+
+  /** a consult ends: its record, a card of it in the coordinator's chat (what the human sees) and the same words to the
+   *  coordinator as Shepherdr's hidden news, so it has a turn and may relay or act. Never an answer to a card, and the
+   *  news always says the advice is a recommendation. It is the coordinator's own ask: no Autopilot rule holds it back */
+  private consultEnds(rec: ConsultRec, state: 'sent' | 'human' | 'failed', card: string, news: string, advice?: Advice) {
+    this.advices.set({ ...rec, state, ...(advice ? { advice } : {}) })
+    this.adviceCard(rec.chat, card, `advice-${rec.question}`)
+    this.agents.send(rec.chat, hidden(news, 'news', { event: 'advice' }), { ensure: this.starter(rec.chat) }).catch(() => undefined)
+  }
+
+  /** a consult that waits (for a harness with room, or for the run before it) is asked now where one of its chain has room:
+   *  its run, started at once so that nothing begins another meanwhile. One no answer can come for any more is over */
+  private retryConsult(r: ConsultRec): Promise<void> | undefined {
+    const space = this.spaceKey(r.chat)
+    const cwd = this.places.coordinator(r.chat)?.cwd
+    // its space is gone: nobody is left to tell
+    if (!space || !cwd) {
+      this.advices.set({ ...r, state: 'failed' })
+      return undefined
+    }
+    const left = this.adviceChain(space).filter((c) => !(r.tried ?? []).includes(c.n))
+    // the advisor turned off meanwhile, or every harness left was tried: no answer will come
+    if (!this.settings.advisor(space) || !left.length) {
+      const why = this.settings.advisor(space) ? 'no model of its chain is left to ask' : 'it is no longer set for this space'
+      this.consultEnds(r, 'failed', `The advisor could not answer: ${why}.`, `You asked the advisor “${clip(r.consult.question.title, 200)}”. It could not answer: ${why}.${CONSULT_TAIL.failed}`)
+      return undefined
+    }
+    return 'harness' in this.engine.decide(space, this.engine.chainOptions(left)) ? this.runConsult(r, space, cwd).catch(() => undefined) : undefined
+  }
+
+  /**
+   * One question through the advisor's chain, for advise and consult alike: its primary, then each of its backups in turn.
+   * The first that has room under the caps and is not out (choose.ts) runs the question, held for the run as a lease; one
+   * that gives no answer falls to the next that has room (`tried`, the caller's own list, grows with it and is kept on the
+   * record); when every one left is full or out, `wait` says so and nothing is run. `waited`: the question waited before,
+   * so its card says it is asked now, once, when a run starts.
+   */
+  private async runChain(o: { chat: string; qid: string; space: string; cwd: string; prompt: string; q: AdviceQuestion; rec: AdviceRec; tried: number[]; waited: boolean }) {
+    let advice: Advice | undefined
+    let said = ''
+    let wait: Blocked<{ n: number; h: Harness }>[] | undefined
+    let announced = false
+    for (let left = this.adviceChain(o.space).filter((c) => !o.tried.includes(c.n)); left.length; ) {
+      const c = this.engine.decide(o.space, this.engine.chainOptions(left))
+      if ('wait' in c) {
+        wait = c.wait
+        break
+      }
+      const { n, h } = c.harness
+      // a question that waited gets its card told it is asked now, before the run
+      if (o.waited && !announced) this.adviceWait(o.chat, o.qid, `The advisor is asking ${advisorWords(h)} now.`)
+      announced = true
+      const lease = `advisor:${o.chat}|${o.qid}`
+      this.engine.lease(lease, 'advisor', keyOf(h.kind, h.model), o.space)
+      let r: { ok: boolean; out: string }
+      try {
+        r = await this.runAdvisor(h, o.prompt, o.cwd)
+      } catch (e) {
+        r = { ok: false, out: (e as Error).message }
+      } finally {
+        this.engine.unlease(lease)
+      }
+      const parsed = r.ok ? parseAdvice(r.out, o.q) : undefined
+      if (parsed) {
+        advice = { ...parsed, by: advisorWords(h) }
+        break
+      }
+      o.tried.push(n)
+      this.advices.set({ ...o.rec, tried: o.tried })
+      said = r.out.replace(/\s+/g, ' ').trim().slice(-200)
+      // what it said whole, for the day it needs explaining: the log keeps only its end
+      const kept = this.keepAdvisorOutput(o.chat, r.out)
+      console.error(`shepherdr: the advisor (${advisorWords(h)}) gave no answer for ${o.chat}: ${said || 'nothing it said made sense'}${kept ? ` (whole: ${kept})` : ''}`)
+      left = left.filter((l) => l.n !== n)
+    }
+    return { advice, said, wait }
+  }
+
+  /** none of the harnesses left has room now: the question waits (retryAdvice), and its card says which are full or out */
+  private holdAdvice(rec: AdviceRec, tried: number[], wait: Blocked<{ n: number; h: Harness }>[]) {
+    this.advices.set({ ...rec, state: 'waiting', tried })
+    // every harness of its chain blocked (0 allowed): the question is not asked, and its card says the limits block it
+    if (allBlocked(wait)) {
+      const b = blockedWords(wait)
+      this.adviceWait(
+        rec.chat,
+        rec.question,
+        `${b.is === 'blocked (0 allowed)' ? 'The advisor is blocked by the limits' : 'The advisor cannot run'}: every model it may use is ${b.is}: ${b.fix}${b.at}.`,
+      )
+    } else this.adviceWait(rec.chat, rec.question, `The advisor waits: ${waitWords(wait, { words: (x) => chainWords(x.h), shown: (s) => this.places.shownName(s) })}`)
+  }
+
   /** the advisor's chain as it may run now: its primary (0), then its backups in order (n), each one that is set and whose
    *  CLI runs headless here (canAdvise) and is installed */
   private adviceChain(space: string): { n: number; h: Harness }[] {
@@ -1730,6 +1854,12 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   async retryAdvice(): Promise<void> {
     if (this.advising) return
     for (const r of this.advices.waiting()) {
+      if (r.consult) {
+        const run = this.retryConsult({ ...r, consult: r.consult })
+        if (!run) continue
+        await run
+        return
+      }
       const x = this.advisable(r.chat).find((y) => y.qid === r.question)
       if (!x) {
         this.advices.set({ ...r, state: 'human' })
@@ -5408,6 +5538,21 @@ const LIMITS_KEPT = 1_000
 /** a question the advisor will take by itself waits this much longer than advisor.after before an alert goes out anyway,
  *  so an advisor that never finishes (a run that hangs, no model that can run) cannot swallow the alert */
 const ADVISOR_MARGIN = 60_000
+
+/** how many of a coordinator's consults of the advisor may be open at once, running or waiting (shepherdr advise) */
+const MAX_CONSULTS = 3
+/** what the command says once a consult is taken */
+const CONSULT_ASKED = 'The advisor is asked; its answer comes to you as news and shows in your chat.'
+/** a consult that waits for the run before it: its card */
+const CONSULT_QUEUED = 'The advisor is answering another question first; yours is next.'
+/** what a coordinator is told after the advisor's words, by how the consult ended: the advice is a recommendation and the
+ *  human decides, unless they said to follow the advisor; a card in its chat already shows them the same */
+const CONSULT_TAIL = {
+  advised:
+    ' This is a recommendation, not the human’s decision: the human decides, unless they told you to follow the advisor. A card in this chat already shows it to them: tell them in a line or two what it recommends and what you would do next, or act on it only if they told you to follow the advisor. Never <no-reply> to it.',
+  human: ' The question stays the human’s: the human decides. A card in this chat already tells them; say in a line or two what you make of it, and ask them. Never <no-reply> to it.',
+  failed: ' A card in this chat already tells the human. Tell the human in a line what you will do without the advisor, or ask them. Never <no-reply> to it.',
+}
 
 /** how long a Ready task whose brief says it merges on its own may wait before a wake is spent on it: its agent merges
  *  as soon as it reports, so a Ready one this old was left behind (heartbeatWork) */
