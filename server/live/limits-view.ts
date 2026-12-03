@@ -60,6 +60,8 @@ export interface HeldFact {
   words: string
   priority?: boolean
   entry?: { name: string; count: number; max: number }
+  /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both */
+  blockedBy?: { zero: boolean; unavailable: boolean }
 }
 
 export interface LimitsInput {
@@ -197,7 +199,16 @@ export function waitingOf(input: LimitsInput): WaitingNow {
     groups.push({ id: `model:${name}`, title: `Model cap · ${name}`, limit: e ? `${e.count} of ${e.max} at once` : undefined, tasks: hs.map(task) })
   }
   // every model blocked (0 allowed): nothing will free up, so the tasks wait on the limits, not on a slot
-  if (of('blocked').length) groups.push({ id: 'blocked', title: 'Every model blocked (0 allowed)', tasks: of('blocked').map(task) })
+  if (of('blocked').length) {
+    const by = of('blocked').map((h) => h.blockedBy)
+    const gone = by.some((b) => b?.unavailable)
+    const zero = by.some((b) => !b || b.zero)
+    groups.push({
+      id: 'blocked',
+      title: gone ? (zero ? 'Every model blocked or not available' : 'Every model not on the available list') : 'Every model blocked (0 allowed)',
+      tasks: of('blocked').map(task),
+    })
+  }
   if (of('models').length) groups.push({ id: 'models', title: 'Every model of the space ran out', tasks: of('models').map(task) })
   if (of('resume').length) groups.push({ id: 'resume', title: 'Cut-off tasks go back to work first', tasks: of('resume').map(task) })
 

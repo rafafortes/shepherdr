@@ -331,7 +331,7 @@ export const AUTOPILOT = 'Autopilot'
 const AVAILABLE = 'Available models'
 /** the hint of one CLI's `<cli>.models` row */
 const availableHint = (cli: string, example: string) =>
-  `The ${cli} models the menus offer: glob patterns on provider/model or on the model alone, any case, comma or space separated: ${example}. all (or empty): every model ${cli} lists. A model left out stays usable by id, and shows where it is set, runs or has a cap. Patterns that match no model keep every model on offer, and Models → Summary says so.`
+  `The ${cli} models the menus offer, and the only ones a task, a coordinator, a reviewer or an advisor starts on: glob patterns on provider/model or on the model alone, any case, comma or space separated: ${example}. all (or empty): every model ${cli} lists. A model left out stays usable by id and shows where it is set, runs or has a cap, but nothing new starts on it (a task goes to the next model of its chain, or waits), and a run on it goes on. Patterns that match no model keep every model on offer, and Models → Summary says so.`
 
 /** settings from before review was on or off and waiting for GitHub's checks a way to merge: as they are now */
 function upgrade(v: Values): Values {

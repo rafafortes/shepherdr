@@ -1310,3 +1310,14 @@ Per CLI (AGENTS.md's "Every harness"): Claude Code (its extra `accounts.json` al
 source), OpenCode (unchanged) and Antigravity (scopes its base models; a model left out keeps its full ids for `--model`)
 each have tests of their own. The CLIs' own older models (Claude Code's and Codex's hidden ones) and the models outside
 pi's `enabledModels` are not part of the list.
+
+**A model a list leaves out is not started** (a separate step, so it can be dropped if the list should only hide): **not
+from upstream** (ours: choose.ts `unavailable`, models.ts `excludedKey`); the same search found nothing in upstream that
+chooses an agent by whether its model is available. The block sits in the one decision every start asks (first start,
+takeover, restart by hand, relaunch, the way back, coordinators, review rounds, the advisor), as the caps do, so it holds
+where the caps hold; a running agent is never stopped, and a task whose only model is left out is held as Blocked until
+the list or its agent changes. Size M.
+
+Per CLI, the block has tests of its own for each of Claude Code, Codex, pi, OpenCode and Antigravity (first start, held,
+restart, relaunch, takeover, a run that keeps running), and for Claude Code's extra accounts, a CLI's older models and
+pi's models outside `enabledModels` (never blocked).

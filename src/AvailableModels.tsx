@@ -84,7 +84,8 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
     <section aria-label="Available models" className="flex w-full flex-col gap-2 pt-2">
       <h3 className="font-medium">Available models</h3>
       <Small className="text-pretty">
-        Which models each CLI offers on this machine. A model left out leaves the pickers, the Summary and Limits, and stays usable by id where it is already set.
+        Which models each CLI offers on this machine. A model left out leaves the pickers, the Summary and Limits, and no new agent starts on it; a run on it goes on, and it still shows where it is
+        set, runs or has a cap.
         {moveCount ? ` ${moveCount} ${moveCount === 1 ? 'entry' : 'entries'} in Most at once per model or provider ${moveCount === 1 ? 'is' : 'are'} at 0.` : ''}
       </Small>
       {moveCount ? (

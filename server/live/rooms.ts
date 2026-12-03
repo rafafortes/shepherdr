@@ -20,6 +20,8 @@ export interface RoomInput {
   own: MaxEntry[]
   /** whether a model key's provider is out now (engine.outNow) */
   out?: (key: string) => { until?: string } | undefined
+  /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): it never starts there */
+  unavailable?: (key: string) => boolean
   /** a provider's quota figure, as the summary has it (models-summary.ts) */
   quota?: (provider: string) => QuotaFigure | undefined
   /** the share (%) at which a quota window warns (quota.alertAt); 100 when it is off */
@@ -63,7 +65,14 @@ export function roomOf(key: string, i: RoomInput): RestartRoom {
 
 function roomIn(key: string, i: RoomInput): RestartRoom {
   const out = i.out?.(key)
-  const c = choose<null>({ space: i.space, options: [{ harness: null, key, ...(out ? { out } : {}) }], runs: i.runs, machine: i.machine, own: i.own })
+  const c = choose<null>({
+    space: i.space,
+    options: [{ harness: null, key, ...(out ? { out } : {}) }],
+    runs: i.runs,
+    machine: i.machine,
+    own: i.own,
+    ...(i.unavailable ? { unavailable: i.unavailable } : {}),
+  })
   const provider = providerOfKey(key.toLowerCase())
   const q = quotaOf(i.quota?.(provider), i.alertAt ?? 100)
   const quota = q.words ? { quota: q.words } : {}
@@ -75,7 +84,8 @@ function roomIn(key: string, i: RoomInput): RestartRoom {
     const b = c.wait[0]!
     const now = b.cap && b.why === 'full' ? runsWords(on(b.name, b.cap.scope)) : ''
     // short enough for a row: a time today needs no day, and its quota is in its line below (what holds it is said)
-    const short = b.why === 'out' ? `Out${b.until ? ` until ${b.until.replace(/^Today /, '')}` : ''}` : b.why === 'blocked' ? 'Blocked' : `Full ${b.cap!.count} of ${b.cap!.max}`
+    const short =
+      b.why === 'out' ? `Out${b.until ? ` until ${b.until.replace(/^Today /, '')}` : ''}` : b.unavailable ? 'Not available' : b.why === 'blocked' ? 'Blocked' : `Full ${b.cap!.count} of ${b.cap!.max}`
     return { state: b.why, short, ...warn, words: `${capWords(b, i.shown)}${now ? `: ${now}` : ''}.`, ...quota }
   }
   const tight = roomLeft({ space: i.space, options: [], runs: i.runs, machine: i.machine, own: i.own }, key)

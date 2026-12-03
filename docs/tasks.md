@@ -224,6 +224,12 @@
     another model with room starts there (`Started on Codex: pi · spark is blocked (0 allowed)` in its chat). A task whose every model
     is blocked is held with `waiting: every model it may use is blocked (0 allowed): change its agent or a limit`, and it is not
     waited for: release starts it only once a limit changes. A task whose chain has full models as well waits for those only.
+  - **A model off the available list.** A model its CLI's list of available models leaves out (`claude.models`, `codex.models`,
+    `pi.models`, `opencode.models`, `agy.models`; [settings](settings.md#available-models)) is blocked like a model at 0: a task
+    whose chain has an available model starts there (`Started on Codex: claude/claude-haiku-5-5 is not on the available models
+    list` in its chat), and one whose every model is blocked or off the list is held with `waiting: every model it may use is not
+    on the available models list: change its agent or the available models` (its row: `Blocked: every model it may use is not on
+    the available models list`), and starts once the list takes the model in. A run already working on it is never stopped.
   - **Its chain.** A task whose primary is at its cap starts on its first backup with room, not held (`Started on Codex: pi · spark
     is at its limit (1 of 1 at once)` in its chat). Held only when every harness of its chain is full or out, and its row names
     each one, short: `Waiting: pi · spark 1/1 · codex out` (its row's title, and its card and replies, say it in full: `Codex (default) (out until 17:00)`), ending

@@ -30,7 +30,7 @@ import type {
 import { accountIds, accountOf } from './cli-accounts.ts'
 import { covers } from './engine/choose.ts'
 import type { Harness } from './engine/engine.ts'
-import { findModel, modelsOf, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
+import { excludedKey, findModel, modelsOf, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
 import { placeId } from './places.ts'
 import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
@@ -495,6 +495,16 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
           go: { row: 'cap', slot: blocks[0]!.pattern },
         })
       }
+      // a role every model of which is blocked (0 allowed) or not on its CLI's available models list
+      else if (slots.length && slots.every((c, i) => blocks[i] || excludedKey(c.key))) {
+        out.push({
+          id: `blocked:${sp.spaceKey}:${role}`,
+          level: 'risk',
+          words: `${TITLE[role]} in ${sp.space} can never start: every model is blocked or not on the available models list.`,
+          fix: `Pick a model that is available and not blocked for it, or make one available in Models → Available models.`,
+          go: { row: rowIdOf(sp.spaceKey), slot: slotId(0) },
+        })
+      }
       // a role whose every slot sits on a provider that is out now: nothing of it runs but by hand
       else if (slots.length && slots.every((c) => outOf(providerOf(c.key)))) {
         out.push({
@@ -503,6 +513,16 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
           words: `${TITLE[role]} in ${sp.space}: the primary and every backup are out now (${[...new Set(slots.map((c) => providerOf(c.key)))].map(runsWords).join('; ')}).`,
           fix: `Give ${TITLE[role]} a backup on another provider, or wait: the primary is tried again once it answers.`,
           go: { row: rowIdOf(sp.spaceKey), slot: slotId(1) },
+        })
+      }
+      // a slot that names a model off the list: an agent never starts on it, the next one of its chain takes its place
+      for (const c of slots.filter((x) => excludedKey(x.key))) {
+        out.push({
+          id: `unavailable:${sp.spaceKey}:${role}:${c.n}`,
+          level: 'note',
+          words: `${TITLE[role]} · ${c.n === 0 ? 'Primary' : `Backup ${c.n}`} in ${sp.space} names ${labelOf(c.key)}, which is not on the available models list: no agent starts on it, and the next one in its chain takes its place.`,
+          fix: 'Pick another model for it, or make this one available in Models → Available models.',
+          go: { row: rowIdOf(sp.spaceKey), slot: slotId(c.n) },
         })
       }
       // a backup that is the primary's model on a cloud provider: it runs out with the primary
@@ -543,6 +563,12 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
         go: { row: 'cap', slot: r.provider },
       })
     for (const m of r.models) {
+      if (excludedKey(m.key) && m.now.agents > 0 && m.atOnce.own?.max !== 0)
+        out.push({
+          id: `unavailable-running:${m.key}`,
+          level: 'note',
+          words: `${m.label} is not on the available models list, and ${running(m.now.agents)} on it: they keep running; nothing new starts on it.`,
+        })
       if (m.atOnce.own?.max === 0 && m.atOnce.now > 0)
         out.push({
           id: `blocked-running:${m.key}`,

@@ -79,7 +79,13 @@ send that header itself.
 Every chat CLI has a list of the models it offers on a machine (`claude.models`, `codex.models`, `pi.models`,
 `opencode.models`, `agy.models`; [Available models](settings.md#available-models)). Each is `all` until you set it, so an
 existing setup behaves as before and nothing is written for you: no value is migrated, and the `=0` entries you may
-have built in `models.maxAtOnce` to hide models stay as they are. Two small changes for a setup that already used
-`opencode.models`: a pin or a recent pick of a model the list leaves out no longer brings it back into a picker (the
-model a slot already names still shows), and `shepherdr models` names the models a list leaves out apart from a CLI's
-own older ones.
+have built in `models.maxAtOnce` to hide models stay as they are (Settings → Models → Available models has **Move blocked
+models here…**, which turns them into lists after a preview, and only when you press it).
+
+A setup that already set `opencode.models` changes in three ways. A model its list leaves out is no longer started: a task
+whose chain names one goes to the next model with room, or is held as `Blocked: every model it may use is not on the
+available models list` until you change the list or its agent; before, such a model was only hidden from the menus and a
+task naming it started anyway. An agent already running on it keeps running. A pin or a recent pick of a model the list
+leaves out no longer brings it back into a picker (the model a slot already names still shows). And `shepherdr models` names
+the models a list leaves out apart from a CLI's own older ones. To go back to the earlier behaviour for a CLI, set its list
+to `all`.

@@ -520,10 +520,23 @@ order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follo
 
 - **What a list changes.** The pickers (Settings' Model rows, a backup's, the + menu, the restart sheet), the Models
   table's choices, Models → Summary and Limits (a provider lists only the models its CLI offers) and the Limits + column
-  offer only the available models. A model left out is **not removed**: it stays usable by id (`shepherdr task add
+  offer only the available models. A model left out is **not removed**: it is still found by id (`shepherdr task add
   --model`, a value already written in Settings) and keeps showing, with its provider, where it has a cap, is a slot's
   model, runs now or had usage this week. A stored value is never dropped, and a model a slot already names stays in
   that slot's picker. A pin or a recent pick of a model the list leaves out does not bring it back into a picker.
+- **Nothing new starts on a model a list leaves out.** Wherever Shepherdr chooses an agent (a task's first start, a takeover
+  after a cut-off, a restart or a switch by hand, a relaunch of an agent that stopped, the way back to a primary, a
+  coordinator's start or takeover, a review round, an advisor's answer) such a model is blocked the way a model at 0 in
+  `models.maxAtOnce` is: it is skipped in a chain for the next model with room, and one that is a task's only choice is held
+  as `Blocked: every model it may use is not on the available models list` (its card says the same, and what to change),
+  never waited for. It starts once the list takes the model in or its agent changes: a change of a list looks at the held
+  tasks again at once. An agent already running on it is never stopped. A start by hand is refused with the same words
+  (`Not restarted: … is not on the available models list: change its agent or the available models in Settings → Models.`).
+  It holds only for what a list leaves out: a CLI's own older models and pi's models outside its `enabledModels` are not
+  blocked by it, and with the list at `all` (the default) nothing changes. A model that is also at 0 says its 0. Models →
+  Summary warns about every slot of a role (primary or backup) that names such a model, about a role every model of which
+  is blocked or off its list, and about agents still running on one; the restart sheet marks the model **Not available**,
+  and Limits groups the tasks it holds under `Every model not on the available list`.
 - **pi** has its own list outside Shepherdr, `enabledModels` in pi's settings. `pi.models` applies on top of it: a model is
   offered only when both let it through. A model outside pi's `enabledModels` stays where it was (usable by id), and
   pi's list stays the outer source.

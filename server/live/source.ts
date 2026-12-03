@@ -67,7 +67,7 @@ import { SECRET as COMMANDCODE_KEY, readCommandCode as readCommandCodeQuota } fr
 import { followCommand, isCommand } from './commands.ts'
 import { dictate as dictation } from './dictate.ts'
 import { DISMISSED, dismissKind, dismissWords } from './dismiss.ts'
-import { allBlocked, type Blocked, blockedOnly, type Run, waitWords } from './engine/choose.ts'
+import { allBlocked, type Blocked, blockedOnly, blockedWords, type Run, waitWords } from './engine/choose.ts'
 import { age, askOf, type BackupPlan, backupHarness, capWords, checkTitle, Engine, ended, type HeldWhy, type Retune, type StartLine, type TaskRec, waitingLine } from './engine/engine.ts'
 import { sh } from './engine/git.ts'
 import { type BackfillAgent, type BackfillGate, type BackfillTask, EvalLedger } from './eval-ledger.ts'
@@ -87,7 +87,7 @@ import { boxDir } from './mfs.ts'
 import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
-import { findModel, modelsOf } from './models.ts'
+import { excludedKey, findModel, modelsOf, SCOPE_KEYS } from './models.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -924,6 +924,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         why,
         words: this.engine.holdLine(t, line),
         ...(t.priority ? { priority: true } : {}),
+        ...(why === 'blocked' && c && 'wait' in c ? { blockedBy: { zero: c.wait.some((b) => !b.unavailable), unavailable: c.wait.some((b) => b.unavailable) } } : {}),
         ...(full?.cap ? { entry: { name: patternName(full.name), count: full.cap.count, max: full.cap.max } } : cap ? { entry: { name: cap.shown, count: cap.working, max: cap.max } } : {}),
       }
     })
@@ -1520,8 +1521,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         // none of the harnesses left has room now: the question waits, and its card says which are full or out
         this.advices.set({ ...rec, state: 'waiting', tried })
         // every harness of its chain blocked (0 allowed): the question is not asked, and its card says the limits block it
-        if (allBlocked(wait)) this.adviceWait(chat, qid, `The advisor is blocked by the limits: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Limits.`)
-        else this.adviceWait(chat, qid, `The advisor waits: ${waitWords(wait, { words: (x) => chainWords(x.h), shown: (s) => this.places.shownName(s) })}`)
+        if (allBlocked(wait)) {
+          const b = blockedWords(wait)
+          this.adviceWait(chat, qid, `${b.is === 'blocked (0 allowed)' ? 'The advisor is blocked by the limits' : 'The advisor cannot run'}: every model it may use is ${b.is}: ${b.fix}${b.at}.`)
+        } else this.adviceWait(chat, qid, `The advisor waits: ${waitWords(wait, { words: (x) => chainWords(x.h), shown: (s) => this.places.shownName(s) })}`)
         return { ok: true }
       }
       if (!advice) {
@@ -2150,7 +2153,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.limitsKept = undefined
     if (key === 'tasks.archiveAfter') this.engine.autoArchive()
     // a limit that changed may free a held task (or hold one): the held ones are looked at again
-    if (key.startsWith('machine.') || key === 'models.maxAtOnce' || key === 'space.maxTasks') this.engine.release()
+    if (key.startsWith('machine.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
     // an agent's CLI, model or effort: the restart hint of the chats open now, and the way back re-reads what Settings name
     if (/^(task|coordinator)\.(agent|model|effort)$/.test(key)) {
       this.reconcileReturns()
@@ -2305,7 +2308,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  the start fails with the same words (a coordinator's ensure rejects, as an agent's start does) */
   private refuseBlocked(id: string, wait: Blocked<unknown>[], words: (h: unknown) => string): Promise<never> {
     const shown = wait.length ? ` Blocked: ${waitWords(wait, { words, shown: (s) => this.places.shownName(s) })}.` : ''
-    const text = `Not started: every model it may use is blocked (0 allowed): change its agent or a limit in Settings → Limits.${shown}`
+    const b = blockedWords(wait)
+    const text = `Not started: every model it may use is ${b.is}: ${b.fix}${b.at}.${shown}`
     this.capNote(id, text)
     return Promise.reject(new Error(text))
   }
@@ -2559,6 +2563,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       machine: this.settings.maxAtOnce(),
       own: this.settings.maxAtOnce(space),
       out: (key) => this.engine.outNow?.(key),
+      unavailable: excludedKey,
       quota: (provider) => quotas.get(provider),
       ...(alertAt !== undefined ? { alertAt } : {}),
       shown: (x) => this.places.shownName(x),
@@ -3054,7 +3059,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const rec = this.agents.record(key)
     const from = rec?.kind
     const took = this.agents.tookOver(key)
-    const { chain, later, candidates, free, chosen } = this.coordinatorBackup(key)
+    const { chain, later, candidates, free, chosen, gone } = this.coordinatorBackup(key)
     const backups = chain.flatMap((p) => (p.to ? [p.to] : []))
     // every backup it may take is full or out: it waits for one with room, never past a cap or onto a provider that is out,
     // and takes it over once one has room (coordinatorsWaiting); the way back may take it to its primary first
@@ -3099,7 +3104,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const also = took
       ? `its backup agent (${CLI_NAME[took.to] ?? took.to}) already went in once${chain.length > 1 ? ', the last of its backups' : ''}`
       : candidates.length && !free.length
-        ? 'no backup agent took over: every backup is blocked (0 allowed)'
+        ? `no backup agent took over: every backup is ${gone.length === candidates.length ? 'not on the available models list' : gone.length ? 'blocked (0 allowed, or not on the available models list)' : 'blocked (0 allowed)'}`
         : plan.why
           ? `no backup agent took over: ${plan.why}`
           : undefined
@@ -3125,7 +3130,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const onBackup = (p: BackupPlan) => backupHarness(p.to!, { kind: rec?.kind ?? '', model: rec?.model, effort: rec?.effort })
     const free = candidates.filter((p) => !this.engine.blockedKey(sp, keyOf(onBackup(p).kind, onBackup(p).model)))
     const chosen = rec && free.length ? this.engine.decide(sp, this.engine.chainOptions(free.map((p) => ({ plan: p, h: onBackup(p) }))), key) : undefined
-    return { chain, later, candidates, free, chosen }
+    // the ones off the available models list, for the words of a chain that has no backup left to take
+    const gone = candidates.filter((p) => excludedKey(keyOf(onBackup(p).kind, onBackup(p).model)))
+    return { chain, later, candidates, free, chosen, gone }
   }
 
   /**
@@ -3945,7 +3952,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       resume: 'the tasks that were cut off go back to work first',
       space: cap ? `${cap.shown}'s own limit of ${cap.max} tasks is taken` : 'its space is at its own limit',
       model: 'wait' in choice ? this.engine.capWaitLine(choice.wait) : 'its model is at its own limit',
-      blocked: 'every model it may use is blocked (0 allowed): change its agent or a limit',
+      blocked:
+        'wait' in choice ? `every model it may use is ${blockedWords(choice.wait).is}: ${blockedWords(choice.wait).fix}` : 'every model it may use is blocked (0 allowed): change its agent or a limit',
       zero: 'this machine is set to 0 tasks',
       spaceZero: `${cap?.shown ?? 'its space'} is set to 0 tasks`,
     }[why]

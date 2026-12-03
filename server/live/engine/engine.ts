@@ -34,6 +34,7 @@ import {
   type UpdateCard,
 } from '../../../shared/types.ts'
 import { BACKUP_KEYS, type WaitingKind } from '../../../shared/apply-waiting.ts'
+import { UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { clockWords, startsLine } from '../../../shared/when.ts'
 import { Emitter } from '../../source.ts'
 import { spawn } from 'node:child_process'
@@ -80,11 +81,11 @@ import { earlierRound, focusWords, lastReviewedOf, reviewerPromptPath, writeRevi
 import { inMins, type Retry } from '../retry.ts'
 import { pastTimes } from '../estimates.ts'
 import { backupModelOf, chainPairs, CLI_NAME, kindOf, type Settings } from '../settings.ts'
-import { findModel, knowsModels } from '../models.ts'
+import { excludedKey, findModel, knowsModels } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
-import { allBlocked, blockedOnly, capWords, choose, waitShort, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
+import { allBlocked, blockedOnly, blockedWords, capWords, choose, waitShort, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
 import { modelKey, type UsageLedger } from '../usage-ledger.ts'
 import * as G from './git.ts'
@@ -2267,7 +2268,8 @@ export class Engine extends Emitter<Events> {
   /** a new run the caps refuse, in words: what holds its model, and what to do (`Not started: spark is at its limit (4 of 4
    *  at once): wait for a free slot, or pick another model.`) */
   capRefusal(verb: 'Not started' | 'Not restarted', hold: Blocked<null>[]): string {
-    return `${verb}: ${this.capHoldWords(hold)}: ${allBlocked(hold) ? 'change its agent or a limit in Settings → Limits' : 'wait for a free slot, or pick another model'}.`
+    const b = allBlocked(hold) ? blockedWords(hold) : undefined
+    return `${verb}: ${this.capHoldWords(hold)}: ${b ? `${b.fix}${b.at}` : 'wait for a free slot, or pick another model'}.`
   }
 
   /**
@@ -2296,7 +2298,7 @@ export class Engine extends Emitter<Events> {
   /** the choice among a role's options for a space, under the caps as they are now (choose.ts). `except`: a task's own run,
    *  `plus`: the runs a pass has started already, `pass`: the line computation the runs are read once for */
   decide<T>(space: string, options: Option<T>[], except?: string, plus: Run[] = [], pass?: Pass): Choice<T> {
-    return choose<T>({ space, options, runs: this.runs(except, plus, pass), machine: this.settings.maxAtOnce(), own: this.settings.maxAtOnce(space) })
+    return choose<T>({ space, options, runs: this.runs(except, plus, pass), machine: this.settings.maxAtOnce(), own: this.settings.maxAtOnce(space), unavailable: excludedKey })
   }
 
   /** whether a model key is blocked (0 allowed) for a space now: nothing starts on it, in any role (choose.ts) */
@@ -2427,7 +2429,7 @@ export class Engine extends Emitter<Events> {
     if (why === 'model' || why === 'blocked') {
       const c = this.taskChoice(t)
       // every model it may use is blocked: nothing will free up, so the row says so (not a wait)
-      if ('wait' in c && blockedOnly(c)) return HELD.blocked
+      if ('wait' in c && blockedOnly(c)) return blockedWords(c.wait).row
       // the row is one short line (waitShort); its title, and the card, name the whole chain (full)
       if ('wait' in c) return `Waiting: ${full ? this.waitIn(c.wait) : waitShort(c.wait, (x) => this.places.shownName(x))}`
     }
@@ -2636,7 +2638,10 @@ export class Engine extends Emitter<Events> {
       resume: 'waiting: the tasks that were cut off go back to work first',
       space: `waiting for a free slot of ${cap?.shown ?? 'its space'} (${cap?.working ?? 0} of ${cap?.max ?? 0} of its tasks working)`,
       model: choice && 'wait' in choice ? `waiting: ${this.capWaitLine(choice.wait)}` : 'waiting for a free slot of its model',
-      blocked: 'waiting: every model it may use is blocked (0 allowed): change its agent or a limit',
+      blocked:
+        choice && 'wait' in choice
+          ? `waiting: every model it may use is ${blockedWords(choice.wait).is}: ${blockedWords(choice.wait).fix}`
+          : 'waiting: every model it may use is blocked (0 allowed): change its agent or a limit',
       zero: 'waiting: this machine is set to 0 tasks',
       spaceZero: `waiting: ${cap?.shown ?? 'its space'} is set to 0 tasks`,
     }[why]
@@ -4603,7 +4608,7 @@ export class Engine extends Emitter<Events> {
   /** the answer to a round that was counted: the reviewer and the words to pass, and why it is not the primary */
   reviewWords(id: string, a: Round) {
     const why = a.why
-      ? ` (${a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is blocked (0 allowed)` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
+      ? ` (${a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is ${a.why.unavailable ? UNAVAILABLE : 'blocked (0 allowed)'}` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
       : ''
     const prompt = reviewerPromptPath(id, a.round)
     const t = this.task(id)
@@ -4619,8 +4624,12 @@ export class Engine extends Emitter<Events> {
   /** the answer to a round every reviewer of which is full or out: it ends its turn, and is woken with the reviewer */
   reviewWaitWords(id: string, wait: Blocked<ReviewStep>[]) {
     // every reviewer blocked (0 allowed): nothing will free up, so the round is not counted and nothing is waited for
-    if (allBlocked(wait))
-      return `No reviewer may run under the limits: every reviewer ${id} may use is blocked (0 allowed). No round is counted, and nothing waits: say in your summary that this review did not run because of the limits, and report without it.`
+    if (allBlocked(wait)) {
+      const b = blockedWords(wait)
+      return b.is === 'blocked (0 allowed)'
+        ? `No reviewer may run under the limits: every reviewer ${id} may use is blocked (0 allowed). No round is counted, and nothing waits: say in your summary that this review did not run because of the limits, and report without it.`
+        : `No reviewer may run: every reviewer ${id} may use is ${b.is}. No round is counted, and nothing waits: say in your summary that this review did not run because of the limits and the available models, and report without it.`
+    }
     return `Every reviewer ${id} may use is full or out: ${this.waitIn(wait)}. End your turn now; Shepherdr wakes you here when one is free, with the reviewer to use.`
   }
 

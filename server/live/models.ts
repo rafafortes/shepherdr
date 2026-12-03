@@ -261,6 +261,21 @@ export function excludedModel(kind: string, value?: string): boolean {
   return !!m && !!scoped[base]?.excluded.has(m.id.toLowerCase())
 }
 
+/** the same for a model key as the ledger and the caps name it (claude/claude-opus-5-5, pi.spark/qwen…, agy/gemini-3.8-flash):
+ *  the engine's choice asks this of each model it may start an agent on */
+export function excludedKey(key: string): boolean {
+  const k = key.toLowerCase()
+  const slash = k.indexOf('/')
+  if (slash < 0) return false
+  const provider = k.slice(0, slash)
+  const dot = provider.indexOf('.')
+  const base = baseKind(dot < 0 ? provider : provider.slice(0, dot))
+  if (!scopes[base]) return false
+  // the list as the patterns scope it now (modelsOf keeps it until the patterns or the CLI's list change)
+  modelsOf(base)
+  return !!scoped[base]?.excluded.has(dot < 0 ? k.slice(slash + 1) : `${provider.slice(dot + 1)}/${k.slice(slash + 1)}`)
+}
+
 /** the patterns of a list written as text (`<cli>.models`): commas or spaces between them, any case; `all` or empty is
  *  every model (undefined). Throws on a pattern that is no model id or glob. */
 export function scopePatterns(text: string): string[] | undefined {

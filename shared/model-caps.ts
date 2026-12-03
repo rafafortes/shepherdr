@@ -111,6 +111,8 @@ export function capFor(entries: MaxEntry[], key: string): MaxEntry | undefined {
 
 /** the words of a blocked cap (0 allowed): the one a row has, or the sub-limit a space sets; what runs on it still runs */
 export const BLOCKED = 'blocked · 0 allowed'
+/** the words of a model that is not on its CLI's list of available models (`<cli>.models`): it is blocked like a 0, and said so */
+export const UNAVAILABLE = 'not on the available models list'
 
 /** a space's sub-limit under a row, in words: its name, what of its runs count under it now, and its cap (`lyvora-app: 1 of 2 at once`);
  *  blocked (0): `lyvora-app: blocked · 0 allowed` */

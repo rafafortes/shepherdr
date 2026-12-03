@@ -82,8 +82,9 @@ build, check and review the work is your own judgment.
    reviewer is full or out it waits up to 90 seconds, then tells you to end your turn: Shepherdr wakes you with the
    reviewer to use, and that round is counted only then. When every reviewer is blocked (0 allowed in Settings → Limits),
    nothing waits and no round is counted: the answer says `No reviewer may run under the limits: every reviewer <id> may use
-   is blocked (0 allowed).` Then run no review at all: say in your summary that this review did not run because of the
-   limits, and report without it.
+   is blocked (0 allowed).` (or, for models off the available models list, `No reviewer may run: every reviewer <id> may use
+   is not on the available models list.`) Then run no review at all: say in your summary that this review did not run because
+   of the limits, and report without it.
    If the answer says a pane could not open, the round is already counted: run the headless line it prints in the
    foreground, its stdin closed (`< /dev/null`) and under `timeout 900`, not 540. Raise your shell tool's timeout as far
    as that harness allows: Claude Code `Bash` 600000 ms per call (at that cap the call moves to the background rather

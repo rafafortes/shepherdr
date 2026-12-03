@@ -8,7 +8,7 @@
 // the runs of that space only, so a space's sub-limit sits inside the machine's total and can never raise it. Each scope
 // has a model entry (`claude/claude-opus-5-5=2`) and a provider entry (`pi.spark=4`), and a model's runs count toward both
 // of its entries; a model entry wins nothing, it adds its own limit.
-import { BLOCKED, providerOfKey, type MaxEntry } from '../../../shared/model-caps.ts'
+import { BLOCKED, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
 
 /** a role that runs an agent on this machine: a task's, a coordinator's, and the headless runs (leases) of the advisor and
@@ -32,15 +32,16 @@ export interface Option<H> {
 }
 
 /** a harness that cannot start now and why: out (its provider), full under the entry named (of the machine or of the
- *  space, which counts its runs and its limit), or blocked: the entry named is 0, so nothing starts on it, now or after a
- *  wait (it is never waited for) */
+ *  space, which counts its runs and its limit), or blocked: the entry named is 0, or the model is not on its CLI's list of
+ *  available models (`unavailable`), so nothing starts on it, now or after a wait (it is never waited for) */
 export interface Blocked<H> {
   harness: H
   why: 'full' | 'out' | 'blocked'
-  /** the provider, when out; the entry's pattern, when full or blocked */
+  /** the provider, when out; the entry's pattern, when full or blocked; the model's key, when it is not on the list */
   name: string
   cap?: { scope: 'machine' | 'space'; space?: string; count: number; max: number }
   until?: string
+  unavailable?: true
 }
 
 export interface ChooseInput<H> {
@@ -52,6 +53,9 @@ export interface ChooseInput<H> {
   machine: MaxEntry[]
   /** models.maxAtOnce as read at this space: its own sub-limit inside the machine's */
   own: MaxEntry[]
+  /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): such a model is blocked like
+   *  a 0, after the caps' own 0 and before out and full. None: every model is available */
+  unavailable?: (key: string) => boolean
 }
 
 /** the first harness that can start, with the ones before it that could not; or none can, and why each cannot */
@@ -101,6 +105,10 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       })
       continue
     }
+    if (input.unavailable?.(o.key)) {
+      skipped.push({ harness: o.harness, why: 'blocked', name: o.key.toLowerCase(), unavailable: true })
+      continue
+    }
     if (o.out) {
       skipped.push({ harness: o.harness, why: 'out', name: providerOfKey(o.key.toLowerCase()), ...(o.out.until ? { until: o.out.until } : {}) })
       continue
@@ -138,6 +146,7 @@ export function roomLeft<H>(input: ChooseInput<H>, key: string): { scope: 'machi
 export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
   const name = patternWords(b.name)
   if (b.why === 'out') return `${name} is out${b.until ? ` until ${b.until}` : ''}`
+  if (b.unavailable) return `${name} is ${UNAVAILABLE}`
   if (b.why === 'blocked') return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is blocked (0 allowed)`
   return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is at its limit (${b.cap?.count} of ${b.cap?.max} at once)`
 }
@@ -146,8 +155,26 @@ export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
  *  allowed), so it never starts until a limit changes (the wait holds the blocked ones only) */
 export const blockedOnly = <H>(c: Choice<H>): boolean => 'wait' in c && allBlocked(c.wait)
 
-/** a wait list where every entry is blocked (0 allowed): nothing in it can free up, so nothing in it is waited for */
+/** a wait list where every entry is blocked (0 allowed, or not on the available models list): nothing in it can free up, so
+ *  nothing in it is waited for */
 export const allBlocked = <H>(wait: Blocked<H>[]): boolean => wait.length > 0 && wait.every((b) => b.why === 'blocked')
+
+/** why every option of a wait is blocked, for a refusal, a card and a row: 0 allowed (as it has always read), not on the
+ *  available models list, or either. `is`: the words after "every model it may use is"; `fix` and `at`: what to change, and
+ *  where in Settings; `row`: the held row's line */
+export function blockedWords(wait: Blocked<unknown>[]): { is: string; fix: string; at: string; row: string } {
+  const gone = wait.some((b) => b.unavailable)
+  const zero = wait.some((b) => !b.unavailable)
+  if (gone && zero)
+    return {
+      is: `blocked (0 allowed, or ${UNAVAILABLE})`,
+      fix: 'change its agent, a limit or the available models',
+      at: ' in Settings → Limits or Settings → Models',
+      row: `Blocked: every model it may use is 0 allowed or ${UNAVAILABLE}`,
+    }
+  if (gone) return { is: UNAVAILABLE, fix: 'change its agent or the available models', at: ' in Settings → Models', row: `Blocked: every model it may use is ${UNAVAILABLE}` }
+  return { is: 'blocked (0 allowed)', fix: 'change its agent or a limit', at: ' in Settings → Limits', row: 'Blocked: every model it may use is 0 allowed' }
+}
 
 /** a wait in words, for a card: `Codex (default) (4 of 4 at once), pi · spark/qwen… (out until 17:00)`. `words` names each
  *  harness as the chain lists it, never by its model key (a Codex default key reads openai/unknown); `shown` names a space
@@ -158,6 +185,7 @@ export function waitWords<H>(wait: Blocked<H>[], o: { words?: (h: H) => string; 
   return wait
     .map((b) => {
       if (b.why === 'out') return `${words(b.harness)} (out${b.until ? ` until ${b.until}` : ''})`
+      if (b.unavailable) return `${words(b.harness)} (${UNAVAILABLE})`
       const c = b.cap!
       const where = c.scope === 'space' ? ` in ${shown(c.space!)}` : ''
       if (b.why === 'blocked') return `${words(b.harness)}${where} (${BLOCKED})`
@@ -175,6 +203,7 @@ export function waitShort<H>(wait: Blocked<H>[], shown: (space: string) => strin
   return wait
     .map((b) => {
       if (b.why === 'out') return `${patternWords(providerOfKey(b.name))} out`
+      if (b.unavailable) return `${name(b)} not available`
       const c = b.cap!
       if (b.why === 'blocked') return `${name(b)} blocked${c.scope === 'space' ? ` in ${shown(c.space!)}` : ''}`
       return `${name(b)} ${c.count}/${c.max}${c.scope === 'space' ? ` in ${shown(c.space!)}` : ''}`
