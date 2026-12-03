@@ -10,7 +10,7 @@ import { LEVEL_KEYS, LEVEL_ROLES, SAME_AS_NORMAL, levelKeyOf, levelPair, levelPa
 import { tmp } from './tmp.ts'
 
 process.env.SHEPHERDR_HOME = tmp('settings-priority')
-const { CATALOG, Settings } = await import('../server/live/settings.ts')
+const { agentRow, CATALOG, defaultOf, optionsOf, Settings } = await import('../server/live/settings.ts')
 const { MODEL_KEYS } = await import('../server/live/profiles.ts')
 
 const fresh = () => new Settings({ everywhere: {}, machine: {}, spaces: {} })
@@ -166,14 +166,67 @@ describe('what a key accepts', () => {
     expect(s.set('task.high.fallbackEffort', 'low', 'all').ok).toBe(true)
   })
 
-  test('an agent key set at a level that names no CLI yet is still a key the page can show: its row says Same as Normal and offers it', () => {
+  test('a level agent key offers Same as Normal first and a backup offers off, and its row reads as the matrix draws it', () => {
+    expect(defaultOf('task.high.agent')).toBe(SAME_AS_NORMAL)
+    expect(optionsOf('task.high.agent')?.[0]).toBe(SAME_AS_NORMAL)
+    expect(optionsOf('reviewer.critical.agent')?.[0]).toBe(SAME_AS_NORMAL)
+    expect(optionsOf('task.high.fallback')?.[0]).toBe('off')
+    expect(defaultOf('task.high.fallback')).toBe('off')
+    const row = (key: string) => CATALOG.find((x) => x.name === 'Models by priority')!.rows.find((r) => r.key === key)!
+    // the row of a level's agent offers the CLIs that offer a model, the one it names always
+    expect(agentRow({ ...row('task.high.agent'), value: SAME_AS_NORMAL }, () => 'default').options?.[0]).toBe(SAME_AS_NORMAL)
+    // a model or effort row of a level that is Same as Normal has nothing to pick: it says so, as a backup's says off
+    const same = (key: string) => (key === 'task.high.agent' ? SAME_AS_NORMAL : 'default')
+    expect(agentRow(row('task.high.model'), same)).toMatchObject({ value: SAME_AS_NORMAL, fixed: true, text: false })
+    expect(agentRow(row('task.high.effort'), same)).toMatchObject({ value: SAME_AS_NORMAL, fixed: true })
+    // once it names a CLI, its model row offers that CLI's models
+    const claude = (key: string) => (key === 'task.high.agent' ? 'claude' : 'default')
+    expect(agentRow(row('task.high.model'), claude).options).toEqual(expect.arrayContaining(['default', 'Sonnet 5.5']))
+    // a backup that is off has none either
+    expect(agentRow(row('task.high.fallbackModel'), () => 'off')).toMatchObject({ value: 'off', fixed: true })
+  })
+})
+
+describe('what a snapshot carries', () => {
+  const carried = (s: InstanceType<typeof Settings>) => s.sections([], [], null, 'host', ['~', 'a', 'b'], 'host', () => '')
+
+  test('none of the level keys: their page is drawn from the models matrix, so nobody who sets no level pays for 132 rows at every level', () => {
+    const sections = carried(fresh())
+    expect(sections.some((x) => x.name === 'Models by priority')).toBe(false)
+    const keys = new Set(sections.flatMap((x) => x.rows.map((r) => r.key)))
+    for (const key of LEVEL_KEYS) expect(keys.has(key)).toBe(false)
+    // every other section of the catalog is there, at each level it is for
+    for (const s of CATALOG.filter((x) => x.name !== 'Models by priority')) expect(sections.some((x) => x.name === s.name)).toBe(true)
+  })
+
+  test('setting a level key changes no page of the snapshot, and the key still reads, writes and resets at every level', () => {
     const s = fresh()
-    const sections = s.sections([], [], null, 'host', ['space'], 'host', () => 'x')
-    const row = sections.find((x) => x.name === 'Models by priority')?.rows.find((r) => r.key === 'task.high.agent')
-    expect(row).toMatchObject({ value: SAME_AS_NORMAL })
-    expect(row?.options?.[0]).toBe(SAME_AS_NORMAL)
-    const backup = sections.find((x) => x.name === 'Models by priority')?.rows.find((r) => r.key === 'task.high.fallback')
-    expect(backup?.options?.[0]).toBe('off')
+    const before = JSON.stringify(carried(s))
+    expect(s.set('task.high.agent', 'pi', { space: 'a' }).ok).toBe(true)
+    expect(s.set('task.high.model', 'default', 'machine').ok).toBe(true)
+    expect(JSON.stringify(carried(s))).toBe(before)
+    expect(s.pick('task.high.agent', { space: 'a' })).toEqual({ value: 'pi', from: 'space' })
+    expect(s.pick('task.high.agent', { space: 'b' })).toEqual({ value: SAME_AS_NORMAL, from: 'default' })
+    expect(s.set('task.high.agent', null, { space: 'a' }).ok).toBe(true)
+    expect(s.get('task.high.agent', 'a')).toBe(SAME_AS_NORMAL)
+  })
+
+  test('a key is found by name: its row, and the levels its row or its section allows', () => {
+    const rowOf = (key: string) => CATALOG.flatMap((x) => x.rows).find((r) => r.key === key)
+    expect(optionsOf('task.agent')).toEqual(rowOf('task.agent')?.options)
+    expect(defaultOf('task.agent')).toBe(rowOf('task.agent')?.value)
+    expect(optionsOf('no.such.key')).toBeUndefined()
+    expect(defaultOf('no.such.key')).toBeUndefined()
+    const s = fresh()
+    // a key whose section is for Everywhere and a machine only (Machine), one whose row is for a space only (space.priority), one with no
+    // narrower levels (task.agent): a write at a level they are not for is refused, at one they are for it goes through
+    expect(s.set('machine.maxTasks', '3', { space: 'a' }).ok).toBe(false)
+    expect(s.set('machine.maxTasks', '3', 'machine').ok).toBe(true)
+    expect(s.set('space.priority', '1', 'machine').ok).toBe(false)
+    expect(s.set('space.priority', '1', { space: 'a' }).ok).toBe(true)
+    expect(s.set('task.agent', 'pi', { space: 'a' }).ok).toBe(true)
+    // a key nothing names reads at every level, as its own default
+    expect(s.pick('no.such.key', { space: 'a' })).toEqual({ value: '', from: 'default' })
   })
 })
 

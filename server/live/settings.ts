@@ -300,7 +300,18 @@ const chainRows = (c: Chain, group: string, first: Row[], clis: readonly string[
 ]
 /** the levels a section's defaults may be set at (all three when none): a machine's capacity has no space level;
  *  alerts and voice are one for all */
-type Section = { name: string; about?: string; rows: Row[]; levels?: LevelKind[]; told?: boolean; prompt?: boolean }
+type Section = {
+  name: string
+  about?: string
+  rows: Row[]
+  levels?: LevelKind[]
+  told?: boolean
+  prompt?: boolean
+  /** its page is drawn from the models matrix (models-matrix.ts), on demand: the snapshot carries none of its rows (sections()).
+   *  Its keys are Settings like any other (set, show, validation, defaults, the docs) and are written through the same
+   *  `setting` action; only the plain page of rows, rebuilt for every level at every snapshot, is left out */
+  matrix?: boolean
+}
 
 /** when this machine's tasks may start, and when its coordinator hears that the machine struggles (health.ts) */
 export interface MachineLimits {
@@ -661,6 +672,7 @@ export const CATALOG: Section[] = [
     // level, a whole chain of its own or none (Same as Normal), never half of Normal's. Read through Settings.harness and
     // the level's backups, so the caps, the model lists and the quota switch apply to these models like any other
     name: 'Models by priority',
+    matrix: true,
     about:
       "The models a task's agent and its reviewer run on at a raised priority (shepherdr task priority). A priority with an agent of its own sets a whole chain: that agent, its model and effort, and its own backups, never borrowing Normal's. Same as Normal sets none: its tasks run on Normal's chain, as Agents and How tasks work say. A task's own choice (task add --agent, Start with…) still wins over its priority. Model lists, caps and the quota switch apply to these models as to any other.",
     rows: LEVEL_ROLES.flatMap((role) => RAISED_LEVELS.flatMap((level) => levelRows(role, level, role === 'task' ? BASE_CHAT_CLIS : BASE_REVIEWERS))),
@@ -1049,6 +1061,10 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
 
 const ROWS: Row[] = []
 const KEYS: string[] = []
+/** each key's first row and the levels it may be set at (its row's, else its section's, else all three), found by key: pick() asks
+ *  for them on every read, so the answer must not cost a walk of the whole catalogue (it grows with every section) */
+const ROW_OF = new Map<string, Row>()
+const LEVELS_OF = new Map<string, LevelKind[]>()
 const CHAT_AGENT_KEYS = new Set(['task.agent', 'coordinator.agent'])
 const REVIEWER_PICK_KEYS = new Set(['reviewer.agent'])
 
@@ -1095,6 +1111,14 @@ export function syncAccountLists() {
 
   ROWS.splice(0, ROWS.length, ...CATALOG.flatMap((s) => s.rows))
   KEYS.splice(0, KEYS.length, ...ROWS.map((r) => r.key))
+  ROW_OF.clear()
+  LEVELS_OF.clear()
+  for (const s of CATALOG)
+    for (const r of s.rows)
+      if (!ROW_OF.has(r.key)) {
+        ROW_OF.set(r.key, r)
+        LEVELS_OF.set(r.key, r.levels ?? s.levels ?? ['all', 'machine', 'space'])
+      }
 }
 
 onAccountsReload(syncAccountLists)
@@ -1103,12 +1127,12 @@ syncAccountLists()
 /** the choices a setting offers, as its row of Settings has them (undefined for a free value or an unknown key) */
 export const optionsOf = (key: string): string[] | undefined => {
   accounts()
-  return ROWS.find((r) => r.key === key)?.options
+  return ROW_OF.get(key)?.options
 }
 
 export function defaultOf(key: string) {
   accounts()
-  return ROWS.find((r) => r.key === key)?.value
+  return ROW_OF.get(key)?.value
 }
 
 /** the model a role's backup starts on, and the Settings row it is set in: the coordinators' backup has its own pair, and
@@ -1128,8 +1152,7 @@ const kindOfLevel = (l: Level): LevelKind => (typeof l === 'string' ? l : 'space
 /** the levels a key may be set at: its own row's, else its section's, else all three */
 const levelsOf = (key: string): LevelKind[] => {
   accounts()
-  const row = ROWS.find((r) => r.key === key)
-  return row?.levels ?? CATALOG.find((s) => s.rows.some((r) => r.key === key))?.levels ?? ['all', 'machine', 'space']
+  return LEVELS_OF.get(key) ?? ['all', 'machine', 'space']
 }
 
 type Values = Record<string, string>
@@ -2057,7 +2080,7 @@ export class Settings {
       s.name === AUTOPILOT && checklist && id.startsWith('p:') ? [...list, { label: 'Checklist', key: 'heartbeat.md', value: checklist(id), doc: true }] : list
     return [
       ...levels.flatMap(({ l, id }) =>
-        CATALOG.filter((s) => (s.levels ?? ['all', 'machine', 'space']).includes(kindOfLevel(l))).map((s) => ({
+        CATALOG.filter((s) => !s.matrix && (s.levels ?? ['all', 'machine', 'space']).includes(kindOfLevel(l))).map((s) => ({
           name: s.name,
           about: s.about,
           rows: withChecklist(s, rows(s, l), id),
@@ -2225,7 +2248,7 @@ export function refuse(key: string, value: string): string | undefined {
     }
   }
   if (key === 'time.zone' && !validZone(value.trim())) return `${value} is no time zone: write one like Europe/Stockholm.`
-  const options = ROWS.find((r) => r.key === key)?.options
+  const options = ROW_OF.get(key)?.options
   // a dictation language by name or by its whisper code (es, pt): whisper knows more of them than Settings lists
   if (key === 'dictate.language' && !options?.includes(value) && !/^(auto|[a-z]{2,3})$/i.test(value.trim())) return 'Pick a language, or write its whisper code (en, pt, es).'
   if (num && numValue(num, value) === undefined)
@@ -2238,7 +2261,7 @@ export function refuse(key: string, value: string): string | undefined {
   return undefined
 }
 
-const numOf = (key: string) => ROWS.find((r) => r.key === key)?.num
+const numOf = (key: string) => ROW_OF.get(key)?.num
 
 /** task add's --set for one task: a How tasks work key by its Settings key or its short name, and the flag of task
  *  add's own the agent and reviewer keys stand for */
