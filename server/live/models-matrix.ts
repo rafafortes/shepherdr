@@ -164,8 +164,15 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
           const h = fitHarness({ kind, model: val(x.model).value, effort: val(x.effort).value })
           const key = keyOf(kind, h.model)
           const hold = opts.quota?.(key, level)
-          const why =
-            zero.some((e) => covers(e.pattern, key)) ? ('blocked' as const) : excludedKey(key) ? ('unavailable' as const) : opts.out?.(key) ? ('out' as const) : hold ? ('quota' as const) : undefined
+          const why = zero.some((e) => covers(e.pattern, key))
+            ? ('blocked' as const)
+            : excludedKey(key)
+              ? ('unavailable' as const)
+              : opts.out?.(key)
+                ? ('out' as const)
+                : hold
+                  ? ('quota' as const)
+                  : undefined
           const until = why === 'out' ? opts.out?.(key)?.until : why === 'quota' ? hold?.until : undefined
           steps.push({
             slot: x.id,

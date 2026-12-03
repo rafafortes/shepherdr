@@ -4429,7 +4429,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return { ok: true, named: namedModels(site), plan: r.plan }
       }
       case 'models-matrix':
-        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key), quota: (key, level) => this.quotaAt(key, level), ...(a.place ? { include: a.place } : {}) })
+        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), {
+          out: (key) => this.engine.outNow?.(key),
+          quota: (key, level) => this.quotaAt(key, level),
+          ...(a.place ? { include: a.place } : {}),
+        })
       case 'models-summary':
         return this.summaryNow()
       case 'models-available':

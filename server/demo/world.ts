@@ -1145,7 +1145,11 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'models-matrix':
         // this machine's levels, as the live one reads them: its Everywhere, machine and spaces
-        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key), quota: (key, level) => this.quotaAt(key, level), ...(a.place ? { include: a.place } : {}) })
+        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), {
+          out: (key) => this.outNow(key),
+          quota: (key, level) => this.quotaAt(key, level),
+          ...(a.place ? { include: a.place } : {}),
+        })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
         return this.summaryNow(
