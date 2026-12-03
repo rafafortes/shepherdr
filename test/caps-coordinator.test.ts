@@ -613,3 +613,67 @@ describe("the restart sheet's rooms (restart-info): each model's room under the 
     expect(forB.find((c) => c.kind === 'codex')!.room).toMatchObject({ state: 'room', short: '0 of 1' })
   })
 })
+
+describe('the quota switch: a new start leaves a provider at its switch point, and the way back never returns to one', () => {
+  const atSwitch = (provider: string) => (key: string) => (key.startsWith(`${provider}/`) ? { provider, window: '5 h', share: 90, at: 80, until: 'Today 14:00' } : undefined)
+  const original = src.engine.quotaNow
+  const release = () => {
+    src.engine.quotaNow = original
+  }
+
+  test("a coordinator's first start skips a primary at its switch point for its backup, with the reason in its chat, and goes back once the provider is under it", async () => {
+    src.engine.quotaNow = atSwitch('pi')
+    try {
+      const { id } = await space('quota-cback')
+      await startCoordinator(id)
+      expect(starts.at(-1)).toMatchObject({ key: id, kind: 'codex' })
+      expect(cards(id).some((c) => c.startsWith('Started on Codex: pi is at its quota switch point (5 h window at 90%, switch at 80%) until Today 14:00'))).toBe(true)
+      // idle and still at the switch point: the way back does not return to it, even though no cap holds it
+      working.delete(id)
+      idle.add(id)
+      await src.watchReturns()
+      expect(starts.filter((x) => x.key === id)).toHaveLength(1)
+      // a fresher reading is under the threshold: it goes back to its primary
+      release()
+      await src.watchReturns()
+      expect(starts.at(-1)).toMatchObject({ key: id, kind: 'pi' })
+    } finally {
+      release()
+    }
+  })
+
+  test('a task on its backup does not go back to a primary at its switch point (use it anyway never sends it back), and goes back once it is under', async () => {
+    const p = await space('quota-back')
+    const worktree = tmp('quota-wt')
+    const id = `QS-${Date.now() % 100000}`
+    src.engine.tasks.push({
+      id,
+      n: 9000,
+      project: placeId.space(p.p.name),
+      base: 'main',
+      title: id,
+      desc: 'Add x.',
+      by: 'test',
+      created: Date.now(),
+      updated: Date.now(),
+      told: 'work',
+      worktree,
+      branch: 'work/9000-x',
+      agent: { kind: 'pi', model: SPARK },
+      onBackup: { step: 1, kind: 'codex', at: Date.now() },
+    } as never)
+    const key = `${id}/Agent`
+    src.agents.records[key] = { key, name: id, kind: 'codex', cwd: worktree, logs: [], started: Date.now() } as never
+    idle.add(key)
+    src.engine.quotaNow = atSwitch('pi.spark')
+    try {
+      await src.watchReturns()
+      expect(starts.filter((s) => s.key === key)).toHaveLength(0)
+      release()
+      await src.watchReturns()
+      expect(starts.at(-1)).toMatchObject({ key, kind: 'pi' })
+    } finally {
+      release()
+    }
+  })
+})

@@ -79,7 +79,8 @@ build, check and review the work is your own judgment.
    per call moves it to the background rather than stopping — keep waiting for the answer; pi at least 960 s): a client
    that times out leaves the pane and the lease running without giving you the findings.
    When every
-   reviewer is full or out it waits up to 90 seconds, then tells you to end your turn: Shepherdr wakes you with the
+   reviewer is full, out or at its quota switch point (a space's `quota.switchAt` in Settings → Models → Limits & usage, off by
+   default: a new start leaves a provider whose usage is past it) it waits up to 90 seconds, then tells you to end your turn: Shepherdr wakes you with the
    reviewer to use, and that round is counted only then. When every reviewer is blocked (0 allowed in Settings → Models → Limits & usage),
    nothing waits and no round is counted: the answer says `No reviewer may run under the limits: every reviewer <id> may use
    is blocked (0 allowed).` (or, for models off the available models list, `No reviewer may run: every reviewer <id> may use

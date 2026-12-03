@@ -2,7 +2,10 @@
 // Settings → Models → Summary shows a believable week. No random numbers: each hour's calls follow the hour of the day,
 // and the run-outs are at fixed times back from now. Kept in memory, as the demo's settings are. A key is its harness
 // and provider: OpenCode Go is counted twice, under pi and under OpenCode, as its own row in each.
-import { HOUR, UsageLedger } from '../live/usage-ledger.ts'
+import { HOUR, providerOf, UsageLedger } from '../live/usage-ledger.ts'
+import { holdOf, switchShare, usableFigure, type QuotaHold } from '../live/quota-switch.ts'
+import type { Level, Settings } from '../live/settings.ts'
+import { clockWords } from '../../shared/when.ts'
 import { opencodeEstimate, OPENCODE_ROWS } from '../live/quota-estimate.ts'
 import type { QuotaInput } from '../live/models-summary.ts'
 
@@ -105,4 +108,16 @@ export function demoQuota(usage: UsageLedger, now = Date.now()): QuotaInput {
     },
     alertAt: 80,
   }
+}
+
+/** the quota switch's hold on a model key at a level of the demo's settings, over the demo's own readings (the ledger's figures
+ *  and the quota side's reads), as the live source reads it (source.ts quotaAt): only a usable reading holds a start off. The
+ *  demo's Claude Code read failed, its Command Code read has no key: only OpenCode Go's estimate can hold one here */
+export function demoQuotaHold(s: Settings, usage: UsageLedger, q: QuotaInput, key: string, level: Level, zone: string, now = Date.now()): QuotaHold | undefined {
+  const at = switchShare(s.pick('quota.switchAt', level).value)
+  if (at === undefined) return undefined
+  const provider = providerOf(key)
+  const figure = usableFigure(q.figures[provider] ?? usage.quota(provider), q.reads[provider], now)
+  const hold = figure ? holdOf(provider, figure, at, now) : undefined
+  return hold && hold.resetAt !== undefined ? { ...hold, until: clockWords(hold.resetAt, now, zone) } : hold
 }

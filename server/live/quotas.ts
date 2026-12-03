@@ -9,6 +9,7 @@ import type { QuotaFigure, QuotaRead } from '../../shared/types.ts'
 import { clock, leftWords, providerWords, type QuotaInput, shareOf } from './models-summary.ts'
 import type { Reading } from './plan-limits.ts'
 import { OPENCODE, OPENCODE_ROWS, opencodeEstimate } from './quota-estimate.ts'
+import { usableFigure } from './quota-switch.ts'
 import type { UsageLedger } from './usage-ledger.ts'
 
 /** how often each read runs by itself, and how soon one may run again on demand */
@@ -35,6 +36,9 @@ export interface QuotasDeps {
   alert: (provider: string, window: string, title: string, body: string) => void
   /** the snapshot changed (a read finished) */
   emit: () => void
+  /** a read finished, with its figure or without: what decides a new start (the quota switch) may have changed, so the held
+   *  tasks decide again */
+  read?: () => void
   /** whether this is the main machine: the reads run here and nowhere else */
   main: boolean
 }
@@ -84,6 +88,12 @@ export class Quotas {
   figure(provider: string, now = Date.now()): QuotaFigure | undefined {
     if (OPENCODE_ROWS.includes(provider)) return this.d.on(SWITCH[OPENCODE]!) ? opencodeEstimate(this.d.usage, now) : undefined
     return this.d.usage.quota(provider)
+  }
+
+  /** the figure that may decide a new start (quota-switch.ts usableFigure): its switch is on, its last read neither failed nor
+   *  gave a hint, and it is not stale; none for a provider with no read of its own, a switch that is off, or an API-key login */
+  reading(provider: string, now = Date.now()): QuotaFigure | undefined {
+    return usableFigure(this.figure(provider, now), this.status(provider), now)
   }
 
   /** what the summary shows (models-summary.ts): each provider's read as it stands, OpenCode Go's estimate built now, and
@@ -179,6 +189,7 @@ export class Quotas {
     } finally {
       s.reading = false
       this.d.emit()
+      this.d.read?.()
     }
   }
 

@@ -70,11 +70,13 @@ import { findModel, TABLE } from '../live/models.ts'
 import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
 import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
-import { keyOf, type LiveAgent, modelsSummary, type TaskFact } from '../live/models-summary.ts'
+import { keyOf, type LiveAgent, modelsSummary, patternName, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
 import { providerOf } from '../live/usage-ledger.ts'
-import { demoQuota, demoUsage } from './usage.ts'
+import { demoQuota, demoQuotaHold, demoUsage } from './usage.ts'
+import { switchLastOf } from '../live/quota-switch.ts'
+import { quotaWords, untilWords, waitShort } from '../live/engine/choose.ts'
 
 let seq = 1000
 const id = () => `d${++seq}`
@@ -759,7 +761,24 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       quota: demoQuota(this.usage, now),
       runs: this.runsNow(),
       providers,
+      quotaHold: (key, spaceKey) => this.quotaAt(key, { space: spaceKey }),
+      quotaLast: (spaceKey) => switchLastOf(this.stores[D.DEMO_HOST].get('quota.switchLast', spaceKey)),
     })
+  }
+
+  /** the demo's one task held for the quota switch: gtm's GTM-23, whose chain is OpenCode on OpenCode Go alone, while gtm waits for the refill
+   *  (quota.switchLast) and OpenCode Go's estimate is at gtm's switch point */
+  private quotaHeld() {
+    const hold = this.quotaAt('opencode.opencode-go/glm-5.3-flash', { space: 'gtm' })
+    if (!hold || switchLastOf(this.stores[D.DEMO_HOST].get('quota.switchLast', 'gtm')) !== 'wait') return undefined
+    const blocked = { harness: null, why: 'quota' as const, name: hold.provider, quota: hold }
+    return { name: patternName(hold.provider), words: `${quotaWords(hold)}${untilWords(hold)}`, short: waitShort([blocked]) }
+  }
+
+  /** the quota switch's hold on a model key at a level of the demo's settings (usage.ts demoQuotaHold) */
+  private quotaAt(key: string, level: Level) {
+    const s = this.stores[D.DEMO_HOST]
+    return demoQuotaHold(s, this.usage, demoQuota(this.usage), key, level, s.get('time.zone') || D.DEMO_ZONE)
   }
 
   /** this machine's settings and the levels of its table, as the two writes that reach several levels read them */
@@ -829,7 +848,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     const workingIn = Object.fromEntries(spaces.map((x) => [x.key, working.filter((t) => t.place.split(':')[2] === x.key).length]))
     const held: { held: HeldFact[]; advisor: { chat: string; task?: string; words: string }[]; reviews: { task: string; space: string; words: string }[] } = this.waitingEmpty
       ? { held: [], advisor: [], reviews: [] }
-      : D.heldFor(s, workingIn)
+      : D.heldFor(s, workingIn, this.quotaHeld())
     return limitsView({
       now: Date.now(),
       settings: s,
@@ -1126,7 +1145,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'models-matrix':
         // this machine's levels, as the live one reads them: its Everywhere, machine and spaces
-        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key), ...(a.place ? { include: a.place } : {}) })
+        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key), quota: (key, level) => this.quotaAt(key, level), ...(a.place ? { include: a.place } : {}) })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
         return this.summaryNow(

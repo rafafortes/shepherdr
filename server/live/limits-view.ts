@@ -15,11 +15,13 @@ import type {
   LimitTable,
   LimitsQueue,
   LimitsView,
+  LimitSwitch,
   MatrixRole,
   ModelsMatrix,
   ModelsSummary,
   QueueTask,
   SettingRow,
+  SummaryProvider,
   WaitingGroup,
   WaitingNow,
   WaitingTask,
@@ -29,7 +31,8 @@ import { busy, memPct, shortage, swapPct, type Sample } from './health.ts'
 import { placeId } from './places.ts'
 import { covers } from './engine/choose.ts'
 import type { HeldWhy } from './engine/engine.ts'
-import { capsOf, keyOf, keyWords, providerWords, type RunOn } from './models-summary.ts'
+import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './models-summary.ts'
+import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
 import { CATALOG, kindOf, type Level, Settings } from './settings.ts'
 import { providerOf } from './usage-ledger.ts'
 import { placeOrder } from '../../shared/space-order.ts'
@@ -60,6 +63,9 @@ export interface HeldFact {
   words: string
   priority?: boolean
   entry?: { name: string; count: number; max: number }
+  /** for a task held for its models with no cap to name: the provider whose usage is at the quota switch point, and what the
+   *  window says (`5 h window at 86%, switch at 80%, until Today 14:00`) */
+  quota?: { name: string; words: string }
   /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both */
   blockedBy?: { zero: boolean; unavailable: boolean }
 }
@@ -192,11 +198,14 @@ export function waitingOf(input: LimitsInput): WaitingNow {
     const hs = of('spaceZero').filter((h) => h.space === key)
     groups.push({ id: `spaceZero:${key}`, title: `Space set to 0 tasks · ${hs[0]!.spaceName}`, limit: '0 tasks', tasks: hs.map(task) })
   }
-  const entries = [...new Set(of('model').map((h) => h.entry?.name ?? 'model'))]
-  for (const name of entries) {
-    const hs = of('model').filter((h) => (h.entry?.name ?? 'model') === name)
+  // a model's cap, or (no cap to name) the provider whose usage is at the quota switch point: a group of its own
+  const nameOf = (h: HeldFact) => h.entry?.name ?? (h.quota ? `quota ${h.quota.name}` : 'model')
+  for (const name of [...new Set(of('model').map(nameOf))]) {
+    const hs = of('model').filter((h) => nameOf(h) === name)
     const e = hs[0]!.entry
-    groups.push({ id: `model:${name}`, title: `Model cap · ${name}`, limit: e ? `${e.count} of ${e.max} at once` : undefined, tasks: hs.map(task) })
+    const q = hs[0]?.quota
+    if (!e && q) groups.push({ id: `quota:${q.name}`, title: `Quota switch point · ${q.name}`, limit: q.words, tasks: hs.map(task) })
+    else groups.push({ id: `model:${name}`, title: `Model cap · ${name}`, limit: e ? `${e.count} of ${e.max} at once` : undefined, tasks: hs.map(task) })
   }
   // every model blocked (0 allowed): nothing will free up, so the tasks wait on the limits, not on a slot
   if (of('blocked').length) {
@@ -368,13 +377,73 @@ function spacesOf(input: LimitsInput): LimitsView['spaces'] {
   return { columns: cols, rows, patterns, totals }
 }
 
+/** the keys of the quota switch, the table's columns */
+const QUOTA_KEYS = ['quota.switchAt', 'quota.switchLast']
+
+/** the quota switch at every level: Everywhere, this machine, and each space of the Spaces table, with a cell per key */
+function quotaTable(input: LimitsInput, machinePlace: string): LimitTable {
+  const level = (id: string, name: string, kind: LimitRow['kind'], lvl: Level): LimitRow => ({
+    id,
+    name,
+    kind,
+    cells: Object.fromEntries(QUOTA_KEYS.map((key) => [key, cellOf(input, key, lvl, id, false)])),
+  })
+  return {
+    columns: QUOTA_KEYS.map((key) => ({ key, ...titleOf(key) })),
+    rows: [
+      level('all', 'Everywhere', 'all', 'all'),
+      level(machinePlace, input.machineName, 'machine', 'machine'),
+      ...quotaSpaces(input).map(({ id, name, key }) => level(id, name, 'space', { space: key })),
+    ],
+  }
+}
+
+/** the spaces the quota table lists: the Spaces table's, and the home space too where it sets a key of the quota switch (a coordinator
+ *  of home chooses by it, though home holds no tasks) */
+function quotaSpaces(input: LimitsInput) {
+  const listed = listedSpaces(input)
+  const homeSets = QUOTA_KEYS.some((k) => input.settings.pick(k, { space: HOME }).from === 'space')
+  return homeSets && !listed.some((x) => x.key === HOME) ? [{ id: placeId.home(input.host), name: 'home', key: HOME }, ...listed] : listed
+}
+
+/** a provider's quota switch for the bars: the share each level that sets one marks, and what a level does now where one of its
+ *  windows is at its switch point (quota-switch.ts: only a usable reading holds a start off) */
+function switchOf(input: LimitsInput, p: SummaryProvider): LimitSwitch | undefined {
+  const s = input.settings
+  const levels = [
+    { where: input.machineName, own: false, level: 'machine' as Level },
+    ...listedSpaces(input).map(({ name, key }) => ({ where: name, own: true, level: { space: key } as Level })),
+  ].flatMap((l) => {
+    const pick = s.pick('quota.switchAt', l.level)
+    const at = switchShare(pick.value)
+    // a space that follows the machine is the machine's line; only one that sets its own is a mark and a line of its own
+    return at === undefined || (l.own && pick.from !== 'space') ? [] : [{ ...l, at }]
+  })
+  if (!levels.length) return undefined
+  const figure = usableFigure(p.quota, p.quotaRead, input.now)
+  const marks = levels.map((l) => ({ at: l.at, where: l.where }))
+  const words = figure
+    ? levels.flatMap((l) => {
+        const hold = holdOf(p.provider, figure, l.at, input.now)
+        if (!hold) return []
+        const until = hold.resetAt !== undefined ? ` until ${clock(hold.resetAt)}` : ' until a fresher reading is below it'
+        return [`${l.own ? `${l.where}: ` : ''}New starts go to backups${until} · ${hold.window} window at ${Math.round(hold.share)}%${hold.estimate ? ' (estimate)' : ''}`]
+      })
+    : []
+  return { marks, words }
+}
+
 /** the Providers table: every provider the summary has (its entries, agents, runs, usage or run-outs), with what runs by role */
 function providersOf(input: LimitsInput): LimitProvider[] {
-  return input.summary.providers.map((p) => ({
-    ...p,
-    ...byRoleOf(input.runs, (k) => providerOf(k) === p.provider),
-    models: p.models.map((m) => ({ ...m, ...byRoleOf(input.runs, (k) => k === m.key) })),
-  }))
+  return input.summary.providers.map((p) => {
+    const quota = switchOf(input, p)
+    return {
+      ...p,
+      ...byRoleOf(input.runs, (k) => providerOf(k) === p.provider),
+      models: p.models.map((m) => ({ ...m, ...byRoleOf(input.runs, (k) => k === m.key) })),
+      ...(quota ? { switch: quota } : {}),
+    }
+  })
 }
 
 /** the view of Settings → Models → Limits & usage: every table, the providers and the waiting groups (read only; the writes are the setting action) */
@@ -385,6 +454,7 @@ export function limitsView(input: LimitsInput): LimitsView {
     at: input.now,
     machine: { id: machinePlace, name: input.machineName, herdr: input.herdr },
     machineTable: machineTable(input, machineColumns(s), machinePlace),
+    quota: quotaTable(input, machinePlace),
     alerts: machineTable(input, ALERT_KEYS, machinePlace),
     spaces: spacesOf(input),
     providers: providersOf(input),

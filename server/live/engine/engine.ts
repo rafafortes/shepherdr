@@ -85,7 +85,8 @@ import { excludedKey, findModel, knowsModels } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
-import { allBlocked, blockedOnly, blockedWords, capWords, choose, waitShort, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
+import { allBlocked, blockedOnly, blockedWords, capWords, choose, quotaWords, waitShort, waitWhy, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
+import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
 import { modelKey, type UsageLedger } from '../usage-ledger.ts'
 import * as G from './git.ts'
@@ -1105,6 +1106,11 @@ export class Engine extends Emitter<Events> {
   /** the provider of a model key is out now (its run-outs, or the return watch's outage: source.ts): a harness out is not
    *  chosen, the next of its chain is (choose.ts). Unset: nothing is out */
   outNow?: (key: string) => { until?: string } | undefined
+  /** the usage of the provider of a model key is at or past the quota switch of a space now (quota-switch.ts; source.ts): a
+   *  new start skips that entry of its chain. Unset, or off at that space: nothing is held by it */
+  quotaNow?: (key: string, space: string) => QuotaHold | undefined
+  /** what a chain does at a space when the quota switch alone holds every entry that could start (quota.switchLast) */
+  quotaLast?: (space: string) => SwitchLast
   /** the headless runs (the advisor's, the reviewer's) that hold a slot while they run: lease, unlease */
   private leased = new Map<string, Run>()
   /** the starts and switches on their way (a chat's key → the run it goes to): counted on the model they go to from the
@@ -2252,10 +2258,11 @@ export class Engine extends Emitter<Events> {
 
   /** what keeps one more agent of a space off a model now under the caps: its entries that are blocked (0 allowed) or full,
    *  or none when it has room. Out is not looked at: this is for a start on a model already chosen (a restart by hand, a
-   *  relaunch, the way back), whose provider is the chooser's to judge. `except`: the chat that starts, not counted against
-   *  itself (a task's id, or a coordinator's key) */
-  capHold(space: string, key: string, except?: string): Blocked<null>[] | undefined {
-    const c = this.decide<null>(space, [{ harness: null, key }], except)
+   *  relaunch, the way back), whose provider is the chooser's to judge, and so is the quota switch (`quota` off): only a
+   *  coordinator's way back asks for it (strict), so it is not sent back to a provider at its switch point. `except`: the
+   *  chat that starts, not counted against itself (a task's id, or a coordinator's key) */
+  capHold(space: string, key: string, except?: string, quota: 'strict' | 'off' = 'off'): Blocked<null>[] | undefined {
+    const c = this.decide<null>(space, [{ harness: null, key }], except, [], undefined, quota)
     return 'wait' in c ? c.wait : undefined
   }
 
@@ -2296,9 +2303,28 @@ export class Engine extends Emitter<Events> {
   }
 
   /** the choice among a role's options for a space, under the caps as they are now (choose.ts). `except`: a task's own run,
-   *  `plus`: the runs a pass has started already, `pass`: the line computation the runs are read once for */
-  decide<T>(space: string, options: Option<T>[], except?: string, plus: Run[] = [], pass?: Pass): Choice<T> {
-    return choose<T>({ space, options, runs: this.runs(except, plus, pass), machine: this.settings.maxAtOnce(), own: this.settings.maxAtOnce(space), unavailable: excludedKey })
+   *  `plus`: the runs a pass has started already, `pass`: the line computation the runs are read once for. `quota`: how the
+   *  quota switch counts: for a new start (new: an entry at the space's threshold is skipped, and where nothing else can
+   *  start the first of them starts anyway, or waits, as quota.switchLast says), for the way back to a primary (strict: such
+   *  an entry always waits, nothing is sent back to a provider at its switch point), or not at all (off: a start by hand, a
+   *  relaunch, a restart sheet: the provider is the human's choice) */
+  decide<T>(space: string, options: Option<T>[], except?: string, plus: Run[] = [], pass?: Pass, quota: 'new' | 'strict' | 'off' = 'new'): Choice<T> {
+    const held = quota === 'off' || !this.quotaNow ? options : options.map((o) => (o.quota ? o : this.withQuota(o, space)))
+    return choose<T>({
+      space,
+      options: held,
+      runs: this.runs(except, plus, pass),
+      machine: this.settings.maxAtOnce(),
+      own: this.settings.maxAtOnce(space),
+      unavailable: excludedKey,
+      ...(quota === 'strict' ? { last: 'wait' as const } : this.quotaLast ? { last: this.quotaLast(space) } : {}),
+    })
+  }
+
+  /** an option with the quota hold its provider has at a space's threshold, when it has one */
+  private withQuota<T>(o: Option<T>, space: string): Option<T> {
+    const q = this.quotaNow?.(o.key, space)
+    return q ? { ...o, quota: q } : o
   }
 
   /** whether a model key is blocked (0 allowed) for a space now: nothing starts on it, in any role (choose.ts) */
@@ -2347,7 +2373,7 @@ export class Engine extends Emitter<Events> {
   /** a wait in words for a card: `Codex (default) (4 of 4 at once), pi · spark/… (out until 17:00) — every model it may
    *  use is full or out` */
   capWaitLine(wait: Blocked<{ step: number; h: Harness }>[]) {
-    return `${this.waitIn(wait)} — every model it may use is full or out`
+    return `${this.waitIn(wait)} — every model it may use is ${waitWhy(wait)}`
   }
 
   /** a chain's wait in words, each harness as its chain names it (chainWords), the spaces as they show */
@@ -4608,7 +4634,7 @@ export class Engine extends Emitter<Events> {
   /** the answer to a round that was counted: the reviewer and the words to pass, and why it is not the primary */
   reviewWords(id: string, a: Round) {
     const why = a.why
-      ? ` (${a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is ${a.why.unavailable ? UNAVAILABLE : 'blocked (0 allowed)'}` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
+      ? ` (${a.why.why === 'quota' ? `${chainWords(a.why.harness.h)} is at its quota switch point (${quotaWords(a.why.quota!)})` : a.why.why === 'out' ? `${chainWords(a.why.harness.h)} is out${a.why.until ? ` until ${a.why.until}` : ''}` : a.why.why === 'blocked' ? `${chainWords(a.why.harness.h)} is ${a.why.unavailable ? UNAVAILABLE : 'blocked (0 allowed)'}` : `${chainWords(a.why.harness.h)} is at its limit, ${a.why.cap!.count} of ${a.why.cap!.max} at once`})`
       : ''
     const prompt = reviewerPromptPath(id, a.round)
     const t = this.task(id)
@@ -4630,7 +4656,7 @@ export class Engine extends Emitter<Events> {
         ? `No reviewer may run under the limits: every reviewer ${id} may use is blocked (0 allowed). No round is counted, and nothing waits: say in your summary that this review did not run because of the limits, and report without it.`
         : `No reviewer may run: every reviewer ${id} may use is ${b.is}. No round is counted, and nothing waits: say in your summary that this review did not run because of the limits and the available models, and report without it.`
     }
-    return `Every reviewer ${id} may use is full or out: ${this.waitIn(wait)}. End your turn now; Shepherdr wakes you here when one is free, with the reviewer to use.`
+    return `Every reviewer ${id} may use is ${waitWhy(wait)}: ${this.waitIn(wait)}. End your turn now; Shepherdr wakes you here when one is free, with the reviewer to use.`
   }
 
   /**

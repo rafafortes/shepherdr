@@ -617,10 +617,14 @@ export function demoSample(): Sample {
 export function heldFor(
   s: Settings,
   workingIn: Record<string, number>,
+  /** a provider at the quota switch point that holds a task of gtm whose chain has nowhere else to go (the space waits for the
+   *  refill): its name, its window in words, and the short line of its row */
+  quota?: { name: string; words: string; short: string },
 ): { held: HeldFact[]; advisor: { chat: string; task?: string; words: string }[]; reviews: { task: string; space: string; words: string }[] } {
   const cap = s.spaceMax('gtm')
   const held: HeldFact[] = [
     { id: 'HP-204', space: 'herdr-projects', spaceName: 'herdr-projects', why: 'machine', words: 'Waiting for the machine' },
+    ...(quota ? [{ id: 'GTM-23', space: 'gtm', spaceName: 'gtm', why: 'model' as const, words: `Waiting: ${quota.short}`, quota: { name: quota.name, words: quota.words } }] : []),
     ...(cap === null
       ? []
       : [{ id: 'GTM-17', space: 'gtm', spaceName: 'gtm', why: 'space' as const, words: 'Waiting for a free slot of gtm', entry: { name: 'gtm', count: workingIn.gtm ?? 0, max: cap } }]),

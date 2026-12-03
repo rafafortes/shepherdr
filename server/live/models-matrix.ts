@@ -11,6 +11,7 @@ import { agentRow, Chain, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Sett
 import { effortsOf, excludedKey, findModel, knowsModels } from './models.ts'
 import { keyOf } from './models-summary.ts'
 import { placeId } from './places.ts'
+import type { QuotaHold } from './quota-switch.ts'
 
 /** the roles the table's column groups are, in order */
 const ROLES: { role: MatrixRole; title: string; chain: Chain }[] = [
@@ -106,6 +107,9 @@ export function matrixLevels(s: Settings, machine: { host: string; name: string 
 /** what the table reads besides the settings: whether a model key's provider is out now (the engine's own read), until when */
 export interface MatrixOpts {
   out?: (key: string) => { until?: string } | undefined
+  /** whether a model key's provider is at or past the quota switch point a level reads (the engine's own read): its window
+   *  and share, until when */
+  quota?: (key: string, level: Level) => QuotaHold | undefined
   /** a level whose row the screen needs though it sets nothing (the home space a Settings page edits), as a place id */
   include?: string
 }
@@ -159,15 +163,25 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
           if (!kind) continue
           const h = fitHarness({ kind, model: val(x.model).value, effort: val(x.effort).value })
           const key = keyOf(kind, h.model)
-          const why = zero.some((e) => covers(e.pattern, key)) ? ('blocked' as const) : excludedKey(key) ? ('unavailable' as const) : opts.out?.(key) ? ('out' as const) : undefined
-          const until = why === 'out' ? opts.out?.(key)?.until : undefined
+          const hold = opts.quota?.(key, level)
+          const why =
+            zero.some((e) => covers(e.pattern, key)) ? ('blocked' as const) : excludedKey(key) ? ('unavailable' as const) : opts.out?.(key) ? ('out' as const) : hold ? ('quota' as const) : undefined
+          const until = why === 'out' ? opts.out?.(key)?.until : why === 'quota' ? hold?.until : undefined
           steps.push({
             slot: x.id,
             cli: CLI_NAME[kind] ?? kind,
             model: h.model ? (findModel(kind, h.model)?.label ?? h.model) : '',
             effort: h.effort ?? '',
             set: { cli: cli.set, model: val(x.model).set, effort: val(x.effort).set },
-            ...(why ? { mark: { why, ...(until ? { until } : {}) } } : {}),
+            ...(why
+              ? {
+                  mark: {
+                    why,
+                    ...(until ? { until } : {}),
+                    ...(why === 'quota' && hold ? { share: Math.round(hold.share), window: hold.window, at: Math.round(hold.at), ...(hold.estimate ? { estimate: true as const } : {}) } : {}),
+                  },
+                }
+              : {}),
           })
         }
         const inherited = slots

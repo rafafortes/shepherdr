@@ -328,6 +328,9 @@ const agentRows = (group: string, role: string, cli: string[], model: string, ef
 /** the Settings page of Autopilot's heartbeat */
 /** the Settings section of the quota reads and the warning share: drawn on Settings → Models, not as a page */
 export const QUOTAS = 'Quotas'
+/** the Settings section of the quota switch: the share at which new starts leave a provider, and what happens when no entry of
+ *  a chain can start for it. Set at Everywhere, a machine or a space; drawn on Settings → Models → Limits & usage, not as a page */
+export const QUOTA_SWITCH = 'Quota switching'
 export const AUTOPILOT = 'Autopilot'
 /** the Settings section of the lists of available models, one per chat CLI (OpenCode has a section of its own) */
 const AVAILABLE = 'Available models'
@@ -642,6 +645,30 @@ export const CATALOG: Section[] = [
     levels: ['all'],
     about: "What Shepherdr reads of each provider's quota, and when it warns. Shown on Settings → Models, above the summary.",
     rows: [...BASE_QUOTA_ROWS],
+  },
+  {
+    // before a provider's quota runs out (quota-switch.ts, choose.ts): a new start skips an entry of its chain whose provider
+    // has a usable reading with a window at or past this share, until the window refills or a fresher reading is below it.
+    // Off by default: nothing changes until it is set. A space sets its own (a low-priority space leaves a provider at 60%
+    // while another goes on to 90%): the most specific level that sets it wins (pick)
+    name: QUOTA_SWITCH,
+    about: "When a new start leaves a provider for the next entry of its chain, before the provider's quota runs out. Shown on Settings → Models → Limits & usage.",
+    rows: [
+      {
+        label: 'Switch to backups at',
+        key: 'quota.switchAt',
+        value: 'off',
+        num: { min: 10, max: 99, unit: '%', off: true },
+        hint: "A new start skips an entry whose provider has a window of its quota at or past this share (read from the provider, or OpenCode Go's estimate), and goes to the next entry, until that window refills or a fresher reading is below it. Running agents are never touched, and a provider with no fresh reading is never skipped. Off: only a run-out, a cap or an error moves a start.",
+      },
+      {
+        label: 'If no entry can start',
+        key: 'quota.switchLast',
+        value: 'use it anyway',
+        options: ['use it anyway', 'wait for the refill'],
+        hint: 'When the threshold alone keeps every entry of a chain from starting. Use it anyway: the first entry held only by the threshold starts, so the threshold never stalls a task. Wait for the refill: the task is held, as for a run-out, until a window refills or a fresher reading is below the threshold.',
+      },
+    ],
   },
   {
     // how many of one space's tasks work at once on this machine, inside the machine's own limit (engine.room): a space

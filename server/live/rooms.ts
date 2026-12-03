@@ -86,7 +86,9 @@ function roomIn(key: string, i: RoomInput): RestartRoom {
     // short enough for a row: a time today needs no day, and its quota is in its line below (what holds it is said)
     const short =
       b.why === 'out' ? `Out${b.until ? ` until ${b.until.replace(/^Today /, '')}` : ''}` : b.unavailable ? 'Not available' : b.why === 'blocked' ? 'Blocked' : `Full ${b.cap!.count} of ${b.cap!.max}`
-    return { state: b.why, short, ...warn, words: `${capWords(b, i.shown)}${now ? `: ${now}` : ''}.`, ...quota }
+    // coverage-exempt: the sheet asks about one key with no quota hold, so a wait here is never a quota one
+    const state = b.why === 'quota' ? ('full' as const) : b.why
+    return { state, short, ...warn, words: `${capWords(b, i.shown)}${now ? `: ${now}` : ''}.`, ...quota }
   }
   const tight = roomLeft({ space: i.space, options: [], runs: i.runs, machine: i.machine, own: i.own }, key)
   if (tight) {

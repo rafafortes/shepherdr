@@ -9,6 +9,7 @@
 import { harnessGroups, inHarness } from '../../shared/harness.ts'
 import { type MaxEntry, parseMaxAtOnce } from '../../shared/model-caps.ts'
 import { shareOf } from '../../shared/quota-words.ts'
+import type { QuotaHold, SwitchLast } from './quota-switch.ts'
 import type {
   MatrixRole,
   ModelsSummary,
@@ -166,6 +167,10 @@ export interface SummaryInput {
   runs?: RunOn[]
   /** the entry that holds each task now waiting for a model's cap, by its name (the model key or the provider) */
   heldBy?: string[]
+  /** whether a model key's provider is at or past the quota switch point of a space now (source.ts quotaAt: the space's own
+   *  threshold, else the machine's or Everywhere's), and what a chain does where that alone holds every entry of it */
+  quotaHold?: (key: string, spaceKey: string) => QuotaHold | undefined
+  quotaLast?: (spaceKey: string) => SwitchLast
   /** providers to show even when nothing else names them (a provider a models.maxAtOnce entry caps, with no agent yet) */
   providers?: string[]
   /** the models.maxAtOnce patterns (entryPatterns): one that names a model (no glob) lists that model with its cap, even where
@@ -446,7 +451,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
   })
   // the providers in use first, by the week's tokens; then those nothing uses, by name
   rows.sort((a, b) => Number(a.idle) - Number(b.idle) || b.usage.d7.tokens - a.usage.d7.tokens || a.name.localeCompare(b.name))
-  const warnings = [...warningsOf(f, conf, rows), ...quotaWarningsOf(f, conf, rows)]
+  const warnings = [...warningsOf(f, conf, rows), ...quotaWarningsOf(f, conf, rows), ...quotaChainWarningsOf(f, conf)]
   return { at: f.now, ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}), providers: rows, spaces: spaceUsageOf(f), warnings, caps: capsTextOf(f) }
 }
 
@@ -662,6 +667,41 @@ export function sharedQuotaRows(rows: SummaryProvider[]): { figure: QuotaFigure;
   const groups = new Map<QuotaFigure, SummaryProvider[]>()
   for (const r of rows) if (!r.local && r.quota) groups.set(r.quota, [...(groups.get(r.quota) ?? []), r])
   return [...groups].map(([figure, list]) => ({ figure, rows: list }))
+}
+
+/** the quota switch's warning: a role of a space whose every entry is at its quota switch point (quota.switchAt at that space),
+ *  so a new start has nowhere else to go. Where "If no entry can start" waits, the starts are held until a refill (a risk); where it
+ *  uses the first anyway, they go on (a note). A chain with an entry that has room, or a provider with no usable reading,
+ *  says nothing */
+function quotaChainWarningsOf(f: SummaryInput, conf: ConfRec[]): SummaryWarning[] {
+  const hold = f.quotaHold
+  if (!hold) return []
+  const groups = new Map<string, ConfRec[]>()
+  for (const c of conf) groups.set(`${c.spaceKey}|${c.role}`, [...(groups.get(`${c.spaceKey}|${c.role}`) ?? []), c])
+  const out: SummaryWarning[] = []
+  for (const [id, list] of groups) {
+    const holds = list.flatMap((c) => {
+      const h = hold(c.key, c.spaceKey)
+      return h ? [h] : []
+    })
+    const first = list[0]
+    // one entry with room, or a provider with no usable reading, and the chain has somewhere to go
+    if (!first || holds.length < list.length) continue
+    const wait = f.quotaLast?.(first.spaceKey) === 'wait'
+    const parts = [...new Map(holds.map((h) => [h.provider, h])).values()].map(
+      (h) => `${providerWords(h.provider)} ${h.estimate ? 'estimate ' : ''}${Math.round(h.share)}% (${h.window} window, switch at ${Math.round(h.at)}%${h.until ? `, until ${h.until}` : ''})`,
+    )
+    out.push({
+      id: `quotachain:${id}`,
+      level: wait ? 'risk' : 'note',
+      words: `${TITLE[first.role]} in ${first.space}: every entry of its chain is at its quota switch point: ${andWords(parts)}.`,
+      fix: wait
+        ? 'New starts wait for a refill. Add a backup on another provider, raise the switch point, or set "If no entry can start" to use it anyway.'
+        : 'New starts use the first entry anyway. Add a backup on another provider, or raise the switch point.',
+      go: { row: f.rows.includes(placeId.space(first.spaceKey, f.host)) ? placeId.space(first.spaceKey, f.host) : placeId.machine(f.host), slot: `${first.role}.0` },
+    })
+  }
+  return out
 }
 
 /** a list in words: "a", "a and b", "a, b and c" */

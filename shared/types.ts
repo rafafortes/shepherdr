@@ -833,8 +833,10 @@ export interface MatrixStep {
   model: string
   effort: string
   set: { cli: boolean; model: boolean; effort: boolean }
-  /** not on its CLI's list of available models, blocked (0 allowed in the caps), or its provider is out (until when, if known) */
-  mark?: { why: 'unavailable' | 'blocked' | 'out'; until?: string }
+  /** not on its CLI's list of available models, blocked (0 allowed in the caps), its provider is out (until when, if known), or
+   *  its provider's usage is at or past the row's quota switch point (its window and share, when it refills; an estimate is
+   *  said so) */
+  mark?: { why: 'unavailable' | 'blocked' | 'out' | 'quota'; until?: string; share?: number; window?: string; at?: number; estimate?: true }
 }
 /** a role's chain at a row: its steps that are on, Primary first (a backup that is off is not one), where the keys the row
  *  does not set come from, and whether the chain the row sets is the very one it would read from the level above */
@@ -1209,6 +1211,16 @@ export interface LimitByRole {
 /** a provider of the Providers table: the summary's row (quota, run-outs, its cap), with what runs by role and its models */
 export interface LimitProvider extends Omit<SummaryProvider, 'models'>, LimitByRole {
   models: (SummaryModel & LimitByRole)[]
+  /** the quota switch on its usage bars: the switch points to mark (this machine's, and each space's own that differs), and
+   *  where a window is at one, what the level does now (`New starts go to backups until Thu 5:29 AM · 5 h window at 86%`) */
+  switch?: LimitSwitch
+}
+/** a provider's quota switch as the Limits & usage tab draws it */
+export interface LimitSwitch {
+  /** a share to mark on each window's bar: this machine's switch point first, then the spaces' that set their own, with where */
+  marks: { at: number; where: string }[]
+  /** one line per level that holds new starts off the provider now, this machine's first, a space's with its name in front */
+  words: string[]
 }
 /** a task that waits now, by its id and space (its key, shown as its name), and its line as its row says it */
 export interface WaitingTask {
@@ -1279,6 +1291,8 @@ export interface LimitsView {
   machine: { id: string; name: string; herdr: boolean }
   /** Machine: Everywhere and this machine, the limits to start tasks by (and Merge train when Everywhere sets it) */
   machineTable: LimitTable
+  /** the quota switch (quota.switchAt, quota.switchLast) at each level it can be set at: Everywhere, this machine and each space */
+  quota: LimitTable
   /** Machine, the second group: when this machine's coordinator is told (alerts) */
   alerts: LimitTable
   spaces: LimitSpaces

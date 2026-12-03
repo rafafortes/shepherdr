@@ -67,7 +67,7 @@ import { SECRET as COMMANDCODE_KEY, readCommandCode as readCommandCodeQuota } fr
 import { followCommand, isCommand } from './commands.ts'
 import { dictate as dictation } from './dictate.ts'
 import { DISMISSED, dismissKind, dismissWords } from './dismiss.ts'
-import { allBlocked, type Blocked, blockedOnly, blockedWords, type Run, waitWords } from './engine/choose.ts'
+import { allBlocked, type Blocked, blockedOnly, blockedWords, quotaWords, type Run, untilWords, waitWhy, waitWords } from './engine/choose.ts'
 import { age, askOf, type BackupPlan, backupHarness, capWords, checkTitle, Engine, ended, type HeldWhy, type Retune, type StartLine, type TaskRec, waitingLine } from './engine/engine.ts'
 import { sh } from './engine/git.ts'
 import { type BackfillAgent, type BackfillGate, type BackfillTask, EvalLedger } from './eval-ledger.ts'
@@ -111,6 +111,7 @@ import { ProfileSchedules } from './profile-schedule.ts'
 import { type Change, PROFILES_ON_MAIN, ProfileStore, Profiles, type Site, waitingPicks } from './profiles.ts'
 import { type BackWhy, backupCardWords, backupKeptLine, coordinatorHandOverLine, coordinatorPrompt, privatePrompt, relaunchedLine, restartLine, resumedLine, wentBackCardWords } from './prompts.ts'
 import { alertShare, Quotas } from './quotas.ts'
+import { holdOf, switchLastOf, switchShare, type QuotaHold } from './quota-switch.ts'
 import { claudeProjectDirs, piSessionDirs } from './readers/find.ts'
 import { RequestedNewsMailbox } from './requested-news.ts'
 import { agentCounts, FOLDERS, folderSize, orphanChromes, type Resources } from './resources.ts'
@@ -243,6 +244,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     alert: (provider, window, title, body) =>
       this.alert({ id: randomUUID(), from: 'Shepherdr', title: clip(title, TITLE_MAX), body: clip(body, BODY_MAX), go: { place: placeId.home() }, tag: `quota:${provider}:${window}` }),
     emit: () => this.emit('snapshot'),
+    // a finished read may move a provider past its switch point or back under it: the held tasks decide again
+    read: () => this.engine.release(),
     main: !BOX,
   })
   /** the primary models of the roles whose agents a backup took over: asked now and then whether they answer again
@@ -467,6 +470,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.engine.startsWait = (t) => this.startsWait(t)
     // a provider that is out now is not chosen for a start (engine.chainOptions): the run-outs and the return watch's outage
     this.engine.outNow = (key) => this.outNow(key)
+    this.engine.quotaNow = (key, space) => this.quotaNow(key, space)
+    this.engine.quotaLast = (space) => switchLastOf(this.settings.get('quota.switchLast', space || undefined))
     // a task the way back takes again shows in line, not as one that needs the human
     this.engine.goesBack = (t) => this.goingBack.get(`${t.id}/Agent`)
     // an outage kept before this start (or written by another path) and a Settings that has since named a different primary:
@@ -900,7 +905,24 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       .heldTasks()
       .filter((t) => t.held?.why === 'model' || t.held?.why === 'blocked')
       .flatMap((t) => this.engine.waitingFor(t))
-    return { now, settings: this.settings, host: HOST, spaces, rows, usage: this.usage, agents, tasks, watch, quota: this.quotas.summary(now), runs, heldBy, providers, capped }
+    return {
+      now,
+      settings: this.settings,
+      host: HOST,
+      spaces,
+      rows,
+      usage: this.usage,
+      agents,
+      tasks,
+      watch,
+      quota: this.quotas.summary(now),
+      runs,
+      heldBy,
+      providers,
+      capped,
+      quotaHold: (key, spaceKey) => this.quotaAt(key, { space: spaceKey }),
+      quotaLast: (spaceKey) => switchLastOf(this.settings.get('quota.switchLast', spaceKey)),
+    }
   }
 
   /** Settings → Models → Limits & usage (limits-view.ts): every limit of this machine at its levels with the numbers now, the spaces' and the
@@ -934,7 +956,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const key = this.places.space(t.project)?.name ?? '~'
       const why = t.held!.why
       const c = why === 'model' || why === 'blocked' ? this.engine.taskChoice(t) : undefined
-      const full = c && 'wait' in c ? c.wait.find((b) => b.why !== 'out' && b.cap) : undefined
+      const full = c && 'wait' in c ? c.wait.find((b) => b.why !== 'out' && b.why !== 'quota' && b.cap) : undefined
+      const quota = c && 'wait' in c && !full ? c.wait.find((b) => b.why === 'quota') : undefined
       const cap = why === 'space' || why === 'spaceZero' ? this.engine.spaceCap(t) : undefined
       return {
         id: t.id,
@@ -945,6 +968,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         ...(t.priority ? { priority: true } : {}),
         ...(why === 'blocked' && c && 'wait' in c ? { blockedBy: { zero: c.wait.some((b) => !b.unavailable), unavailable: c.wait.some((b) => b.unavailable) } } : {}),
         ...(full?.cap ? { entry: { name: patternName(full.name), count: full.cap.count, max: full.cap.max } } : cap ? { entry: { name: cap.shown, count: cap.working, max: cap.max } } : {}),
+        ...(quota?.quota ? { quota: { name: patternName(quota.name), words: `${quotaWords(quota.quota)}${untilWords(quota.quota)}` } } : {}),
       }
     })
     const advisor = this.advices.waiting().flatMap((r) => {
@@ -2172,7 +2196,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.limitsKept = undefined
     if (key === 'tasks.archiveAfter') this.engine.autoArchive()
     // a limit that changed may free a held task (or hold one): the held ones are looked at again
-    if (key.startsWith('machine.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
+    if (key.startsWith('machine.') || key.startsWith('quota.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
     // an agent's CLI, model or effort: the restart hint of the chats open now, and the way back re-reads what Settings name
     if (/^(task|coordinator)\.(agent|model|effort)$/.test(key)) {
       this.reconcileReturns()
@@ -2338,7 +2362,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  for the whole wait; else (a start by hand) it is only refused */
   private refuseFull(id: string, wait: Blocked<unknown>[], words: (h: unknown) => string, waits: boolean): Promise<never> {
     const shown = waitWords(wait, { words, shown: (s) => this.places.shownName(s) })
-    const text = waits ? `Not started yet: every model it may use is full or out: ${shown}. It starts once one has room.` : this.engine.capRefusal('Not started', wait as Blocked<null>[])
+    const text = waits ? `Not started yet: every model it may use is ${waitWhy(wait)}: ${shown}. It starts once one has room.` : this.engine.capRefusal('Not started', wait as Blocked<null>[])
     if (!waits || !this.capWaits.has(id)) this.capNote(id, text)
     if (waits) this.waitForRoom(id, { kind: 'start', at: Date.now() })
     return Promise.reject(new Error(text))
@@ -2452,6 +2476,29 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   }
 
   /**
+   * Whether the usage of a model key's provider holds a new start of a space off it now (quota-switch.ts): the space's
+   * threshold (quota.switchAt, its own value or the machine's or Everywhere's; off by default) against the provider's usable
+   * reading, and when its window refills. None while the threshold is off, the provider has no usable reading (no read of its
+   * own, its switch off, its last read failed, an API-key login, a stale figure) or no window is at it: it never skips on a
+   * reading it cannot trust.
+   */
+  private quotaNow(key: string, space: string): QuotaHold | undefined {
+    return this.quotaAt(key, space ? { space } : 'machine')
+  }
+
+  /** the same at any level the Models table has a row for (Everywhere, this machine or a space): the hold a chain cell marks */
+  private quotaAt(key: string, level: Level): QuotaHold | undefined {
+    const at = switchShare(this.settings.pick('quota.switchAt', level).value)
+    if (at === undefined) return undefined
+    const now = Date.now()
+    const provider = providerOf(key)
+    const figure = this.quotas.reading(provider, now)
+    const hold = figure ? holdOf(provider, figure, at, now) : undefined
+    if (!hold) return undefined
+    return hold.resetAt !== undefined ? { ...hold, until: clockWords(hold.resetAt, now, this.settings.zone()) } : hold
+  }
+
+  /**
    * The reset that ends this takeover, read once when it is noted: the one the provider's newest run-out named (retry.ts
    * resetOf, kept with the run-out in usage.json), and only where the takeover is itself a run-out — being signed out, or
    * a model that is not there, is no allowance that comes back. Kept on the outage (return.ts) rather than worked out
@@ -2485,7 +2532,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const space = this.places.space(t.project)?.name
       if (space === undefined || returnMode(this.settings.get('backup.watchReturn', space)) !== 'go back' || !this.idleForBack(`${t.id}/Agent`)) continue
       const primary = t.agent ?? this.settings.harness('task', space)
-      const c = this.engine.decide(space, this.engine.chainOptions([{ h: primary }]), t.id, extra)
+      const c = this.engine.decide(space, this.engine.chainOptions([{ h: primary }]), t.id, extra, undefined, 'strict')
       if ('wait' in c) continue
       extra.push({ key: keyOf(primary.kind, primary.model), space, role: 'task', id: t.id })
       try {
@@ -2503,7 +2550,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const space = this.spaceKey(id)
       if (returnMode(this.settings.get('backup.watchReturn', space || undefined)) !== 'go back' || !this.idleForBack(id)) continue
       const primary = this.settings.harness('coordinator', space || undefined)
-      const c = this.engine.decide(space ?? '', this.engine.chainOptions([{ h: primary }]), undefined, extra)
+      const c = this.engine.decide(space ?? '', this.engine.chainOptions([{ h: primary }]), undefined, extra, undefined, 'strict')
       if ('wait' in c) continue
       extra.push({ key: keyOf(primary.kind, primary.model), space: space ?? '', role: 'coordinator', id })
       try {
@@ -3555,14 +3602,14 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         // space does, and the runs this pass started count against it
         const space = this.places.space(t.project)?.name ?? ''
         // the primary's own outage is the one this pass is taking back: its answer is in, so only the caps count here
-        const to = this.engine.decide(space, [{ harness: primary, key: keyOf(primary.kind, primary.model) }], t.id, extraRuns)
+        const to = this.engine.decide(space, [{ harness: primary, key: keyOf(primary.kind, primary.model) }], t.id, extraRuns, undefined, 'strict')
         if ('wait' in to) {
           // a blocked primary (0 allowed) takes nothing back, and it is not a cap that a start waits on (startsWait)
-          for (const b of to.wait) if (b.why !== 'blocked') cappedModels.add(b.name)
+          for (const b of to.wait) if (b.why === 'full') cappedModels.add(b.name)
           continue
         }
         back = { key: keyOf(primary.kind, primary.model), space, role: 'task', id: t.id }
-      } else if (this.engine.capHold(this.spaceKey(c.key) ?? '', keyOf(primary.kind, primary.model), c.key)) {
+      } else if (this.engine.capHold(this.spaceKey(c.key) ?? '', keyOf(primary.kind, primary.model), c.key, 'strict')) {
         // a coordinator goes back only while its primary has room and is not blocked: else it waits for a later pass, as a
         // task does (never tried, so never given up for that)
         continue
@@ -4382,7 +4429,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return { ok: true, named: namedModels(site), plan: r.plan }
       }
       case 'models-matrix':
-        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key), ...(a.place ? { include: a.place } : {}) })
+        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key), quota: (key, level) => this.quotaAt(key, level), ...(a.place ? { include: a.place } : {}) })
       case 'models-summary':
         return this.summaryNow()
       case 'models-available':

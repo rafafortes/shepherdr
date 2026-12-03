@@ -3,6 +3,10 @@
 // engine (tasks, coordinators' starts and takeovers) and the advisor and reviewer runs (steps to come) call it with what
 // runs now and the settings they read; nothing here reads a setting or a file.
 //
+// The quota switch (quota-switch.ts) comes last: an entry that would start, but whose provider has a usable reading with a window
+// at or past the space's threshold, is skipped as `quota` for a new start. When nothing else can start, the first such entry
+// starts anyway (the default: the threshold alone never stalls a task) or every one waits for its window to refill (`wait`).
+//
 // Two scopes count, and both must have room. The machine's entries (models.maxAtOnce as this machine has it) count every
 // run on this machine. The space's entries (the same setting read at that space: its own value, else the machine's) count
 // the runs of that space only, so a space's sub-limit sits inside the machine's total and can never raise it. Each scope
@@ -10,6 +14,7 @@
 // of its entries; a model entry wins nothing, it adds its own limit.
 import { BLOCKED, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
+import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 
 /** a role that runs an agent on this machine: a task's, a coordinator's, and the headless runs (leases) of the advisor and
  *  the reviewer, which hold a slot while they run */
@@ -29,19 +34,24 @@ export interface Option<H> {
   harness: H
   key: string
   out?: { until?: string }
+  /** its provider's usage is at or past the space's threshold (quota-switch.ts): a new start goes on to the next entry */
+  quota?: QuotaHold
 }
 
 /** a harness that cannot start now and why: out (its provider), full under the entry named (of the machine or of the
- *  space, which counts its runs and its limit), or blocked: the entry named is 0, or the model is not on its CLI's list of
+ *  space, which counts its runs and its limit), at the quota switch point (`quota`: its provider's usage is at or past the
+ *  space's threshold, until its window refills), or blocked: the entry named is 0, or the model is not on its CLI's list of
  *  available models (`unavailable`), so nothing starts on it, now or after a wait (it is never waited for) */
 export interface Blocked<H> {
   harness: H
-  why: 'full' | 'out' | 'blocked'
-  /** the provider, when out; the entry's pattern, when full or blocked; the model's key, when it is not on the list */
+  why: 'full' | 'out' | 'blocked' | 'quota'
+  /** the provider, when out or at the switch point; the entry's pattern, when full or blocked; the model's key, when it is
+   *  not on the list */
   name: string
   cap?: { scope: 'machine' | 'space'; space?: string; count: number; max: number }
   until?: string
   unavailable?: true
+  quota?: QuotaHold
 }
 
 export interface ChooseInput<H> {
@@ -56,6 +66,9 @@ export interface ChooseInput<H> {
   /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): such a model is blocked like
    *  a 0, after the caps' own 0 and before out and full. None: every model is available */
   unavailable?: (key: string) => boolean
+  /** what happens when nothing can start but entries held by the quota switch alone: the first of them starts (anyway, the
+   *  default) or each is waited for (wait). The way back to a primary always waits */
+  last?: SwitchLast
 }
 
 /** the first harness that can start, with the ones before it that could not; or none can, and why each cannot */
@@ -94,6 +107,8 @@ const holdOf = <H>(input: ChooseInput<H>, key: string) => ({
  */
 export function choose<H>(input: ChooseInput<H>): Choice<H> {
   const skipped: Blocked<H>[] = []
+  // the first entry held only by the quota switch: where it sits in the chain and in `skipped` (what is before it)
+  let held: { index: number; at: number } | undefined
   for (const [index, o] of input.options.entries()) {
     const { blocked, full } = holdOf(input, o.key)
     if (blocked) {
@@ -117,8 +132,16 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       skipped.push({ harness: o.harness, why: 'full', name: full.pattern, cap: { scope: full.scope, ...(full.scope === 'space' ? { space: input.space } : {}), count: full.count, max: full.max } })
       continue
     }
+    if (o.quota) {
+      held ??= { index, at: skipped.length }
+      skipped.push({ harness: o.harness, why: 'quota', name: providerOfKey(o.key.toLowerCase()), quota: o.quota, ...(o.quota.until ? { until: o.quota.until } : {}) })
+      continue
+    }
     return { harness: o.harness, index, skipped }
   }
+  // nothing else can start: the first entry held only by the threshold starts, unless the caller waits for the refill
+  const first = held && input.last !== 'wait' ? input.options[held.index] : undefined
+  if (held && first) return { harness: first.harness, index: held.index, skipped: skipped.slice(0, held.at) }
   // what can free up is waited for; a blocked option never is, so only when every one is blocked does the wait hold them
   const waitable = skipped.filter((b) => b.why !== 'blocked')
   return { wait: waitable.length ? waitable : skipped }
@@ -141,10 +164,22 @@ export function roomLeft<H>(input: ChooseInput<H>, key: string): { scope: 'machi
   return best
 }
 
+/** a hold's window in words: `5 h window at 86%, switch at 80%`, `OpenCode Go estimate: 5 h window at 86%, switch at 80%` */
+export const quotaWords = (q: QuotaHold) => `${q.estimate ? 'estimate: ' : ''}${q.window} window at ${Math.round(q.share)}%, switch at ${Math.round(q.at)}%`
+
+/** when a hold ends in words: ` until Today 14:00` (its window's refill), or until a fresher reading is below the threshold
+ *  where the window has no refill time (an estimate's) */
+export const untilWords = (q: QuotaHold) => (q.until ? ` until ${q.until}` : ' until a fresher reading is below it')
+
+/** why a wait holds, in the words that follow "every model it may use is": full or out, and at the quota switch point where
+ *  one entry of it is held by that */
+export const waitWhy = (wait: Blocked<unknown>[]) => (wait.some((b) => b.why === 'quota') ? 'full, out or at its quota switch point' : 'full or out')
+
 /** a capped or out harness in words for a card: `pi · spark is at its limit (4 of 4 at once)`, `pi · commandcode is out
  *  until 17:00`; `shown` names a space the way it shows (a space's own sub-limit says so) */
 export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
   const name = patternWords(b.name)
+  if (b.why === 'quota' && b.quota) return `${name} is at its quota switch point (${quotaWords(b.quota)})${untilWords(b.quota)}`
   if (b.why === 'out') return `${name} is out${b.until ? ` until ${b.until}` : ''}`
   if (b.unavailable) return `${name} is ${UNAVAILABLE}`
   if (b.why === 'blocked') return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is blocked (0 allowed)`
@@ -184,6 +219,7 @@ export function waitWords<H>(wait: Blocked<H>[], o: { words?: (h: H) => string; 
   const shown = o.shown ?? ((s: string) => s)
   return wait
     .map((b) => {
+      if (b.why === 'quota' && b.quota) return `${words(b.harness)} (${quotaWords(b.quota)}${untilWords(b.quota)})`
       if (b.why === 'out') return `${words(b.harness)} (out${b.until ? ` until ${b.until}` : ''})`
       if (b.unavailable) return `${words(b.harness)} (${UNAVAILABLE})`
       const c = b.cap!
@@ -202,6 +238,10 @@ export function waitShort<H>(wait: Blocked<H>[], shown: (space: string) => strin
   const name = (b: Blocked<H>) => (b.name.includes('/') ? b.name.slice(b.name.indexOf('/') + 1) : patternWords(b.name))
   return wait
     .map((b) => {
+      if (b.why === 'quota' && b.quota) {
+        const q = b.quota
+        return `${patternWords(b.name)} at ${Math.round(q.share)}% (${q.window}, switch ${Math.round(q.at)}%)${q.until ? ` until ${q.until.replace(/^Today /, '')}` : ''}`
+      }
       if (b.why === 'out') return `${patternWords(providerOfKey(b.name))} out`
       if (b.unavailable) return `${name(b)} not available`
       const c = b.cap!

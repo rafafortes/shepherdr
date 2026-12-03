@@ -446,7 +446,7 @@ describe('the Limits view as a whole', () => {
   test('the view carries every table, the caps the editors write from, and the waiting groups', () => {
     const s = settings({ machine: { 'models.maxAtOnce': 'spark=4' }, spaces: { gtm: { 'space.maxTasks': '2' } } })
     const view = limitsView(input(s, { held: [held({ id: 'C-1', why: 'slots' })], working: 10, sample }))
-    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'spaces', 'waiting'].sort())
+    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'quota', 'spaces', 'waiting'].sort())
     expect(view.caps.machine).toBe('pi.spark=4')
     expect(view.caps.spaces.map((x) => x.key)).toEqual(['~', 'gtm'])
     expect(view.waiting.groups.map((g) => g.id)).toEqual(['slots'])
