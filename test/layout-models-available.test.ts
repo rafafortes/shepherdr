@@ -435,6 +435,10 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a phone'
       const head = await line(section, 'Claude Code').boundingBox()
       expect(must(head).height).toBeGreaterThanOrEqual(44)
       await line(section, 'Claude Code').tap()
+      // what the tap opened is still coming in: a box measured while it does is a hair short of its height (43.9999 of 44,
+      // seen beside a loaded machine), so each height below is read once what opened has settled
+      await section.getByRole('checkbox', { name: 'Opus 5.5' }).waitFor()
+      await settled(page)
       const row = await section.locator('label', { has: page.getByRole('checkbox', { name: 'Opus 5.5' }) }).boundingBox()
       expect(must(row).height).toBeGreaterThanOrEqual(44)
       const box = await section.getByRole('checkbox', { name: 'Opus 5.5' }).boundingBox()
@@ -452,6 +456,7 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a phone'
       await section.getByRole('button', { name: 'Move blocked models here…' }).tap()
       const dialog = page.getByRole('alertdialog', { name: 'Move blocked models here' })
       await dialog.waitFor()
+      await settled(page)
       const move = await dialog.getByRole('button', { name: 'Move', exact: true }).boundingBox()
       expect(must(move).height).toBeGreaterThanOrEqual(44)
       expect(must(move).x + must(move).width).toBeLessThanOrEqual(390)
