@@ -178,6 +178,45 @@ describe.skipIf(!browser)('Make this the default…', () => {
     }
   })
 
+  test('on a short screen the dialog stays inside it: its levels scroll, and its title and buttons stay in view', async () => {
+    await everyLevelSetsOne()
+    const HEIGHT = 520
+    const page = await chrome().newPage({ viewport: { width: 1440, height: HEIGHT } })
+    try {
+      await openModels(page)
+      const dlg = await openDialog(page)
+      const apply = dlg.getByRole('button', { name: 'Make it the default for 3 levels', exact: true })
+      await apply.waitFor()
+      // the dialog grows in: it is measured once it stands still
+      await settled(page)
+      const edges = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        return { top: r.top, bottom: r.bottom }
+      }
+      const box = await dlg.evaluate(edges)
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      expect(box.bottom).toBeLessThanOrEqual(HEIGHT)
+      // the title above and the buttons below are in view, whatever the list between them holds
+      expect((await dlg.getByRole('heading', { name: "Make gtm's Tasks chain the default" }).evaluate(edges)).top).toBeGreaterThanOrEqual(0)
+      expect((await apply.evaluate(edges)).bottom).toBeLessThanOrEqual(HEIGHT)
+      expect((await dlg.getByRole('button', { name: 'Cancel', exact: true }).evaluate(edges)).bottom).toBeLessThanOrEqual(HEIGHT)
+      // what does not fit scrolls inside the dialog: the last level is out of view until it is scrolled to
+      const body = dlg.locator('#confirm-desc')
+      const sizes = await body.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight, bottom: el.getBoundingClientRect().bottom }))
+      expect(sizes.scroll).toBeGreaterThan(sizes.client)
+      const last = dlg.locator('[data-level="p:vm-str:herdr-projects"]')
+      expect((await last.evaluate(edges)).bottom).toBeGreaterThan(sizes.bottom)
+      await last.scrollIntoViewIfNeeded()
+      expect((await last.evaluate(edges)).bottom).toBeLessThanOrEqual(sizes.bottom + 1)
+      // and its box is still pressed where it now is
+      await dlg.getByRole('checkbox', { name: 'herdr-projects', exact: true }).click()
+      await dlg.getByRole('button', { name: 'Make it the default for 2 levels', exact: true }).waitFor()
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
   test('a refusal is said in the dialog while the levels stay listed: nothing to change with nothing checked, and it writes nothing', async () => {
     await reset()
     // with this machine's own effort gone, only gtm sets a chain, and herdr-projects reads Everywhere's chain for every key

@@ -196,15 +196,17 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby="confirm-title"
         aria-describedby="confirm-desc"
-        className="w-full max-w-[400px] rounded-box bg-bg p-5 shadow-dialog phone:max-w-none"
+        // never taller than the screen: what does not fit scrolls between the title and the buttons, which stay in view
+        className="flex max-h-full w-full max-w-[400px] flex-col rounded-box bg-bg p-5 shadow-dialog phone:max-w-none"
       >
-        <h2 id="confirm-title" className="font-semibold">
+        <h2 id="confirm-title" className="shrink-0 font-semibold">
           {title}
         </h2>
-        <div id="confirm-desc" className="mt-1.5 text-pretty text-fg2">
+        {/* the room at its sides keeps a focus ring at the edge from being cut where it scrolls */}
+        <div id="confirm-desc" className="-mx-1 mt-1.5 min-h-0 overflow-y-auto overscroll-contain px-1 text-pretty text-fg2">
           {children}
         </div>
-        <div className="mt-5 flex justify-end gap-2 phone:flex-col-reverse phone:*:w-full phone:*:justify-center">
+        <div className="mt-5 flex shrink-0 justify-end gap-2 phone:flex-col-reverse phone:*:w-full phone:*:justify-center">
           <Ghost autoFocus={safe} className="h-[34px] text-sm! phone:h-11 phone:text-base!" onClick={onCancel}>
             {cancel}
           </Ghost>
