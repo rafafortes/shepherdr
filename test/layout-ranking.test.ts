@@ -267,7 +267,11 @@ describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
       // and its cell in Settings → Models, one click away
       await s.getByRole('button', { name: 'Edit in Models', exact: true }).click()
       await settled(page)
-      expect(await page.getByRole('region', { name: 'Settings' }).getByRole('table', { name: 'Models by level' }).count()).toBe(1)
+      // Settings → Models is a lazy chunk, and settled() can answer before it is drawn: the table is waited for, since
+      // count() reads what is there (0 of 1, seen in a full run)
+      const models = page.getByRole('region', { name: 'Settings' }).getByRole('table', { name: 'Models by level' })
+      await models.waitFor()
+      expect(await models.count()).toBe(1)
     } finally {
       await page.close()
     }

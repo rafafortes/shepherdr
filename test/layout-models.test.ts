@@ -309,7 +309,8 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       // adding a backup is a change of the chain: its question (nothing of the waiting tasks to apply) says Done
       await answerOnlyNew(page)
       expect(pick('task.fallback2').value).toBe('Codex')
-      // the chain's cell lists it now
+      // the chain's cell lists it now, once the frame of the write has landed
+      await page.locator('[data-cell="all|task"] [data-step]').nth(2).waitFor()
       expect(await page.locator('[data-cell="all|task"] [data-step]').count()).toBe(3)
       await closeEditor(page)
       await editor(page).waitFor({ state: 'detached' })
