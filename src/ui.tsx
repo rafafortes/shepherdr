@@ -41,6 +41,7 @@ export {
   ArrowTopRightOnSquareIcon as OpenIcon,
   ArrowUpIcon as UpIcon,
   ArrowUturnLeftIcon as ReplyIcon,
+  Bars2Icon as GripIcon,
   BellIcon,
   BoltIcon as EffortIcon,
   BookmarkIcon as PinTaskIcon,

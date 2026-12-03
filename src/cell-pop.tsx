@@ -8,7 +8,7 @@ import { Anchored } from './anchored.tsx'
 /** a cell's popover on a desktop: the editor on its surface, anchored to the cell. A press outside it closes it, but not
  *  one in a dialog (the question about the waiting tasks it causes, say: that one is answered, and the editor waits);
  *  Escape closes it too, unless a choice list inside it took the key first */
-export function Pop({ onClose, children }: { onClose: () => void; children: ReactNode }) {
+export function Pop({ onClose, label = 'Edit this setting', children }: { onClose: () => void; label?: string; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const down = (e: PointerEvent) => {
@@ -26,7 +26,7 @@ export function Pop({ onClose, children }: { onClose: () => void; children: Reac
   }, [onClose])
   return (
     <Anchored>
-      <div ref={ref} role="dialog" aria-label="Edit this setting" className="popover text-left">
+      <div ref={ref} role="dialog" aria-label={label} className="popover text-left">
         {children}
       </div>
     </Anchored>

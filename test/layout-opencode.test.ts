@@ -38,14 +38,19 @@ describe.skipIf(!browser)('OpenCode on the Models and Limits screens', () => {
     try {
       await openSection(page, 'Models')
       await page
-        .getByRole('button', { name: /^Everywhere · Tasks · Backup 1/ })
+        .getByRole('button', { name: /^Everywhere · Tasks:/ })
         .first()
         .click()
-      const pop = page.getByRole('dialog', { name: 'Edit this setting' })
-      await pop.getByRole('button', { name: 'Backup: Codex', exact: true }).click()
+      const pop = page.getByRole('dialog', { name: 'Edit this chain' })
+      await pop.getByRole('button', { name: 'Backup 1 agent: Codex', exact: true }).click()
       await page.getByRole('menuitemradio', { name: 'OpenCode', exact: true }).click()
-      await pop.getByRole('button', { name: 'Backup: OpenCode', exact: true }).waitFor()
-      await pop.getByRole('button', { name: 'Backup model: Default', exact: true }).click()
+      await pop.getByRole('button', { name: 'Backup 1 agent: OpenCode', exact: true }).waitFor()
+      // a change of a backup asks about the waiting tasks, over the editor: answered, the editor is there still
+      await page
+        .getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
+        .getByRole('button', { name: /^(Done|Only new tasks)$/ })
+        .click()
+      await pop.getByRole('button', { name: 'Backup 1 model: Default', exact: true }).click()
       // grouped by provider: nvidia's models, then opencode's, then opencode-go's, each named provider/model
       const menu = page.getByRole('menu', { name: 'Choices' })
       const names = await menu.getByRole('menuitemradio').allTextContents()

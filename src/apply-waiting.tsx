@@ -7,6 +7,7 @@
 
 import { useState, useSyncExternalStore } from 'react'
 import { backupDone, backupQuestion, waitingKind, type WaitingKind } from '@shared/apply-waiting.ts'
+import { OnTop } from './anchored.tsx'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
 import { Primary } from './ui.tsx'
@@ -102,10 +103,17 @@ export function sumWaiting(rs: Partial<Waiting>[]): Waiting {
   }
 }
 
-/** the question, while one is asked */
+/** the question, while one is asked. Drawn at the top of the page (a portal): the popover of a cell or a chain's editor is
+ *  there too, and the question about what its change did must not sit behind it */
 export function ApplyWaitingSheet() {
   const a = useSyncExternalStore(subscribe, () => asking)
-  return a ? <Question key={`${a.kind}|${a.picks.map((p) => `${p.place ?? ''}`).join(',')}|${a.waiting.changed}|${a.waiting.started}`} ask={a} /> : null
+  return a ? (
+    <OnTop>
+      <div className="fixed inset-0 z-50">
+        <Question key={`${a.kind}|${a.picks.map((p) => `${p.place ?? ''}`).join(',')}|${a.waiting.changed}|${a.waiting.started}`} ask={a} />
+      </div>
+    </OnTop>
+  ) : null
 }
 
 const tasks = (n: number) => `${n} waiting ${n === 1 ? 'task' : 'tasks'}`

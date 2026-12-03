@@ -25,7 +25,6 @@ const follows = (first: Locator, second: Locator) => second.elementHandle().then
 /** the warnings still shown */
 const warnings = (page: Page) => page.locator('section[aria-label="Warnings"] li')
 /** the open cell editor */
-const editor = (page: Page) => page.getByRole('dialog', { name: 'Edit this setting' })
 
 describe.skipIf(!browser)('Settings → Models → Summary on a desktop', () => {
   test('providers are grouped under their harness: Claude Code and Codex as rows, pi and OpenCode with a heading each, OpenCode Go under both', async () => {
@@ -170,10 +169,14 @@ describe.skipIf(!browser)('Settings → Models → Summary on a desktop', () => 
       // the first warning names a backup that runs the same model as its primary: Change opens that backup's editor
       expect(await warnings(page).count()).toBeGreaterThan(0)
       await warnings(page).first().getByRole('button', { name: 'Change…', exact: true }).click()
-      const pop = editor(page)
+      // the role's chain opens, with the entry the warning names marked as the current one
+      const pop = page.getByRole('dialog', { name: 'Edit this chain' })
       await pop.waitFor()
-      expect(await pop.textContent()).toMatch(/· Tasks · Backup \d/)
-      expect(await pop.getByRole('button', { name: /^(Agent|Backup): / }).count()).toBe(1)
+      expect(await pop.textContent()).toMatch(/· Tasks/)
+      const named = pop.locator('li[aria-current="step"]')
+      expect(await named.count()).toBe(1)
+      expect(await named.textContent()).toMatch(/Backup \d/)
+      expect(await named.getByRole('button', { name: /^Backup \d agent: / }).count()).toBe(1)
     } finally {
       await page.close()
     }
@@ -302,12 +305,9 @@ describe.skipIf(!browser)('Settings → Models → Summary on a phone', () => {
       // the providers nothing uses yet are under Other providers, closed: opened, NVIDIA API's card is there
       await s.locator('summary', { hasText: /^Other providers \(\d+\)$/ }).tap()
       await s.locator('h4', { hasText: 'NVIDIA API' }).waitFor()
-      // a warning's Change is under its words on a phone, and it opens the cell's editor under its line
+      // a warning's Change is under its words on a phone, and it opens the chain's editor under its line, at the entry it names
       await warnings(page).first().getByRole('button', { name: 'Change…', exact: true }).tap()
-      await page
-        .getByText(/· Tasks · Backup \d/)
-        .first()
-        .waitFor()
+      await page.locator('li[aria-current="step"]').first().waitFor()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally {
       await page.close()

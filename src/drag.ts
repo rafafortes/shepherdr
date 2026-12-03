@@ -2,7 +2,8 @@
 // holds it first (a project's menu opens then, as before) and slides it, which closes the menu. The rows it passes make
 // room for it; let go, it settles into its slot. A machine takes its projects along, a section its spaces; a space moves
 // among those beside it, or out onto another section (its heading, or a row in it: before that one) where it may go,
-// which lights up. A chain entry moves along its role's column (desktop table) or down its list (phone).
+// which lights up. A chain entry moves down its list in the chain editor (a popover on a desktop, under the line on a phone),
+// by its handle.
 
 import { still } from '@client/motion.ts'
 import { HOLD_MS } from '@client/rowmenu.tsx'
@@ -25,7 +26,7 @@ export interface Press {
   hold?: (el: HTMLElement) => void
   lift?: () => void
   release?: () => void
-  /** a table's chain moves across its columns; a list's chain (and the sidebar) moves down its rows */
+  /** a list's rows move down it (a chain editor's, the sidebar's); a row of a table can move across it */
   axis?: 'x' | 'y'
 }
 
@@ -45,8 +46,11 @@ export const dragging = () => active
 /** a pointer went down on a row that can be dragged: follows it until it goes up */
 export function press(e: ReactPointerEvent<HTMLElement>, o: Press) {
   const fromTarget = e.target as HTMLElement
-  if ((e.pointerType === 'mouse' && e.button !== 0) || e.ctrlKey || fromTarget.closest('[role=menu], [role=dialog], input, select, textarea')) return
   const el = e.currentTarget
+  // a menu, dialog or field under the pointer is its own to press, unless it is a dialog the row itself sits in (a chain editor's popover)
+  const inside = fromTarget.closest('[role=menu], [role=dialog], input, select, textarea')
+  const home = inside?.matches('[role=dialog]') && inside.contains(el)
+  if ((e.pointerType === 'mouse' && e.button !== 0) || e.ctrlKey || (inside && !home)) return
   const mouse = e.pointerType === 'mouse'
   const id = e.pointerId
   const x0 = e.clientX
