@@ -19,6 +19,8 @@ async function openModels(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  // the page is a lazy chunk: its tabs are there before settled() is asked, or it answers for the screen before the page
+  await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
   await settled(page)
   return settings
 }
@@ -177,6 +179,8 @@ describe.skipIf(!browser)('When the primary is back, under the Routing table', (
     try {
       await openModels(page)
       const section = page.getByRole('region', { name: 'When the primary is back' })
+      // its four levels are listed before they are read: allTextContents() reads what is there, and waits for nothing
+      await section.locator('li').nth(3).waitFor()
       expect(await section.locator('li').allTextContents()).toEqual([
         expect.stringContaining('Everywhere'),
         expect.stringContaining('vm-str'),

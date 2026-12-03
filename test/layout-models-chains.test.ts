@@ -40,6 +40,8 @@ async function openModels(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  // the page is a lazy chunk: its tabs are there before settled() is asked, or it answers for the screen before the page
+  await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
   await settled(page)
   return settings
 }
@@ -88,6 +90,9 @@ describe.skipIf(!browser)('chains in the table', () => {
     try {
       const settings = await openModels(page)
       const table = settings.getByRole('table', { name: 'Models by level', exact: true })
+      // the table comes in with the page's lazy chunk, after the press that opens it: each chain's last entry is there
+      // before the counts are read, or they read a table that is not drawn yet (0 of 6, seen in a full run)
+      for (const role of ROLES) await page.locator(`[data-cell="all|${role}"] [data-step]`).nth(5).waitFor()
       for (const role of ROLES) expect(await page.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(6)
       // the table is as wide as the box it is in, no cell is wider than its column, and the page does not scroll sideways
       const widths = await table.evaluate((el) => ({
@@ -112,6 +117,8 @@ describe.skipIf(!browser)('chains in the table', () => {
     try {
       await openModels(page, true)
       const everywhere = page.locator('section[aria-label="Everywhere"]')
+      // as on the desktop: each chain's last entry is there before the counts are read
+      for (const role of ROLES) await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).nth(5).waitFor()
       for (const role of ROLES) expect(await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(6)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       expect(await everywhere.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)

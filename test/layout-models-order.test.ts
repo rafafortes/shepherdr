@@ -52,6 +52,8 @@ async function openModels(page: Page, phone = false) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  // the page is a lazy chunk: its tabs are there before settled() is asked, or it answers for the screen before the page
+  await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
   await settled(page)
   return settings
 }
