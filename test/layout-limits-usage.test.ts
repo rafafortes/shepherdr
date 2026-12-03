@@ -9,7 +9,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
 import { parseAgy, setModels } from '../server/live/models.ts'
-import { layout, settled } from './layout.ts'
+import { layout, openQuotaSettings, settled } from './layout.ts'
 
 const { browser, url } = await layout()
 /** the browser, where there is one (the tests below are skipped without it) */
@@ -121,6 +121,7 @@ describe.skipIf(!browser)('the usage beside the caps, on a desktop', () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openLimits(page)
+      await openQuotaSettings(page)
       const quotas = page.getByRole('region', { name: 'Quotas' })
       const table = page.getByRole('table', { name: 'Providers and models' })
       expect(((await quotas.boundingBox())?.y ?? 0) < ((await table.boundingBox())?.y ?? 0)).toBe(true)

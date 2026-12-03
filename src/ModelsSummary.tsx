@@ -7,6 +7,7 @@
 import clsx from 'clsx'
 import { Fragment, type ReactNode } from 'react'
 import type {
+  LimitSwitch,
   ModelsSummary as Summary,
   QuotaFigure,
   QuotaRead,
@@ -403,9 +404,12 @@ function RunOutWords({ runs }: { runs: ReturnType<typeof runWords> }) {
 
 /** one window: its name and its share used (or its count against its cap, or what is left), a thin bar, when it refills
  *  (an estimate's window rolls), and an estimate's learned limits: what the window held when the provider ran out */
-function WindowLine({ w, estimate }: { w: QuotaWindow; estimate: boolean }) {
+function WindowLine({ w, estimate, marks }: { w: QuotaWindow; estimate: boolean; marks?: LimitSwitch['marks'] }) {
   const share = shareOf(w)
   const main = windowWords(w)
+  // the quota switch points to mark on the bar: this machine's and each space's own, said where they are read
+  const points = (marks ?? []).filter((m) => m.at <= 100)
+  const pointWords = points.map((m) => `switch point ${m.at}% (${m.where})`).join(', ')
   return (
     <div className="flex min-w-44 flex-col gap-0.5">
       <span className="flex items-baseline justify-between gap-2 whitespace-nowrap">
@@ -416,8 +420,17 @@ function WindowLine({ w, estimate }: { w: QuotaWindow; estimate: boolean }) {
         <span className="tabular-nums text-fg">{main}</span>
       </span>
       {share !== undefined ? (
-        <span role="img" aria-label={`${w.name}: ${Math.round(share)}% used`} className="relative block h-1.5 w-full overflow-hidden rounded-full bg-line2">
+        <span role="img" aria-label={`${w.name}: ${Math.round(share)}% used${pointWords ? `, ${pointWords}` : ''}`} className="relative block h-1.5 w-full overflow-hidden rounded-full bg-line2">
           <span className={clsx('absolute inset-y-0 left-0 rounded-full', share >= 100 ? 'bg-need' : 'bg-accent')} style={{ width: `${Math.min(100, Math.max(1, Math.round(share)))}%` }} />
+          {points.map((m, i) => (
+            <span
+              key={`${m.at}:${m.where}`}
+              data-switch-point={m.at}
+              title={`Switch point ${m.at}% · ${m.where}`}
+              className={clsx('absolute inset-y-0 w-0.5 -translate-x-1/2 bg-fg', i > 0 && 'opacity-50')}
+              style={{ left: `${m.at}%` }}
+            />
+          ))}
         </span>
       ) : null}
       {w.resetAt !== undefined ? (
@@ -437,7 +450,7 @@ function WindowLine({ w, estimate }: { w: QuotaWindow; estimate: boolean }) {
 /** a provider's quota: each window that has not refilled, where the figure came from and how old it is, a failed read's
  *  reason (the figure stays the last good one), and a hint with a way to Secrets where the key is what it asks for. A
  *  switch that is off says so; a provider with no read and no figure shows a dash */
-export function QuotaView({ quota, read, now }: { quota?: QuotaFigure; read?: QuotaRead; now: number }) {
+export function QuotaView({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead; now: number; sw?: LimitSwitch }) {
   const off = read !== undefined && !read.on
   if (!quota && !read?.failed && !read?.hint) return <span className="text-fg3">{off ? 'Off' : '—'}</span>
   const windows = (quota?.windows ?? []).filter((w) => w.resetAt === undefined || w.resetAt > now)
@@ -445,7 +458,13 @@ export function QuotaView({ quota, read, now }: { quota?: QuotaFigure; read?: Qu
   return (
     <div className="flex min-w-44 flex-col gap-2">
       {windows.map((w) => (
-        <WindowLine key={w.name} w={w} estimate={!!quota?.estimate} />
+        <WindowLine key={w.name} w={w} estimate={!!quota?.estimate} marks={sw?.marks} />
+      ))}
+      {/* where a window is at a switch point, what that level does now: new starts go to backups until it refills */}
+      {sw?.words.map((words) => (
+        <span key={words} data-switch-state className="text-[0.75rem] text-pretty font-medium text-need-fg">
+          {words}
+        </span>
       ))}
       {source ? <span className="text-[0.75rem] text-fg3">{source}</span> : null}
       {read?.failed ? (

@@ -44,7 +44,7 @@ const words = (q: string, ...s: (string | undefined)[]) =>
 
 /** the Settings page a row opens: the few sections without a page of their own are drawn on another one */
 const settingPage = (section: SettingSection, row: SettingRow) =>
-  section.name === 'Quotas'
+  section.name === 'Quotas' || section.name === 'Quota switching'
     ? 'Models'
     : section.name === 'Alerts and voice'
       ? row.key.startsWith('voice.')

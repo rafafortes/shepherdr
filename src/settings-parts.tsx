@@ -613,6 +613,8 @@ export const ALERT_COMMAND = 'Alert command'
 
 /** the Settings section the Limits & usage tab draws its quota rows from (server settings.ts QUOTAS): not a page of its own */
 export const QUOTAS = 'Quotas'
+/** the Settings section of the quota switch (server settings.ts QUOTA_SWITCH): its two keys are drawn on the same tab, as a table */
+export const QUOTA_SWITCH = 'Quota switching'
 export const APPEARANCE: Page = { name: 'Appearance', device: true, about: 'How Shepherdr looks on this device. Your other devices keep their own.', rows: [] }
 
 /** Settings → Models: one page of four tabs (ModelsPage.tsx): Routing (every level's chains in one table), Available models,
@@ -703,7 +705,7 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
   const commandLevel = level === 'all' ? 'all' : `m:${level.split(':')[1]}`
   const command = sections.find((x) => x.name === ALERT_COMMAND && x.level === commandLevel)
   const scoped = sections
-    .filter((x) => x.level === level && !x.global && x.name !== ALERT_COMMAND)
+    .filter((x) => x.level === level && !x.global && x.name !== ALERT_COMMAND && x.name !== QUOTA_SWITCH)
     .map(
       (x): Page =>
         x.name === 'Notify'

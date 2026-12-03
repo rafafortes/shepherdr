@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { setAccountsForTest } from '../server/live/cli-accounts.ts'
-import { at, layout, rowLabels, settled } from './layout.ts'
+import { at, layout, openQuotaSettings, rowLabels, settled } from './layout.ts'
 
 setAccountsForTest([{ id: 'claude-work', base: 'claude', label: 'Claude Code (work)', configDir: '/tmp/layout-claude-work' }])
 
@@ -62,6 +62,7 @@ describe.skipIf(!browser)('configured Claude account in the UI', () => {
 
       // 1. Settings -> Models -> Limits & usage -> Quotas
       await openSettingsPage(page, 'Models', 'Limits & usage')
+      await openQuotaSettings(page)
       const quotas = page.locator('section[aria-label="Quotas"]')
       await quotas.scrollIntoViewIfNeeded()
       const dtLabels = await quotas.locator('dt').allTextContents()

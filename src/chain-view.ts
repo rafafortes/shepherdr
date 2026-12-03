@@ -21,8 +21,16 @@ export const chainWords = (chain: MatrixChain) => chain.steps.map(stepWords).joi
 export function markWords(mark: NonNullable<MatrixStep['mark']>) {
   if (mark.why === 'unavailable') return 'not available'
   if (mark.why === 'blocked') return 'blocked'
+  // at its level's quota switch point: new starts leave it (the share, said as an estimate where it is one), until the window refills
+  if (mark.why === 'quota') return `quota ${mark.share ?? '?'}%${mark.estimate ? ' (estimate)' : ''}${mark.until ? ` until ${mark.until}` : ''}`
   return mark.until ? `out until ${mark.until}` : 'out'
 }
+
+/** the longer words of a quota mark, for its title: the window, the share, the switch point */
+export const quotaMarkTitle = (mark: NonNullable<MatrixStep['mark']>) =>
+  mark.why === 'quota'
+    ? `${mark.estimate ? 'Estimate: ' : ''}${mark.window ?? ''} window at ${mark.share ?? '?'}%, switch point ${mark.at ?? '?'}%${mark.until ? `, refills ${mark.until}` : ''}`
+    : undefined
 
 /** where a value comes from, in words */
 export const fromWord = (m: ModelsMatrix, from: MatrixValue['from']) => (from === 'all' ? 'Everywhere' : from === 'machine' ? m.machine.name : from === 'space' ? 'this space' : 'default')

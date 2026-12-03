@@ -27,6 +27,13 @@ export const settled = async (page: Page) => {
   // more than one can be on the way at once (a page's chains each come in on their own)
   await page.waitForFunction(() => !document.querySelector('[data-suspense-fallback]'))
 }
+/** Limits & usage's Quota settings, opened: they are one closed line that says its state until it is (the Quotas switches, the warning
+ *  share and the table of the quota switch are in it) */
+export const openQuotaSettings = async (page: Page) => {
+  const line = page.getByRole('button', { name: /^Quota settings/ })
+  if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click()
+  await page.locator('section[aria-label="Quotas"]').waitFor()
+}
 /** what read() gives once ok() takes it, or its last within the time, for an expect to say what it was: a width that
  *  slides, a value the server sends back */
 export async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean, ms = 5000): Promise<T> {

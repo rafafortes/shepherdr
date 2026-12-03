@@ -9,7 +9,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
-import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
+import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
 import { press } from './drag.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
@@ -48,7 +48,7 @@ export function ChainSteps({ chain, label }: { chain: MatrixChain; label: string
               </>
             ) : null}
             {st.mark ? (
-              <span data-mark={st.mark.why} className="text-need-fg">
+              <span data-mark={st.mark.why} title={quotaMarkTitle(st.mark)} className="text-need-fg">
                 {' '}
                 · {markWords(st.mark)}
               </span>
@@ -225,7 +225,11 @@ export function ChainEditor({
                   <GripIcon aria-hidden="true" className={clsx(ic, 'text-fg3')} />
                   <span className="shrink-0 font-medium">{name}</span>
                   {off ? <span className="text-fg3">off</span> : null}
-                  {step?.mark ? <span className="min-w-0 truncate text-need-fg">{markWords(step.mark)}</span> : null}
+                  {step?.mark ? (
+                    <span title={quotaMarkTitle(step.mark)} className="min-w-0 truncate text-need-fg">
+                      {markWords(step.mark)}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="relative inline-flex shrink-0">
                   <button

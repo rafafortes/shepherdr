@@ -4,18 +4,20 @@
 // read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
-import { layout, settled } from './layout.ts'
+import { layout, openQuotaSettings, settled } from './layout.ts'
 
 const { browser, url } = await layout()
 
 /** the Models page on a desktop, opened from Settings, at a tab */
-async function openModels(page: Page, tab: 'Limits & usage' | 'Summary' = 'Limits & usage') {
+async function openModels(page: Page, tab: 'Limits & usage' | 'Summary' = 'Limits & usage', quotas = tab === 'Limits & usage') {
   await page.goto(url())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
   await page.getByRole('tab', { name: new RegExp(`^${tab}`) }).click()
   await settled(page)
+  // the Quota settings are one closed line until they are opened: the tests that read their rows open them
+  if (quotas) await openQuotaSettings(page)
   return settings
 }
 

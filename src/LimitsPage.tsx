@@ -22,6 +22,7 @@ import type {
   LimitProvider,
   LimitRow,
   LimitSpaceRow,
+  LimitSwitch,
   LimitTable,
   LimitsView,
   QueueTask,
@@ -163,9 +164,9 @@ export function RunningNow({ byRole, tasks }: { byRole: LimitProvider['byRole'];
 /** a provider's usage beside its cap: each window of its quota read with its share and when it refills (QuotaView, what the
  *  Summary shows), why there is no read where one is asked for (a key to add, a failed try), and No reading, once, for a
  *  provider with none. A model has no quota of its own: nothing is said for it */
-function Usage({ quota, read, now }: { quota?: QuotaFigure; read?: QuotaRead; now: number }) {
+function Usage({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead; now: number; sw?: LimitSwitch }) {
   if (!quota && !read?.failed && !read?.hint) return <span className="text-fg3">{read && !read.on ? 'Off' : 'No reading'}</span>
-  return <QuotaView quota={quota} read={read} now={now} />
+  return <QuotaView quota={quota} read={read} now={now} sw={sw} />
 }
 
 /** whether a model has nothing to show on this page: no cap of its own, none that covers it, no sub-limit in a space, nothing
@@ -979,7 +980,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
               <div className="flex flex-col gap-1 px-4 pb-2">
                 <Small className="text-fg2">Max at once</Small>
                 <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead }} now={now} />
+                <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
               </div>
               {sh.models.map((m) => (
                 <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
@@ -1298,7 +1299,9 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
             .
           </Small>
         </div>
-        <QuotaSettings phone={phone} />
+        <QuotaSettings phone={phone} quota={v.quota}>
+          <MachineTable table={v.quota} label="Quota switch" machine={v.machine.name} phone={phone} />
+        </QuotaSettings>
         <input
           type="search"
           aria-label="Search models"
@@ -1382,7 +1385,7 @@ function ProviderFacts({
   tasks?: string[]
   held: number
   runOuts: LimitProvider['runOuts']
-  usage?: { quota?: QuotaFigure; read?: QuotaRead }
+  usage?: { quota?: QuotaFigure; read?: QuotaRead; switch?: LimitSwitch }
   now: number
 }) {
   return (
@@ -1405,7 +1408,7 @@ function ProviderFacts({
         <div className="flex gap-2">
           <dt className="text-fg3">Usage</dt>
           <dd className="min-w-0">
-            <Usage quota={usage.quota} read={usage.read} now={now} />
+            <Usage quota={usage.quota} read={usage.read} now={now} sw={usage.switch} />
           </dd>
         </div>
       ) : null}
@@ -1451,7 +1454,7 @@ function ProviderRows({
     tasks: string[] | undefined,
     runOuts: LimitProvider['runOuts'],
     held: number,
-    usage?: { quota?: QuotaFigure; read?: QuotaRead },
+    usage?: { quota?: QuotaFigure; read?: QuotaRead; switch?: LimitSwitch },
     clear?: boolean,
     harness?: string,
   ) => (
@@ -1486,7 +1489,7 @@ function ProviderRows({
       </td>
       <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{held || '—'}</td>
       <td className="py-1.5 pr-3 align-top text-fg2">{outWords(runOuts)}</td>
-      <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{usage ? <Usage quota={usage.quota} read={usage.read} now={now} /> : '—'}</td>
+      <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{usage ? <Usage quota={usage.quota} read={usage.read} now={now} sw={usage.switch} /> : '—'}</td>
     </>
   )
   return (
@@ -1500,7 +1503,7 @@ function ProviderRows({
             {p.local ? <span className="shrink-0 text-[0.75rem] text-fg3">local</span> : null}
           </span>
         </th>
-        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, { quota: p.quota, read: p.quotaRead }, hasSubs, p.harnessName)}
+        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, { quota: p.quota, read: p.quotaRead, switch: p.switch }, hasSubs, p.harnessName)}
       </tr>
       {models.map((m) => (
         <tr key={m.key}>
