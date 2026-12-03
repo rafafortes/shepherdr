@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { fitHarness, harnessProblem, harnessWords, launchHarness, restartInfo, recentChat, restartHint, sameHarness } from '../server/live/restart.ts'
 import { setModels, TABLE } from '../server/live/models.ts'
-import { restartLine, resumedLine } from '../server/live/prompts.ts'
+import { movedCardWords, restartLine, resumedLine } from '../server/live/prompts.ts'
 
 describe('the restart hint', () => {
   test('says the first that differs: the CLI, the model, the effort', () => {
@@ -63,6 +63,27 @@ describe('what the agent is told', () => {
 
   test('its own CLI resumes: carry on, or say nothing', () => {
     expect(resumedLine('Claude Code (Opus 5.5, high)')).toContain('<no-reply>restarted</no-reply>')
+  })
+
+  test('a move for its priority says so, to the same CLI that resumes and to another that takes over, and never says the human did it', () => {
+    const move = { priority: 'critical', by: 'the human', why: '  main is red,\nthree tasks wait on it. ' } as const
+    // the reason on one line, no full stop doubled, the person named
+    const same = resumedLine('Claude Code (Opus 5.5, max)', undefined, move)
+    expect(same).toContain('Shepherdr moved you to Claude Code (Opus 5.5, max) because its priority is now critical, set by the human: main is red, three tasks wait on it:')
+    expect(same).toContain('Your session is as it was')
+    expect(same).toContain('<no-reply>moved</no-reply>')
+    expect(same).not.toContain('restarted')
+    const other = restartLine({ from: 'Claude Code', to: 'pi (spark, low)', chat: 'Human: Use blue', commits: 'a1 Add x', changes: '', moved: move })
+    expect(other).toContain('Shepherdr moved this task to pi (spark, low) because its priority is now critical, set by the human: main is red, three tasks wait on it. Claude Code ran it until now')
+    expect(other).toContain('Commits on the branch so far:\na1 Add x')
+    expect(other).not.toContain('the human restarted')
+    expect(other).not.toContain('back to its primary')
+    // a move with no person or no reason named says what it has
+    expect(resumedLine('pi', undefined, { priority: 'high' })).toContain('because its priority is now high: a priority has models of its own')
+    expect(restartLine({ from: 'Codex', to: 'pi', chat: '', commits: '', moved: { priority: 'high', why: 'wanted' } })).toContain('because its priority is now high: wanted. Codex ran it until now')
+    // the card in the chat
+    expect(movedCardWords('pi (spark, low)', move)).toBe('Moved to pi (spark, low): its priority is critical now (main is red, three tasks wait on it)')
+    expect(movedCardWords('pi', { priority: 'high', by: 'the coordinator' })).toBe('Moved to pi: its priority is high now')
   })
 })
 

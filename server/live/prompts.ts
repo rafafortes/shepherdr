@@ -510,15 +510,41 @@ export function wentBackCardWords(words: string, back: BackWhy = 'backup') {
   return back === 'again' ? `Started again on ${words}: its provider answers again` : `Back on the primary model, which answers again: ${words}`
 }
 
+/** a task's agent Shepherdr moved because its priority was raised (shepherdr task priority): the priority it has now, and who
+ *  set it and the reason they gave, as the priority log keeps them. The task runs on that priority's own chain of models */
+export interface PriorityMove {
+  priority: RaisedLevel
+  by?: string
+  why?: string
+}
+
+/** the reason a priority was raised, on one line and with no full stop at its end (it is put in a sentence of ours) */
+const movedWhy = (m: PriorityMove) => m.why?.replace(/\s+/g, ' ').trim().replace(/\.+$/, '')
+
+/** why a task's agent was moved, as its words say it: "its priority is now critical, set by the human: main is red" */
+function movedBecause(m: PriorityMove) {
+  const why = movedWhy(m)
+  return `its priority is now ${m.priority}${m.by ? `, set by ${m.by}` : ''}${why ? `: ${why}` : ''}`
+}
+
+/** the card a task's chat gets when its agent was moved because its priority was raised */
+export function movedCardWords(words: string, m: PriorityMove) {
+  const why = movedWhy(m)
+  return `Moved to ${words}: its priority is ${m.priority} now${why ? ` (${why})` : ''}`
+}
+
 /** what an agent started again on another CLI is told (a task's after its brief): who ran its role until now, and
  *  what was said and done; a task's commits and changes, none for a coordinator. back: Shepherdr took it back to its
- *  primary model, which answers again, from the backup that ran it (return.ts), not the human */
-export function restartLine(o: { from: string; to: string; chat: string; commits?: string; changes?: string; back?: boolean; room?: boolean }) {
+ *  primary model, which answers again, from the backup that ran it (return.ts), not the human. moved: Shepherdr moved it
+ *  because its task's priority was raised, onto that priority's own models */
+export function restartLine(o: { from: string; to: string; chat: string; commits?: string; changes?: string; back?: boolean; room?: boolean; moved?: PriorityMove }) {
   const task = o.commits !== undefined
   const why = o.room ? ', which has room under its cap now' : ', which answers again'
-  const who = o.back
-    ? `Shepherdr moved this ${task ? 'task' : 'chat'} back to its primary model${why}: ${o.to}. ${o.from}, its backup,`
-    : `the human restarted this ${task ? 'task' : 'chat'} on ${o.to}. ${o.from}`
+  const who = o.moved
+    ? `Shepherdr moved this task to ${o.to} because ${movedBecause(o.moved)}. ${o.from}`
+    : o.back
+      ? `Shepherdr moved this ${task ? 'task' : 'chat'} back to its primary model${why}: ${o.to}. ${o.from}, its backup,`
+      : `the human restarted this ${task ? 'task' : 'chat'} on ${o.to}. ${o.from}`
   return [
     `Restarted: ${who} ran it until now; you carry on from here, in the same ${task ? 'worktree and branch' : 'folder'}. Look at what is there and go on from it, don't start over.`,
     ...(task ? [`Commits on the branch so far:\n${o.commits || 'none'}`, `Uncommitted changes:\n${o.changes || 'none'}`] : []),
@@ -537,8 +563,11 @@ export function relaunchedLine() {
 export type BackWhy = 'backup' | 'again' | 'room'
 
 /** what an agent started again on its own CLI is told, its session resumed (a model or an effort changed). back: it was
- *  Shepherdr, once the primary answered again (return.ts), not the human */
-export function resumedLine(on: string, back?: BackWhy) {
+ *  Shepherdr, once the primary answered again (return.ts), not the human. moved: it was Shepherdr, because its task's
+ *  priority was raised and runs on other models now */
+export function resumedLine(on: string, back?: BackWhy, moved?: PriorityMove) {
+  if (moved)
+    return `Shepherdr moved you to ${on} because ${movedBecause(moved)}: a priority has models of its own, and this one runs on those. Your session is as it was. If you were in the middle of something, carry on where you left off; else reply with only <no-reply>moved</no-reply>.`
   if (back === 'backup')
     return `The primary model answers again, so Shepherdr moved you back to it from your backup: ${on}, with your session as it was. If you were in the middle of something, carry on where you left off; else reply with only <no-reply>back</no-reply>.`
   if (back === 'room')

@@ -229,12 +229,19 @@ export const TOPIC = {
                                                  picks the models: where Settings → Models by priority (task.high.agent,
                                                  reviewer.critical.model…) name a chain for it, a task that has not
                                                  started takes that agent and reviewer now (what task add or Start
-                                                 with… chose stays), and one that has started keeps its agent and is
-                                                 reviewed by the new reviewer from its next review round; a level that
-                                                 names none follows Normal. The answer says what it runs on. --now is
-                                                 for a running agent, which nothing moves yet. A task's agent never
-                                                 sets one. task show says the level and its log; the JSON of task list
-                                                 gives priorityLevel for the tasks that are not normal
+                                                 with… chose stays). One that has started and is raised onto a chain of
+                                                 its own moves its agent to that chain's primary at a safe point: idle,
+                                                 nothing running in the background, no question, no review round or
+                                                 merge under way, room under the caps (its row says what it waits for);
+                                                 its reviewer is the new one from its next review round. A lowering, a
+                                                 level that names no chain (it follows Normal) and an agent task add
+                                                 chose move nothing. --now moves it at once instead, by a restart: a
+                                                 turn in progress is cut, background work in its pane is stopped, and
+                                                 another CLI starts a fresh session with the brief, the commits and the
+                                                 recent chat; refused, with nothing changed, when its model is full or
+                                                 blocked. The answer says what happens. A task's agent never sets one.
+                                                 task show says the level, its log and a move that waits; the JSON of
+                                                 task list gives priorityLevel for the tasks that are not normal
   shepherdr task park [<id> …] [--yes]           the waiting tasks (queued after others, or held for room) that hold
                                                  an agent and a worktree from before a waiting task got none, and
                                                  which keep theirs (work in them, your words to them, an agent at

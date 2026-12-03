@@ -61,8 +61,10 @@ import {
   backupKeptLine,
   backupCardWords,
   wentBackCardWords,
+  movedCardWords,
   restartLine,
   type BackWhy,
+  type PriorityMove,
   resumedLine,
   settingsBlock,
   queuedLine,
@@ -88,7 +90,7 @@ import { excludedKey, findModel, knowsModels, noModelsKey } from '../models.ts'
 import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
-import { firstInLine, PRIORITY_LOG_MAX, priorityLevelOf, raisedLevelOf, type PriorityChange, type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
+import { firstInLine, PRIORITY_LEVELS, PRIORITY_LOG_MAX, priorityLevelOf, raisedLevelOf, type PriorityChange, type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
 import { allBlocked, blockedOnly, blockedWords, capWords, choose, quotaWords, waitShort, waitWhy, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
@@ -272,6 +274,13 @@ export interface TaskRec {
   priorityLevel?: RaisedLevel
   /** the changes of its level, newest last, at most PRIORITY_LOG_MAX: when, who, from, to and the reason given */
   priorityLog?: PriorityChange[]
+  /** its priority was raised while its agent runs on something else than that priority's own primary: the agent moves there
+   *  at a safe point (source.ts moveByPriority: idle, nothing running in the background, no question, no review round or
+   *  merge under way, room under the caps), or at once with `task priority <id> <level> --now`. Kept so a restart of
+   *  Shepherdr still moves it. `level` is the priority it was raised to (a marker that names another is stale), `by` and
+   *  `why` what the agent is told and the card says. It goes when the agent moved, the priority changes again, the task is
+   *  done, or the agent already runs there (levelMoveTarget) */
+  levelMove?: { level: RaisedLevel; at: number; by?: string; why?: string }
   /** started now (or Start with…) on a worker of the human's choosing while its agent's record, waiting in its worktree
    *  or gone from it, was on another: its go restarts it on this first (go), and its start is judged on it (taskChain) */
   switchTo?: Harness
@@ -390,6 +399,12 @@ export interface LevelRuns {
   agentChosen: boolean
   agent?: Harness
   reviewer?: Harness
+  /** a task that has started and was raised to a priority with a chain of its own: where its agent moves (levelMoveTarget),
+   *  at a safe point or at once with --now. None for a task that waits (it starts there) and for every other change */
+  move?: { to: Harness; cross: boolean }
+  /** a started task's agent that stays, and why: its own choice (task add), a lowering (which never moves a running agent),
+   *  a priority that follows Normal, or an agent that already runs on its priority's primary */
+  stays?: 'chosen' | 'lowered' | 'follows' | 'there'
 }
 
 /** what a task that waits on you shows instead of its agent's message: a few words on why, never the message itself */
@@ -1168,6 +1183,8 @@ export class Engine extends Emitter<Events> {
   startsWait?: (t: TaskRec) => 'models' | 'resume' | undefined
   /** it was cut off and the way back takes it again (source.ts goingBack): once a slot is free, or once its model answers */
   goesBack?: (t: TaskRec) => 'slot' | 'model' | undefined
+  /** its agent waits to move onto its priority's models (levelMove): where, and until when, in words (source.ts levelMoveWords) */
+  levelMoveWords?: (t: TaskRec) => string | undefined
   /** its backup agent is taking over */
   private handing = new Set<string>()
   /** chats whose last start never became a turn (start.ts): when it failed and the words it shows, so a relaunch loop
@@ -1723,6 +1740,8 @@ export class Engine extends Emitter<Events> {
     if (status === 'done' && before !== 'done') {
       // what still waits for its agent is of no use to a task that ended: never to go in to an agent started again later
       this.agents.dropWaiting((key) => key.split('/')[0] === t.id)
+      // a pending move of its agent onto its priority's models is over with the task
+      delete t.levelMove
       t.posted = `done|${sub}`
       this.emit('card', t, status, sub)
       this.emit('news', t.project, `${t.id} ${t.closed ? `is done, nothing to merge${t.said ? `: ${t.said}` : ''}` : 'was merged'}`, 'done', { task: t.id, event: t.closed ? 'closed' : 'merged' })
@@ -1907,6 +1926,7 @@ export class Engine extends Emitter<Events> {
       archived: t.archived,
       pinned: t.pinned,
       ...(level ? { priorityLevel: level } : {}),
+      ...(t.levelMove ? this.moveView(t) : {}),
       // waiting out the provider, or a backup taking over: that line shows, not what its agent last reported
       report: this.retrying(t) || this.handing.has(t.id) ? undefined : reportOf(t.report, status),
     }
@@ -2378,7 +2398,7 @@ export class Engine extends Emitter<Events> {
 
   /** a new run the caps refuse, in words: what holds its model, and what to do (`Not started: spark is at its limit (4 of 4
    *  at once): wait for a free slot, or pick another model.`) */
-  capRefusal(verb: 'Not started' | 'Not restarted', hold: Blocked<null>[]): string {
+  capRefusal(verb: 'Not started' | 'Not restarted' | 'Not moved', hold: Blocked<null>[]): string {
     const b = allBlocked(hold) ? blockedWords(hold) : undefined
     return `${verb}: ${this.capHoldWords(hold)}: ${b ? `${b.fix}${b.at}` : 'wait for a free slot, or pick another model'}.`
   }
@@ -3711,8 +3731,9 @@ export class Engine extends Emitter<Events> {
    * place a scheduled task reads it again from, and the log (who, from, to and the reason). The same level again changes
    * nothing and logs nothing. Critical is first in line as well, so the line is looked at again, as setPriority does. What
    * the task runs on follows its priority (resolveLevel): one that has not started takes its new priority's agent and
-   * reviewer, a started one keeps its agent and reviews its next round on the new reviewer. `normal` is never written: it
-   * takes the key away.
+   * reviewer; a started one reviews its next round on the new reviewer, and its agent moves to the new priority's primary
+   * at a safe point when this was a raise to a priority with a chain of its own (levelMovePlan marks it). `normal` is never
+   * written: it takes the key away.
    */
   setPriorityLevel(id: string, level: PriorityLevel, o: { by: string; why?: string }): { task: TaskRec; from: PriorityLevel; to: PriorityLevel; changed: boolean; runs: LevelRuns } {
     const t = this.req(id)
@@ -3728,11 +3749,88 @@ export class Engine extends Emitter<Events> {
     }
     const why = oneLine(o.why)
     t.priorityLog = [...(t.priorityLog ?? []), { at: Date.now(), by: o.by, from, to: level, ...(why ? { why } : {}) }].slice(-PRIORITY_LOG_MAX)
+    // a move the priority before this one had pending is over, whatever this change is: a raise marks its own below
+    delete t.levelMove
     const runs = this.resolveLevel(t, level, true)
+    if (!runs.waiting && t.worktree) Object.assign(runs, this.markMove(t, from, level, { by: o.by, why }))
     this.saveNow()
     this.settleOne(t)
     this.release()
     return { task: t, from, to: level, changed: true, runs }
+  }
+
+  /** where a task's agent runs now: what its record says it runs, else its own agent (one that has not been started has none) */
+  private runningOn(t: TaskRec): Harness | undefined {
+    const rec = this.agents.record(this.key(t))
+    return rec ? { kind: rec.kind, model: rec.model, effort: rec.effort } : t.agent
+  }
+
+  /** a priority's primary as the restart takes it: its model and effort said, `default` where the CLI's own is meant, so
+   *  that nothing of Settings' Normal chain (the restart reads the role's own keys for what a restart leaves out) can fill
+   *  in a model or an effort the priority left at default */
+  private explicit(h: Harness): Harness {
+    return { ...h, model: h.model ?? 'default', effort: h.effort ?? 'default' }
+  }
+
+  /**
+   * What a change of priority does to the agent of a task that has started, as the command says it: a raise to a priority
+   * that has a chain of its own moves it onto that chain's primary, unless its agent is its own choice (task add) or already
+   * runs there; a lowering, or a priority that follows Normal, moves nothing. Nothing is changed here (markMove marks it).
+   */
+  private levelMovePlan(t: TaskRec, from: PriorityLevel, to: PriorityLevel): Pick<LevelRuns, 'move' | 'stays'> {
+    const raised = raisedLevelOf(to)
+    if (!raised || PRIORITY_LEVELS.indexOf(to) <= PRIORITY_LEVELS.indexOf(from)) return { stays: 'lowered' }
+    if (t.chosen) return { stays: 'chosen' }
+    const space = this.nameOf(t)
+    if (!this.settings.levelOwns('task', raised, space)) return { stays: 'follows' }
+    const target = this.explicit(this.settings.harness('task', space, raised))
+    const on = this.runningOn(t)
+    if (on && sameHarness(on, target)) return { stays: 'there' }
+    return { move: { to: target, cross: !!on && on.kind !== target.kind } }
+  }
+
+  /** the plan above, and the marker a move needs to be applied later (levelMove) */
+  private markMove(t: TaskRec, from: PriorityLevel, to: PriorityLevel, o: { by: string; why?: string }): Pick<LevelRuns, 'move' | 'stays'> {
+    const plan = this.levelMovePlan(t, from, to)
+    const raised = raisedLevelOf(to)
+    if (plan.move && raised) t.levelMove = { level: raised, at: Date.now(), by: o.by, ...(o.why ? { why: o.why } : {}) }
+    return plan
+  }
+
+  /** where a raise of this task to `level` would move its agent now: its priority's primary, said; none when it would move
+   *  nothing (it has not started, its agent is its own choice, a lowering, no chain, or it runs there already). The
+   *  command asks before it changes anything, so a `--now` the target cannot take changes nothing */
+  movesOnRaise(t: TaskRec, level: PriorityLevel): Harness | undefined {
+    if (!t.worktree || ended(t) || WAITING.includes(this.statusOf(t))) return undefined
+    return this.levelMovePlan(t, priorityLevelOf(t.priorityLevel), level).move?.to
+  }
+
+  /**
+   * Where a task's pending move (levelMove) goes now: its priority's primary as Settings name it at this moment, so a change
+   * of Settings since the raise counts, with its model and effort said (explicit). None where the move no longer holds: its
+   * priority changed or sets no chain any more, its agent is its own choice, it is done or archived, or it runs there
+   * already. `drop`: the marker of such a move is taken off (the watcher does; a view never changes a task)
+   */
+  levelMoveTarget(t: TaskRec, drop = false): Harness | undefined {
+    const m = t.levelMove
+    if (!m) return undefined
+    const space = this.nameOf(t)
+    const level = raisedLevelOf(t.priorityLevel)
+    const live = level === m.level && !t.chosen && !ended(t) && !t.archived && this.settings.levelOwns('task', level, space)
+    const target = live ? this.explicit(this.settings.harness('task', space, level)) : undefined
+    const on = this.runningOn(t)
+    if (target && !(on && sameHarness(on, target))) return target
+    if (drop) {
+      delete t.levelMove
+      this.saveSoon()
+    }
+    return undefined
+  }
+
+  /** the view's word for a pending move: what it waits for, in a few words (source.ts levelMoveWords), as a key of its own */
+  private moveView(t: TaskRec): { priorityMove?: string } {
+    const words = this.levelMoveWords?.(t)
+    return words ? { priorityMove: words } : {}
   }
 
   /**
@@ -4057,9 +4155,12 @@ export class Engine extends Emitter<Events> {
    * what lies uncommitted and the chat's last messages. What you sent meanwhile waits for it; its worktree and branch
    * stay as they are; a card in its chat marks it. back: Shepherdr starts it again once the primary answers again
    * (return.ts) — back from its backup, or again on the model that cut it off: it is told so, and its backup may go in
-   * again the next time that one runs out. A start that went wrong before is over once it starts.
+   * again the next time that one runs out. moved: Shepherdr moves it because its priority was raised onto that priority's
+   * own models (source.ts moveByPriority, `task priority --now`): it is told so, and the chain it is on is that
+   * priority's, so a backup of that chain is the one a later cut-off takes. A start that went wrong before is over once it
+   * starts.
    */
-  async restart(id: string, to: Harness, back?: BackWhy) {
+  async restart(id: string, to: Harness, back?: BackWhy, moved?: PriorityMove) {
     const t = this.req(id)
     if (ended(t)) throw new Error(`${t.id} is Done already (${t.closed ? 'nothing to merge' : 'merged'}): it has no agent to restart.`)
     if (!t.worktree) throw new Error(`${t.id} hasn't started yet: it starts on what its brief says.`)
@@ -4082,8 +4183,8 @@ export class Engine extends Emitter<Events> {
         // a reviewer Settings changed meanwhile: the same CLI, which reads its brief from its session, is told it now;
         // another CLI reads the brief as it is now (taskFirst), which has it
         const reviewer = this.takeNote(t)
-        if (from === h.kind) return hidden([resumedLine(words, back), reviewer].filter(Boolean).join('\n\n'), 'restart')
-        return hidden(`${taskFirst(t)}\n\n${restartLine({ from: name(from), to: words, back: !!back, ...(await this.soFar(t, key, name(from))) })}`, 'restart')
+        if (from === h.kind) return hidden([resumedLine(words, back, moved), reviewer].filter(Boolean).join('\n\n'), 'restart')
+        return hidden(`${taskFirst(t)}\n\n${restartLine({ from: name(from), to: words, back: !!back, ...(moved ? { moved } : {}), ...(await this.soFar(t, key, name(from))) })}`, 'restart')
       }
       await this.launch(t, undefined, undefined, { ...h, model: h.model ?? '', effort: h.effort ?? '' }, first)
       // a pause or a stop is over: it carries on; and it is no start on a backup by the caps any more
@@ -4094,10 +4195,15 @@ export class Engine extends Emitter<Events> {
       t.agent = h
       // it started: what went wrong with a start before is over
       t.trouble = undefined
-      // back on its primary: the backup's one go is given back, for the next time that one runs out
-      if (back) t.tookOver = undefined
+      // back on its primary: the backup's one go is given back, for the next time that one runs out. Moved onto its priority's
+      // chain it is on that chain's primary, with all of the chain's backups to come, whichever backup of the other it was on
+      if (back || moved) t.tookOver = undefined
+      // what its priority's move waited for is over once it runs there, or once the human, or its priority's move itself, put
+      // it somewhere: only the way back (a backup, a cap) leaves a pending move to go on waiting
+      const target = this.levelMoveTarget(t)
+      if (t.levelMove && (moved || !back || !target || sameHarness(h, target))) delete t.levelMove
       const card = `restart:${t.id}:${Date.now()}`
-      this.chats.post(key, { id: card, card: { id: card, restart: true, text: back ? wentBackCardWords(words, back) : `Restarted on ${words}` } })
+      this.chats.post(key, { id: card, card: { id: card, restart: true, text: moved ? movedCardWords(words, moved) : back ? wentBackCardWords(words, back) : `Restarted on ${words}` } })
     } finally {
       this.handing.delete(t.id)
       this.unclaim(key)

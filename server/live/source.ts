@@ -112,7 +112,19 @@ import { asMode, HOME_SPACE, HOST, NAME, Places, placeId, type Space } from './p
 import { type Reading, readClaude } from './plan-limits.ts'
 import { ProfileSchedules } from './profile-schedule.ts'
 import { type Change, PROFILES_ON_MAIN, ProfileStore, Profiles, type Site, waitingPicks } from './profiles.ts'
-import { type BackWhy, backupCardWords, backupKeptLine, coordinatorHandOverLine, coordinatorPrompt, privatePrompt, relaunchedLine, restartLine, resumedLine, wentBackCardWords } from './prompts.ts'
+import {
+  type BackWhy,
+  backupCardWords,
+  backupKeptLine,
+  coordinatorHandOverLine,
+  coordinatorPrompt,
+  type PriorityMove,
+  privatePrompt,
+  relaunchedLine,
+  restartLine,
+  resumedLine,
+  wentBackCardWords,
+} from './prompts.ts'
 import { alertShare, Quotas } from './quotas.ts'
 import { holdOf, switchLastOf, switchShare, type QuotaHold } from './quota-switch.ts'
 import { claudeProjectDirs, piSessionDirs } from './readers/find.ts'
@@ -496,6 +508,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.engine.quotaLast = (space) => switchLastOf(this.settings.get('quota.switchLast', space || undefined))
     // a task the way back takes again shows in line, not as one that needs the human
     this.engine.goesBack = (t) => this.goingBack.get(`${t.id}/Agent`)
+    // a task whose priority was raised waits to move onto its priority's models: its row says where, and until when
+    this.engine.levelMoveWords = (t) => this.levelMoveWords(t)
     // an outage kept before this start (or written by another path) and a Settings that has since named a different primary:
     // it is no longer the model it remembers — drop it, or retarget it — before anything reads it
     this.reconcileReturns()
@@ -592,6 +606,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           this.timers.push(setInterval(() => this.stall.run('watchReturns', () => void this.watchReturns().catch(() => undefined)), 60_000))
         }, FIRST_LOOK) as unknown as ReturnType<typeof setInterval>,
       )
+    // a task whose priority was raised moves onto its priority's models at a safe point: looked for every ten seconds (no task
+    // has the mark most of the time, and the look is nothing then), so a move is not left waiting a minute for the way back's pass
+    if (process.env.NODE_ENV !== 'test') this.timers.push(setInterval(() => this.stall.run('moveByPriority', () => void this.moveByPriority().catch(() => undefined)), 10_000))
     // a question that waited long enough for the human goes to the advisor by itself (watchAdvice)
     if (process.env.NODE_ENV !== 'test') this.timers.push(setInterval(() => this.stall.run('watchAdvice', () => void this.watchAdvice().catch(() => undefined)), 30_000))
     // heartbeats: looked for twice a minute, so a busy coordinator gets its own soon after its turn ends
@@ -2726,10 +2743,25 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** an agent between turns, with nothing of its own still running, no try of its own due and nothing it asks you: the
    *  condition of the way back to its primary (goBack's, and the cap's) */
   private idleForBack(key: string) {
+    return !this.notIdle(key)
+  }
+
+  /**
+   * What keeps an agent from being idle for a restart, in words that say it and what it waits for ("its turn is running", until
+   * "it is idle"); none when it is between turns with nothing running (idleForBack). Work it left in the background is seen for
+   * Claude Code, Antigravity and OpenCode alone (agents.ts ranOn reads their hooks, session files, screens and databases): pi
+   * and Codex have nothing that says so, so a restart can cut work of theirs short
+   */
+  private notIdle(key: string): { why: string; until: string } | undefined {
     const st = this.agents.status(key)
-    if ((st !== 'idle' && st !== 'done' && !(st === 'gone' && this.agents.reachable)) || this.agents.background(key)) return false
+    if (st === 'working') return { why: 'its turn is running', until: 'it is idle' }
+    if (st === 'blocked') return { why: 'it waits for your answer', until: 'you have answered' }
+    if (st !== 'idle' && st !== 'done' && !(st === 'gone' && this.agents.reachable)) return { why: 'herdr does not show it between turns', until: 'it does' }
+    if (this.agents.background(key)) return { why: 'work it started in the background still runs', until: 'that work is over' }
     const r = this.retries.get(key)
-    return !((r && !r.over) || this.chats.openQuestion(key) || this.chats.openCard(key) || this.chats.startMenuUp(key))
+    if (r && !r.over) return { why: 'a try of its own is still due after its provider cut it off', until: 'that is settled' }
+    if (this.chats.openQuestion(key) || this.chats.openCard(key) || this.chats.startMenuUp(key)) return { why: 'it asks you something', until: 'you have answered' }
+    return undefined
   }
 
   /**
@@ -2775,6 +2807,83 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         console.error(`shepherdr: couldn't move ${id} back to its primary: ${(e as Error).message}`)
       }
     }
+  }
+
+  /** whether a move is on its way now (moveByPriority), so two never run at once: they would start the same agent twice */
+  private levelMoving = false
+
+  /**
+   * A task whose priority was raised moves onto its priority's models at a safe point (engine.ts levelMove): the way back's
+   * own conditions (idleForBack: between turns, nothing running in the background, no try of its own due, nothing it asks
+   * you) and one more of its own, that it is not in a review round or on its way into main (machineryHoldsAgent: its
+   * agent is never parked while the task's machinery gives it its next word), under the caps as a strict choice reads them
+   * (the model lists, models.maxAtOnce, the quota switch, an outage), one task at a time, each taking its room before the
+   * next is looked at. A task the target cannot take now stays where it is, and its row says so (levelMoveWords); it moves
+   * once the target has room. Unlike backFromCap it does not ask `backup.watchReturn`: that setting is about a provider's
+   * outage, and a raise of priority is none.
+   */
+  async moveByPriority() {
+    if (this.levelMoving) return
+    this.levelMoving = true
+    try {
+      const plus: Run[] = []
+      for (const t of [...this.engine.tasks]) {
+        if (!t.levelMove) continue
+        // a mark that no longer holds (priority changed, done, already there) is taken off here
+        const to = this.engine.levelMoveTarget(t, true)
+        if (!to || this.levelMoveWait(t, to, plus)) continue
+        const space = this.places.space(t.project)?.name ?? ''
+        plus.push({ key: keyOf(to.kind, to.model), space, role: 'task', id: t.id })
+        try {
+          await this.moveToLevel(t.id)
+        } catch (e) {
+          console.error(`shepherdr: couldn't move ${t.id} onto its priority's models: ${(e as Error).message}`)
+        }
+      }
+    } finally {
+      this.levelMoving = false
+    }
+  }
+
+  /**
+   * Why a task's agent cannot move onto its priority's models now, and until when: its agent is not idle (notIdle), the task
+   * is paused, stopped or not started, its machinery has the agent (a review round, its way into main), or the target is full
+   * or blocked under the caps. None when it can move now. `plus`: the runs this pass moved already, which count against a cap
+   */
+  levelMoveWait(t: TaskRec, to: Harness, plus: Run[] = []): { why: string; until: string } | undefined {
+    if (t.paused) return { why: 'it is paused', until: 'you resume it' }
+    if (t.stopped) return { why: 'it is stopped', until: 'it is started again and idle' }
+    if (t.held || !t.worktree) return { why: 'it has not started', until: 'it has started' }
+    const busy = this.notIdle(`${t.id}/Agent`)
+    if (busy) return busy
+    if (this.engine.machineryHoldsAgent(t)) return { why: 'a review round, or its way into main, is under way', until: 'that is over' }
+    const space = this.places.space(t.project)?.name ?? ''
+    const c = this.engine.decide(space, this.engine.chainOptions([{ h: to }]), t.id, plus, undefined, 'strict')
+    if ('wait' in c) return { why: this.engine.capHoldWords(c.wait as unknown as Blocked<null>[]), until: `${harnessWords(fitHarness(to))} has room` }
+    return undefined
+  }
+
+  /** a task's pending move in words, for its row: where it moves, and until when (none when no move waits) */
+  private levelMoveWords(t: TaskRec): string | undefined {
+    const to = this.engine.levelMoveTarget(t)
+    if (!to || !t.levelMove) return undefined
+    const wait = this.levelMoveWait(t, to)
+    return `Moves to ${harnessWords(fitHarness(to))}, its ${t.levelMove.level} priority's models, ${wait ? `once ${wait.until}: ${wait.why}` : 'within seconds: it is idle'}.`
+  }
+
+  /**
+   * Move a task's agent onto its priority's models now: the restart (it interrupts a turn in progress, reaps what runs in its
+   * pane, resumes its session on the same CLI or hands over to another) with the target the pending move names, and the
+   * priority as the reason it tells the agent and the chat. The watcher calls it at a safe point; `task priority … --now`
+   * at once. Refused, before anything stops, when the target is full or blocked.
+   */
+  async moveToLevel(id: string): Promise<string> {
+    const t = this.engine.task(id)
+    const m = t?.levelMove
+    if (!t || !m) throw new Error(`${id} has no move to its priority's models waiting.`)
+    const to = this.engine.levelMoveTarget(t, true)
+    if (!to) throw new Error(`${id} has nothing to move: its agent already runs on its priority's models, or its priority names none.`)
+    return this.restart(`${t.id}/Agent`, to, false, undefined, { priority: m.level, ...(m.by ? { by: m.by } : {}), ...(m.why ? { why: m.why } : {}) })
   }
 
   /** a coordinator started again on this CLI, model and effort: the same CLI resumes its session, another takes over
@@ -2917,7 +3026,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
 
   /** start a coordinator or a task's agent again, on Settings' CLI, model and effort or these; save: as its space's
    *  Settings too; back: Shepherdr takes it back to its primary, which answers again (return.ts), not the human */
-  private async restart(key: string, to: Partial<Harness>, save = false, back?: BackWhy) {
+  private async restart(key: string, to: Partial<Harness>, save = false, back?: BackWhy, moved?: PriorityMove) {
     const x = this.restartable(key)
     const requested = { ...x.want, ...to, kind: to.kind ?? x.want.kind }
     const problem = harnessProblem(requested)
@@ -2945,13 +3054,13 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           this.settingChanged(k)
         }
     }
-    const words = x.t ? await this.engine.restart(x.t.id, h, back) : await this.restartCoordinator(key, h, undefined, back)
+    const words = x.t ? await this.engine.restart(x.t.id, h, back, moved) : await this.restartCoordinator(key, h, undefined, back)
     // you started it again yourself, or it went back to its primary: a backup may go in once more the next time it
     // can't go on (a task keeps its own, unless it went back: engine.ts restart)
     if (!x.t) this.agents.markTookOver(key, undefined)
     // the model it now runs on is one of the human's picks: first among the recent ones (only one a CLI lists, never
     // a word typed before its list was read). Going back to its primary is no pick of theirs
-    const picked = h.model && !back ? findModel(h.kind, h.model) : undefined
+    const picked = h.model && !back && !moved ? findModel(h.kind, h.model) : undefined
     if (picked) rememberModel(h.kind, picked.id)
     this.emit('snapshot')
     this.emit('chat', key)

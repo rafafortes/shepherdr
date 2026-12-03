@@ -104,7 +104,7 @@ describe('what a priority change says the task runs on', () => {
     expect(task(id).agent).toMatchObject({ kind: 'codex' })
   })
 
-  test('--now on a task that has started: it stays on what it runs on, and the answer says so', async () => {
+  test('--now on a task that has started tries the move at once; when its agent will not stop, the answer says so and the move waits', async () => {
     const { cli, add, chain, task, p } = await space('pm-cli-now')
     chain()
     const id = await add('Running')
@@ -115,16 +115,26 @@ describe('what a priority change says the task runs on', () => {
     t.told = 'work'
     const key = `${id}/Agent`
     const status = src.agents.status
+    const stop = src.agents.stopTurn
     src.agents.records[key] = { key, name: id, kind: 'claude', cwd: t.worktree, workspace: p.name, logs: [], started: Date.now() } as never
     src.agents.status = ((k: string) => (k === key ? 'working' : status.call(src.agents, k))) as never
+    // what the real stop says when the turn keeps going after an interrupt (it waits fifteen seconds for that)
+    src.agents.stopTurn = (async () => {
+      throw new Error('It is still working after an interrupt: try again in a moment.')
+    }) as never
     try {
       const r = await cli(['task', 'priority', id, 'critical', '--now'])
+      expect(r.code).toBe(0)
       expect(r.out.trim()).toEndWith(
-        'Its agent stays on what it runs on (Claude Code); its reviewer is pi from its next review round. --now does not move a running agent yet: it stays on what it runs on.',
+        'Its agent was not moved now (It is still working after an interrupt: try again in a moment.); it moves to pi once it is idle; its reviewer is pi from its next review round.',
       )
-      expect(task(id).agent).toMatchObject({ kind: 'claude' })
+      // the priority changed, the agent is where it was, and the move is marked for a safe point
+      expect(task(id).priorityLevel).toBe('critical')
+      expect(task(id).levelMove).toMatchObject({ level: 'critical', by: 'the human' })
+      expect(task(id).agent).not.toMatchObject({ kind: 'pi' })
     } finally {
       src.agents.status = status
+      src.agents.stopTurn = stop
       delete src.agents.records[key]
     }
   })
@@ -143,6 +153,31 @@ describe('what a priority change says the task runs on', () => {
       'Its agent stays on what it runs on (pi); its reviewer is Claude Code from its next review round.',
     )
     expect(levelRunsWords({ waiting: false, unbuilt: false, agentChosen: false })).toBe('Its agent stays on what it runs on.')
+  })
+
+  test('the sentence for a task that has started: a move that waits (another CLI, the same CLI), a move made, and what stays and why', () => {
+    const pi = { kind: 'pi', model: 'spark/x', effort: 'low' }
+    const claude = { kind: 'claude' }
+    const base = { waiting: false, unbuilt: false, agentChosen: false, agent: claude, reviewer: pi }
+    const cross = levelRunsWords({ ...base, move: { to: pi, cross: true } }, { id: 'T-1', level: 'critical', wait: 'once it is idle: its turn is running' })
+    expect(cross).toBe(
+      "Its agent (Claude Code) moves to pi (spark/x, low), its critical priority's models, once it is idle: its turn is running. shepherdr task priority T-1 critical --now moves it at once, which cuts a turn in progress, stops the background work in its pane and starts a fresh session on the other CLI with the brief, the commits and the recent chat; its reviewer is pi (spark/x, low) from its next review round.",
+    )
+    const same = levelRunsWords({ ...base, move: { to: { kind: 'claude', model: 'm' }, cross: false } }, { wait: 'within seconds: it is idle' })
+    expect(same).toContain("moves to Claude Code (m), its new priority's models, within seconds: it is idle. shepherdr task priority <id> <level> --now moves it at once")
+    expect(same).toContain('and resumes its session on the new model and effort;')
+    // made at once: what --now says replaces the plan, whatever state the task is in (a stopped one waits, and is not "waiting to start")
+    expect(levelRunsWords(base, { moved: 'Moved now to pi' })).toBe('Moved now to pi; its reviewer is pi (spark/x, low) from its next review round.')
+    expect(levelRunsWords({ ...base, waiting: true }, { moved: 'Its agent was not moved now: it is stopped' })).toBe(
+      'Its agent was not moved now: it is stopped; its reviewer is pi (spark/x, low) from its next review round.',
+    )
+    // what stays
+    expect(levelRunsWords({ ...base, stays: 'chosen' })).toBe('Its agent stays on what task add chose (Claude Code); its reviewer is pi (spark/x, low) from its next review round.')
+    expect(levelRunsWords({ ...base, stays: 'lowered' })).toContain('(Claude Code): lowering a priority never moves a running agent;')
+    expect(levelRunsWords({ ...base, stays: 'follows' }, { level: 'high' })).toContain('(Claude Code): high sets no chain of its own, so it follows Normal;')
+    expect(levelRunsWords({ ...base, stays: 'follows' })).toContain('(Claude Code): that priority sets no chain of its own')
+    expect(levelRunsWords({ ...base, stays: 'there' }, { level: 'critical' })).toContain("Its agent already runs on its critical priority's primary (Claude Code);")
+    expect(levelRunsWords({ ...base, stays: 'there' })).toContain("Its agent already runs on its new priority's primary (Claude Code);")
   })
 })
 

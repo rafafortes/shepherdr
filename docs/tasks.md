@@ -188,8 +188,9 @@
   sets one. Marking and priority stay apart: `task priority <id>
   off` ends the mark and never a level, so a `critical` task stays first in line until its priority is lowered. Each
   change is logged (when, who, from, to, why; the last 20): `shepherdr task show <id>` prints the priority and its log
-  (`--json` adds `priorityLevel` and `priorityLog`), `shepherdr task list --json` gives `priorityLevel` for the tasks that
-  are not `normal`, and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
+  (`--json` adds `priorityLevel` and `priorityLog`, and `priorityMove` while an agent's move waits), `shepherdr task list
+  --json` gives `priorityLevel` for the tasks that are not `normal` (and `priorityMove` for one whose agent's move waits),
+  and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
   nothing, so a task from before reads as normal, and so does a level this release does not know.
 - **Models by priority.** A priority picks the models: Settings → Models by priority ([settings](settings.md)) name, for
   `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to ten
@@ -202,9 +203,30 @@
   - A task added at a priority starts on that priority's models. Changing the priority of a task that **has not started**
     (held, queued, scheduled or To do) picks its agent and reviewer again, unless `task add` or **Start with…** chose
     them: its brief's Agent, Reviewer and Priority lines are written again, a task added for a time reads all of it when
-    it starts, and the command says what it will run on. Changing the priority of a task that **has started** keeps its
-    agent where it is (the command says so) and gives its reviewer from its next review round; lowering a priority never
-    moves a running agent.
+    it starts, and the command says what it will run on. Changing the priority of a task that **has started** gives its
+    reviewer from its next review round, and moves its agent only for a **raise** (to a higher priority than before) onto a
+    priority that has a chain of its own, when its agent is not its own choice (`task add --agent`) and does not run on that
+    chain's primary already. A lowering, a priority that follows Normal and a task whose agent `task add` chose move
+    nothing; the command says so, and why.
+  - **A raise moves a running agent at a safe point.** The task gets a mark that survives a restart of Shepherdr, and every
+    ten seconds Shepherdr looks at it: the agent moves when it is between turns with nothing running in the background (seen
+    for Claude Code, Antigravity and OpenCode; pi and Codex say nothing of it), no try of its own due and nothing asked of
+    you, the task is not in a review round or on its way into main, and the target has room under the caps (the model lists,
+    `models.maxAtOnce`, the quota switch, an outage). Until then the task stays where it is and says why and that it will
+    move, on its row (`task list`, `task show`: "Moves to Claude Code (Opus 5.5, high), its critical priority's models, once
+    it is idle: its turn is running."). The target is the priority's primary as Settings name it when the move happens, with
+    its model and effort (Normal's effort never fills in for one the priority leaves at default). The move is a restart of
+    the agent: the same CLI resumes its session on the new model and effort; another CLI starts a fresh session with the
+    brief, the branch's commits and the recent chat. Either way the agent is told, in a hidden line, that it was moved because
+    its priority is now `high` or `critical` and why, its chat gets a card, and the priority's own backups are the ones a
+    later cut-off takes. The mark goes when the agent has moved, the priority changes again (a second raise points it at the
+    new priority, anything else takes it off), the task is done or its agent already runs there.
+  - **`--now` moves it at once.** `shepherdr task priority <id> <level> --now` is the same restart straight away, and it
+    costs what a restart costs: a turn in progress is cut, background work in the task's pane is stopped, and a move to
+    another CLI starts a fresh session. It is refused, with nothing changed, when the target is full or blocked under the
+    caps or not installed, and the answer says what it cost. A task that is paused, or stopped after its raise, is not restarted by it (a
+    restart would end that): it stays marked and moves at a safe point. The same priority again with `--now` takes a move
+    that is waiting at once.
   - A change to a priority's own Settings reaches only the waiting tasks of that priority (`--apply-waiting`, or yes to
     the question), as a change to Normal's reaches the waiting tasks that read Normal's chain.
 - **The order between spaces.** When tasks of different spaces wait for the machine's room, or for a free reviewer, they

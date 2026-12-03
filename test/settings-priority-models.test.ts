@@ -24,11 +24,7 @@ describe('the keys', () => {
     expect(levelPair('task', 'critical', 5)).toEqual({ cli: 'task.critical.fallback5', model: 'task.critical.fallback5Model', effort: 'task.critical.fallback5Effort' })
     // the chain is as long as every role's (shared/chain-length.ts): Backup 6 to 10 are keys of a level's chain too
     expect(levelPair('reviewer', 'high', 10)).toEqual({ cli: 'reviewer.high.fallback10', model: 'reviewer.high.fallback10Model', effort: 'reviewer.high.fallback10Effort' })
-    expect(levelPairs('task', 'high').map((p) => p.cli)).toEqual([
-      'task.high.agent',
-      'task.high.fallback',
-      ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `task.high.fallback${n}`),
-    ])
+    expect(levelPairs('task', 'high').map((p) => p.cli)).toEqual(['task.high.agent', 'task.high.fallback', ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `task.high.fallback${n}`)])
     expect(levelPairs('task', 'high')).toHaveLength(MAX_BACKUPS + 1)
     expect(levelKeyOf('reviewer.high.fallback3Model')).toEqual({ role: 'reviewer', level: 'high', n: 3, what: 'model' })
     expect(levelKeyOf('task.agent')).toBeUndefined()

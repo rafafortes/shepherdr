@@ -102,6 +102,9 @@ export interface Task {
   pinned?: number
   /** its priority when it is not normal (high or critical); none means normal, which is never written */
   priorityLevel?: RaisedLevel
+  /** its priority was raised and its agent has not moved to that priority's models yet: where it moves and what it waits for,
+   *  in a few words ("Moves to Claude Code (Opus 5.5) once it is idle: its turn is running."); none when no move waits */
+  priorityMove?: string
   /** the shared browser (the browser plugin), for a task not merged: whether it works on its machine, and if not why */
   browser?: { ready: boolean; hint?: string }
   /** what the human said of its work, once it was merged or closed: Settings → Models → Ranking weighs it (eval-ledger.ts) */

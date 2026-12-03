@@ -33,6 +33,7 @@ import type { Chats } from './chats.ts'
 import { accountIds } from './cli-accounts.ts'
 import { HELD_NAMED, HOME_NO_PLACE, minutesOf, statusLine } from './cli-shared.ts'
 import { swallowedReport } from './debug.ts'
+import type { Run } from './engine/choose.ts'
 import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type LevelRuns, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
 import { validateBase } from './engine/git.ts'
 import { clockOf, HOLD_DEFAULT, HOLD_MAX } from './engine/line-hold.ts'
@@ -95,9 +96,11 @@ export class CliCommands {
   declare heartbeats: Heartbeats
   declare heldWords: (why: HeldWhy, t: TaskRec) => string
   declare keeperOf: (a: ArtifactRec) => string
+  declare levelMoveWait: (t: TaskRec, to: Harness, plus?: Run[]) => { why: string; until: string } | undefined
   declare levelOf: (id: string) => Level
   declare matrixSpaces: () => { key: string; name: string }[]
   declare modelRanking: (query?: RankingQuery) => ModelRanking
+  declare moveToLevel: (id: string) => Promise<string>
   declare onPeer: <T>(l: unknown, path: string, init?: RequestInit) => Promise<T>
   declare orphansFound: Finding[]
   declare peerOf: (p: FromAgent) => Peer
@@ -245,6 +248,49 @@ export class CliCommands {
    *  human's too), or the space's coordinator */
   private levelBy(ctx: { chat?: string }) {
     return ctx.chat ? `${this.chatName(ctx.chat)} coordinator` : 'the human'
+  }
+
+  /**
+   * `task priority <id> <level> --now`, before anything is changed: the move it asks for is refused when its target is not
+   * installed, or full or blocked under the caps (models.maxAtOnce): a turn it would cut is never cut for a start that
+   * cannot happen. Nothing was changed then, and the error says how to have the task move once there is room
+   */
+  private refuseMove(t: TaskRec, to: Harness) {
+    const words = harnessWords(fitHarness(to))
+    const later = `Nothing was changed. shepherdr task priority ${t.id} <level> without --now moves it once it is idle and ${words} has room.`
+    if (!this.engine.installed(to.kind)) throw new Error(`Not moved: ${CLI_NAME[to.kind] ?? to.kind} isn't installed on this machine. ${later}`)
+    const hold = this.engine.launchHold(t, fitHarness(to))
+    if (hold) throw new Error(`${this.engine.capRefusal('Not moved', hold)} ${later}`)
+  }
+
+  /**
+   * `--now`: move the agent at once, the restart that interrupts a turn in progress, and say what that cost. A task that is
+   * paused or stopped is not restarted by it (a restart would end the pause, or start what stop closed), and a move that
+   * failed on its way (herdr, the CLI) is said: either way the mark stays and the move comes at a safe point, as without --now
+   */
+  private async moveNow(t: TaskRec, to: Harness, level: PriorityLevel): Promise<string> {
+    const words = harnessWords(fitHarness(to))
+    const key = `${t.id}/Agent`
+    const rec = this.agents.record(key)
+    const from = rec?.kind ?? t.agent?.kind
+    const later = `it moves to ${words} once it is idle`
+    if (t.paused || t.stopped)
+      return `Its agent was not moved now: it is ${t.paused ? 'paused' : 'stopped'}, and moving it would end that; it moves to ${words} once ${t.paused ? 'you have resumed it' : 'it is started again'} and idle`
+    const cut = this.agents.status(key) === 'working'
+    const background = !!this.agents.background(key)
+    try {
+      await this.moveToLevel(t.id)
+    } catch (e) {
+      return `Its agent was not moved now (${(e as Error).message.replace(/\s+/g, ' ').trim()}); ${later}`
+    }
+    // pi and Codex say nothing of what they left running (agents.ts ranOn reads it for Claude Code, Antigravity and OpenCode)
+    const unseen = from === 'pi' || from === 'codex' ? `, and anything ${CLI_NAME[from]} ran in the background was stopped too (Shepherdr cannot see that for ${CLI_NAME[from]})` : ''
+    const cost = [
+      cut ? 'its working turn was cut short' : 'it was between turns, so no turn was cut',
+      background ? 'the work it ran in the background was stopped' : '',
+      from && from !== to.kind ? `it started a fresh session on ${CLI_NAME[to.kind] ?? to.kind}, with the brief, the commits and the recent chat` : 'its session resumed on the new model and effort',
+    ].filter(Boolean)
+    return `Moved now to ${words}, its ${level} priority's models: ${cost.join('; ')}${unseen}`
   }
 
   /** what first in line means for a task, after "is first in line: ": where it starts, and what still holds it */
@@ -1563,12 +1609,14 @@ export class CliCommands {
             pinned: t.pinned,
             ...(t.scheduled ? { scheduled: t.scheduled } : {}),
             ...(t.priorityLevel ? { priorityLevel: t.priorityLevel } : {}),
+            ...(t.priorityMove ? { priorityMove: t.priorityMove } : {}),
           })),
           null,
           2,
         )
       const rows = all.map(
-        (t) => `${t.id.padEnd(8)} ${t.status.padEnd(5)} ${t.name}${t.pinned ? '  (pinned)' : ''}${statusLine(t) ? `  · ${statusLine(t)}` : ''}${'machine' in t ? `  (on ${t.machine})` : ''}`,
+        (t) =>
+          `${t.id.padEnd(8)} ${t.status.padEnd(5)} ${t.name}${t.pinned ? '  (pinned)' : ''}${statusLine(t) ? `  · ${statusLine(t)}` : ''}${t.priorityMove ? `  · ${t.priorityMove}` : ''}${'machine' in t ? `  (on ${t.machine})` : ''}`,
       )
       const archived = p.flags.has('archived') ? 0 : this.engine.tasks.filter((t) => t.archived && (!pr || t.project === placeId.space(pr.name))).length
       const tail = archived ? `\n(${archived} archived: shepherdr task list --archived)` : ''
@@ -1612,6 +1660,7 @@ export class CliCommands {
           v.base ? `Merges into: ${v.base}` : '',
           priority,
           priorityLog,
+          v.priorityMove ? `Agent move: ${v.priorityMove}` : undefined,
           rounds,
           reviewed,
           unreviewed,
@@ -1649,8 +1698,17 @@ export class CliCommands {
           if (p.flags.has('why')) throw new Error('--why needs the reason, in words: --why "its failure blocks three other tasks"')
           const why = one(p, 'why')
           if (ctx.chat && !why?.trim()) throw new Error(`Say why: shepherdr task priority ${t.id} ${level} --why "<the reason>". The human sees it in the task and its log.`)
+          // --now moves a started task's agent at once, which cuts a turn in progress: refused first, with nothing changed, when its
+          // target is full, blocked or not installed (a raise to move, or the move a raise left waiting)
+          const now = p.flags.has('now')
+          const target = now ? (priorityLevelOf(t.priorityLevel) === level ? this.engine.levelMoveTarget(t) : this.engine.movesOnRaise(t, level)) : undefined
+          if (target) this.refuseMove(t, target)
           const r = this.engine.setPriorityLevel(t.id, level, { by: this.levelBy(ctx), why })
-          if (!r.changed) return `${t.id}'s priority is ${level} already.`
+          if (!r.changed && !target) {
+            // the same priority again changes nothing, but a move it left waiting is said, and --now above takes it at once
+            const waits = t.levelMove ? this.engine.view(t).priorityMove : undefined
+            return `${t.id}'s priority is ${level} already.${waits ? ` ${waits} shepherdr task priority ${t.id} ${level} --now moves it at once.` : ''}`
+          }
           this.emit('snapshot')
           const first = firstInLine(r.task)
           const tail =
@@ -1661,11 +1719,20 @@ export class CliCommands {
                   ? ` It stays first in line, as it was marked: shepherdr task priority ${t.id} off puts it back in line by its age.`
                   : ' It is back in line by its age.'
                 : ''
-          // what the task runs on now, or that its agent stays: a waiting task takes its priority's agent and reviewer, a started
-          // one keeps its agent and has the new reviewer from its next round
-          // --now is for a running agent, which nothing moves yet: it keeps what it runs on
-          const now = p.flags.has('now') ? (r.runs.waiting ? ' --now has no running agent to move: it has not started.' : ' --now does not move a running agent yet: it stays on what it runs on.') : ''
-          return `${t.id}'s priority is ${level} now (it was ${r.from}).${tail} ${levelRunsWords(r.runs)}${now}`
+          // what the task runs on now, or that its agent stays or moves: a waiting task takes its priority's agent and reviewer; a
+          // started one is moved to its priority's primary at a safe point (or now, with --now) when this raised it onto a chain
+          // of its own, else it stays; its reviewer is the new one from its next review round either way
+          const how: LevelHow = { id: t.id, level }
+          const to = target ?? r.runs.move?.to
+          if (target) {
+            how.moved = await this.moveNow(t, target, level)
+          } else if (to) {
+            const wait = this.levelMoveWait(t, to)
+            how.wait = wait ? `once ${wait.until}: ${wait.why}` : 'within seconds: it is idle'
+          }
+          const noMove = now && !to ? (r.runs.waiting ? ' --now has no running agent to move: it has not started.' : ' --now has nothing to move.') : ''
+          const head = r.changed ? `${t.id}'s priority is ${level} now (it was ${r.from}).${tail}` : `${t.id}'s priority is ${level} already.`
+          return `${head} ${levelRunsWords(r.runs, how)}${noMove}`
         }
         // the bare form: first in line. `on` and `yes` say so in words (a coordinator that reads "on" for a switch); `off`,
         // `no` and `none` put it back in line by its age; any other word is refused
@@ -2032,22 +2099,48 @@ function rankingTable(ranking: ModelRanking): string {
 /** the weights a ranking used, as the last line of its table says them */
 const WEIGHT_WORDS = (ranking: ModelRanking) => (['delivery', 'quality', 'gate', 'stability', 'efficiency'] as const).map((k) => `${k} ${ranking.weights[k]}`).join(', ')
 
-/** a priority level a command names (task add --priority=high): normal, high or critical, never a guess from another word */
+/** what the command adds to levelRunsWords for a task that has started: the agent's move waits (`wait`, "once it is idle: its
+ *  turn is running") or was made now (`moved`, with what it cost), and the task and priority the --now hint names */
+export interface LevelHow {
+  id?: string
+  level?: PriorityLevel
+  wait?: string
+  moved?: string
+}
+
 /** what a priority change did to what the task runs on, in a sentence: a waiting task's agent and reviewer follow its new
- *  priority (a chosen agent stays), a started one keeps its agent and is reviewed by the new reviewer from its next round */
-export function levelRunsWords(runs: LevelRuns): string {
+ *  priority (a chosen agent stays); a started one's agent moves onto its priority's models at a safe point, or at once with
+ *  --now (`how`), or stays, and says why; its reviewer is the new one from its next review round */
+export function levelRunsWords(runs: LevelRuns, how: LevelHow = {}): string {
   const on = (h: Harness) => harnessWords(fitHarness(h))
-  const agent = runs.waiting
-    ? runs.agentChosen
-      ? `Its agent stays on what task add or Start with… chose${runs.agent ? ` (${on(runs.agent)})` : ''}`
-      : runs.agent
-        ? `It will run on ${on(runs.agent)}${runs.unbuilt ? ', read again when it starts' : ''}`
-        : 'Its agent is chosen when it starts'
-    : `Its agent stays on what it runs on${runs.agent ? ` (${on(runs.agent)})` : ''}`
-  const review = runs.reviewer ? `${runs.waiting ? ' and its reviewer will be' : '; its reviewer is'} ${on(runs.reviewer)}${runs.waiting ? '' : ' from its next review round'}` : ''
+  const stays = runs.agent ? ` (${on(runs.agent)})` : ''
+  // `how.moved` is what --now did, or why it did not (a stopped task, whose move waits): it is said whatever the task's state
+  const agent = how.moved
+    ? how.moved
+    : runs.waiting
+      ? runs.agentChosen
+        ? `Its agent stays on what task add or Start with… chose${runs.agent ? ` (${on(runs.agent)})` : ''}`
+        : runs.agent
+          ? `It will run on ${on(runs.agent)}${runs.unbuilt ? ', read again when it starts' : ''}`
+          : 'Its agent is chosen when it starts'
+      : runs.move && how.wait
+        ? `Its agent${stays} moves to ${on(runs.move.to)}, its ${how.level ?? 'new'} priority's models, ${how.wait}. shepherdr task priority ${how.id ?? '<id>'} ${how.level ?? '<level>'} --now moves it at once, which cuts a turn in progress, stops the background work in its pane${runs.move.cross ? ' and starts a fresh session on the other CLI with the brief, the commits and the recent chat' : ' and resumes its session on the new model and effort'}`
+        : runs.stays === 'chosen'
+          ? `Its agent stays on what task add chose${stays}`
+          : runs.stays === 'lowered'
+            ? `Its agent stays on what it runs on${stays}: lowering a priority never moves a running agent`
+            : runs.stays === 'follows'
+              ? `Its agent stays on what it runs on${stays}: ${how.level ?? 'that priority'} sets no chain of its own, so it follows Normal`
+              : runs.stays === 'there'
+                ? `Its agent already runs on its ${how.level ?? 'new'} priority's primary${stays}`
+                : `Its agent stays on what it runs on${stays}`
+  // a task that has started (or has an agent to move, though stopped) has its reviewer from its next round; one that waits will have it
+  const waits = runs.waiting && !how.moved
+  const review = runs.reviewer ? `${waits ? ' and its reviewer will be' : '; its reviewer is'} ${on(runs.reviewer)}${waits ? '' : ' from its next review round'}` : ''
   return `${agent}${review}.`
 }
 
+/** a priority level a command names (task add --priority=high): normal, high or critical, never a guess from another word */
 function levelArg(word: string): PriorityLevel {
   const level = word.trim().toLowerCase()
   if (!PRIORITY_LEVELS.includes(level as PriorityLevel)) throw new Error(`--priority=${word} is not a priority: normal, high or critical (--priority alone puts the task first in line)`)
