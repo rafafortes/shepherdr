@@ -1,9 +1,11 @@
-// Settings → Models → Limits & usage: every limit this machine holds, in one read. The machine's own (Max tasks, the start limits, the alert
-// thresholds), each space's (Max tasks, Merge train, and its sub-limit per provider or model), the providers and models
-// with their caps, and what waits now and why. Nothing is stored here and nothing is decided here: the settings are read
-// at each level the way Settings reads them (Settings.pick), the numbers now come from the health sample and the engine's
-// own accessors, the providers from the summary (models-summary.ts), and a write is the setting action at the cell's
-// place. The page's cells, the held groups and the waits are built from these, with `now` as a parameter for a test.
+// Settings → Models → Limits & usage and Queue: what this machine holds, in one read each. The Limits & usage read (limitsView) is the machine's
+// own limits (Max tasks, the start limits, the alert thresholds), each space's (Max tasks, Merge train, and its sub-limit per provider
+// or model) and the providers and models with their caps and usage; the Queue read (queueView) is what waits now and why, the held
+// groups, the line of tasks queued, scheduled, to do and merging, the advisor's questions and the reviews. Apart, because the Limits
+// read is the expensive one (it adds up every model's usage) and the queue needs none of it. Nothing is stored here and nothing is
+// decided here: the settings are read at each level the way Settings reads them (Settings.pick), the numbers now come from the health
+// sample and the engine's own accessors, the providers from the summary (models-summary.ts), and a write is the setting action at the
+// cell's place. Both are built from their inputs, with `now` as a parameter for a test.
 import type {
   LimitByRole,
   LimitCell,
