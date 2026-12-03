@@ -431,7 +431,8 @@ It needs OpenCode 2.x.
   never gives a session an id of its own: OpenCode's free models refuse one.
 - **Models shown.** `opencode.models` (Settings → OpenCode, Everywhere or this machine) limits the models the menus offer to
   glob patterns on `provider/model` or on the model alone, comma or space separated, any case: `shepherdr set opencode.models '*-free'`.
-  `all` (the default, or empty) offers every model OpenCode lists. The others stay usable by id. A model left out of the menus
+  `all` (the default, or empty) offers every model OpenCode lists, and `none` offers no model at all (OpenCode itself leaves
+  the pickers: [Available models](#available-models)). The others stay usable by id. A model left out of the menus
   still shows in Models → Summary and Limits where it has a cap of its own, is a slot's model, runs now or had usage this week, behind its CLI's
   closed line, or as a marked row where something runs on it. Every other CLI has the same list: see [Available models](#available-models).
 
@@ -500,7 +501,8 @@ inside its cell, so five backups in all four roles never make the table scroll s
   `pi · opencode-go/deepseek-v4.1-flash · high`, `Codex`. What the row sets is strong and what it inherits is faint, part by
   part (a row that sets only the model of an entry shows just that model strong), and where the rest comes from is said once
   under the chain: `from Everywhere`, `rest from vm-str and defaults`, `defaults`. An entry that cannot start is marked on
-  its line: **not available** (its CLI's list of [available models](#available-models) leaves it out), **blocked** (0 allowed
+  its line: **not available** (its CLI's list of [available models](#available-models) leaves it out, or the CLI's list is
+  `none`, so an entry on it is marked even with no model set), **blocked** (0 allowed
   in the caps) or **out until …** (its provider has run out). A chain that is exactly what the level above gives, set in
   this row, says **Same as vm-str** (or Everywhere) with a **Reset**.
 - **Spaces that set nothing fold** into one line under the rows (`2 spaces follow vm-str and Everywhere: a, b`), which opens
@@ -573,8 +575,28 @@ models are **available** with one list per CLI: `claude.models`, `codex.models`,
 `agy.models` (Settings → Available models, Everywhere or this machine; this machine's own value wins). Each is the
 format `opencode.models` has always had: glob patterns on `provider/model` or on the model alone, comma or space
 separated, any case (`claude-opus-*, claude-sonnet-*`, `gpt-6*`, `spark/*`, `gemini-3.8-*`, `*-free`); `all` (the
-default, or empty) is every model the CLI lists. The patterns are matched in the order written, and that order is the
-order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follow `claude.models`.
+default, or empty) is every model the CLI lists, and `none` (the word alone, any case) is no model at all. The patterns are
+matched in the order written, and that order is the order of the menus. Claude Code's extra accounts (`accounts.json`
+aliases) follow `claude.models`. `all` and `none` are written on their own: `none, gpt-6*` and `all none` are refused
+(`Write none on its own, or the patterns without it.`), as `all, gpt-6*` always was.
+
+- **`none`: a CLI that offers no model.** `shepherdr set codex.models none` (or **None** on the Available models tab)
+  takes the whole CLI out of this machine: every model of its catalog, every name outside it (an older model, a model
+  outside pi's `enabledModels`, a stale name a cap still holds) and the CLI's own default (a chain entry that names the CLI
+  with no model, the key `codex/unknown`) are unavailable. No new agent starts on it: a chain entry on it is skipped like
+  a model left out of a list, for the next entry of its chain, and one that is a task's only choice is held as `Blocked:
+  every model it may use is on a CLI that offers no model`, never waited for (a start by hand is refused with `codex offers
+  no model (its available models list is none): change its agent or the available models in Settings → Models.`). A run
+  already going on the CLI continues, as for a model left out. The pickers do not offer the CLI for a new choice (the Agent
+  and Backup rows, the chain editor and **Add a backup**, **Replace a model…**, the restart sheet); a slot, or an agent,
+  that already names it keeps its words, marked **not available** in the Routing table. Limits & usage, the Summary and the
+  + column draw none of it: no provider and no model is a row, and what a cap, a slot or usage still says of it is behind
+  that CLI's one closed line (`N models not on the available list · Show`), its own cap one entry of it; something running
+  or held on it stays a row, marked, and so does the CLI's own default row (`Codex default`) while an agent runs on it.
+  Writing `none` is allowed while chains still use the CLI: it says so where it is set and in the Summary, which warns
+  about each slot on it (`Tasks · Primary in home is on Codex, which offers no model: …`) and, for a role whose every
+  entry is unavailable, that it can never start. An empty text (a settings file from before `none`) is still every model.
+  `none` on `claude.models` also takes the extra accounts out, which follow it.
 
 - **What a list changes.** The pickers (Settings' Model rows, a backup's, the + menu, the restart sheet), the Models
   table's choices, Models → Summary and Limits (a provider lists only the models its CLI offers) and the Limits + column
@@ -615,10 +637,15 @@ one (pi's and OpenCode's), each group with its own count, All and None. With a s
 models it shows. A model that a slot, a cap or a running agent still names says where ("In use: Tasks · Primary
 (lyvora-app) · cap 3 (this machine)"); unchecking it is allowed, and the mark then reads "Still in use, left out". A change
 is written at once as the CLI's `<cli>.models` at **this machine**, through the same setting action Settings uses: the
-checked models as a list (their ids, in the CLI's own order), or `all` when every one is checked. None checked writes
-nothing (an empty list would mean every model): the page asks for one. A CLI whose patterns keep no model says so on its
-line, and **Write patterns** opens the Settings page where its patterns are text (OpenCode's own page, or Available
-models).
+checked models as a list (their ids, in the CLI's own order), `all` when every one is checked, and `none` when nothing is
+(**None** with no search, **None shown** or a provider's **None** that leave nothing checked, unticking the last ticked
+model). The line then reads `none of 7 available`, and the open CLI says plainly that it offers no model, its own default
+included, that no new agent starts on it and that a run on it goes on, and what still names it: its slots by role, entry and
+space (`Tasks · Primary (home, app)`, an entry on its own default too) and the agents running on it, or `Nothing names it
+now.` Ticking a model writes that list again. A CLI that has listed no models (not installed here, say) has nothing to tick:
+a button, **Offer no Antigravity model**, writes `none`, and **Offer every Antigravity model again** writes `all`. A CLI whose patterns keep no
+model says so on its line, and **Write patterns** opens the Settings page where its patterns are text (OpenCode's own page,
+or Available models).
 
 - **Move blocked models here…** shows while some model has a 0 in **Most at once per model or provider**
   (`models.maxAtOnce`) at this machine or Everywhere: the allowlist that was built by hand out of zero caps. A preview
@@ -627,10 +654,15 @@ models).
   this machine, in one write with the cap texts) and takes their 0 out of the level it is at (a level left with no
   entry goes back to what the level above gives, as the cap editors do: when that is this machine's own caps, the preview
   says that Everywhere's caps apply here from then on, and names them). A 0 on a model no CLI lists any more goes too.
-  It leaves alone every provider's own entry, every cap above 0, every space's own entries, an account's models, a model
-  of a CLI whose list is not read yet, and a CLI's older models. A CLI whose every model is at 0 is skipped, so its list
-  is never empty. Nothing moves by itself: it runs only when you press Move, never on load or on an update, and
-  running agents keep running.
+  A CLI that is blocked whole is written as its list set to `none` (the preview says `Codex offers no model from then on`
+  and lists its models and entries): a 0 of its own (`codex=0`, `claude=0`, `agy=0`: the entry of a CLI that is one
+  provider) or a 0 on every one of its models. Before `none` existed neither could be written as a list, so the first was
+  left alone and the second skipped ("every model is at 0, so its list is left as it is"). Where Claude Code has extra
+  accounts, which follow its list, none would block them too: Claude Code is left as it is and the preview says why.
+  It leaves alone every other provider's own entry (one provider of pi or OpenCode, an account's), every cap above 0,
+  every space's own entries, an account's models, a model of a CLI whose list is not read yet, and a CLI's older models.
+  Nothing moves by itself: it runs only when you press Move, never on load or on an update, and running agents keep
+  running.
 - The read actions are `models-available` (each CLI's models with which are available and where each is named) and
   `models-move-blocked` (`apply: true` moves; without it, the preview).
 
@@ -836,7 +868,9 @@ when it is shown again.
   words under the line point at **Move blocked models here…** on Available models, and a button opens that tab. The Summary
   tab follows the same rule, and the **+ column** of the Spaces table does not offer what the lists leave out (a column that
   already names one keeps its words). The Routing table's pickers and the restart sheet offer the available models only, as
-  [Available models](#available-models) says.
+  [Available models](#available-models) says. A CLI whose list is `none` is drawn the same way and more completely: no
+  provider of it is a row whatever it holds (even one with only a cap of its own), the CLI's own default (`Codex default`) is
+  behind the line like any model, and it is a marked row only while an agent runs on it.
 
 - **Every limit has three choices**: No cap, Blocked (0) or Limit: N (see [Most agents at once](#models)); a task count's 0 reads
   `0 · starts none`, and a blocked model's cell `blocked · 0 allowed`, in the warning colour.

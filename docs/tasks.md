@@ -230,6 +230,9 @@
     list` in its chat), and one whose every model is blocked or off the list is held with `waiting: every model it may use is not
     on the available models list: change its agent or the available models` (its row: `Blocked: every model it may use is not on
     the available models list`), and starts once the list takes the model in. A run already working on it is never stopped.
+    A CLI whose list is `none` offers no model at all, its own default included: every entry on it is skipped the same way
+    (`Started on Codex: claude offers no model (its available models list is none)`), and a task whose every entry is on such
+    a CLI is held with `Blocked: every model it may use is on a CLI that offers no model`.
   - **Its chain.** A task whose primary is at its cap starts on its first backup with room, not held (`Started on Codex: pi · spark
     is at its limit (1 of 1 at once)` in its chat). Held only when every harness of its chain is full or out, and its row names
     each one, short: `Waiting: pi · spark 1/1 · codex out` (its row's title, and its card and replies, say it in full: `Codex (default) (out until 17:00)`), ending

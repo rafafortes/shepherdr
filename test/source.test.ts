@@ -799,6 +799,33 @@ describe("a task's CLI, model and effort", () => {
     expect(out).toContain('OpenCode (--agent opencode)')
     expect((await src.cli(['models', 'gemini'], {})).out).toContain('Shepherdr passes it no model or effort')
   })
+  test('shepherdr set <cli>.models none takes the word alone and refuses it beside patterns; models, show and a --model say the CLI offers no model', async () => {
+    try {
+      const mixed = await src.cli(['set', 'codex.models', 'none, gpt-6*'], {})
+      expect(mixed.code).toBe(1)
+      expect(mixed.out).toContain('Write none on its own, or the patterns without it.')
+      expect((await src.cli(['set', 'codex.models', 'none'], {})).code).toBe(0)
+      // the CLI lists no model, says why, and names the models it keeps by id
+      const models = (await src.cli(['models', 'codex'], {})).out
+      expect(models).toContain('Codex (--agent codex)')
+      expect(models).toContain('none: codex.models is none, so it offers no model on this machine (its own default included)')
+      expect(models).toContain('left out by codex.models, still taken by id: gpt-6.1-sol')
+      expect(models).not.toContain('any model id it knows')
+      // show prints the word as the setting holds it
+      expect((await src.cli(['show'], {})).out).toMatch(/codex\.models\s+none/)
+      // a --model the CLI does not know is refused with the models it keeps by id; one it keeps passes
+      const dir = tmp('src-repo')
+      run(REPO, dir)
+      const place = placeId.space((await src.places.add(dir, 'none-models-source')).name)
+      const odd = await src.cli(['task', 'add', 'Odd', '--desc', 'x', '--agent', 'codex', '--model', 'nope-9'], { chat: place })
+      expect(odd.code).toBe(1)
+      expect(odd.out).toContain('--model nope-9: Codex has no such model. It takes gpt-6.1-sol, ')
+      expect(odd.out).not.toContain('It takes , or default')
+    } finally {
+      await src.cli(['unset', 'codex.models'], {})
+    }
+    expect((await src.cli(['models', 'codex'], {})).out).not.toContain('none: codex.models is none')
+  })
   test('shepherdr show prints the settings and the lines every brief ends with', async () => {
     const out = (await src.cli(['show'], {})).out
     expect(out).toContain('brief.review               on')

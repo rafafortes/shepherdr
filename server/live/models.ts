@@ -433,7 +433,7 @@ export function splitScope(c: CliModels, patterns?: string[]): { out: CliModels;
 }
 
 /** the scope of a list that is `none`: every model of `c` is left out, and kept in `others` (still found by id) */
-export const noneSplit = (c: CliModels): { out: CliModels; excluded: Model[]; unmatched: boolean } => ({
+const noneSplit = (c: CliModels): { out: CliModels; excluded: Model[]; unmatched: boolean } => ({
   out: { ...c, models: [], others: [...c.models, ...(c.others ?? [])] },
   excluded: c.models,
   unmatched: false,

@@ -938,7 +938,13 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
   // a CLI that offers no model (its list is none) is not offered for a new choice, as a model its list leaves out is not: the
   // one the row names already stays, with its words
   if (r.options && (CHAT_AGENT_KEYS.has(r.key) || isFallback(r.key) || REVIEWER_PICK_KEYS.has(r.key) || REVIEWER_BACKUP_KEYS.includes(r.key) || ADVISOR_CLI_KEYS.includes(r.key)))
-    return { ...r, options: r.options.filter((o) => o === r.value || !kindOf(o) || !noModels(kindOf(o)!)) }
+    return {
+      ...r,
+      options: r.options.filter((o) => {
+        const k = kindOf(o)
+        return o === r.value || !k || !noModels(k)
+      }),
+    }
   // only a role's own model and effort, or a backup's, are a pick of a CLI's: dictate.model, say, is free text
   const own = pairOfKey(r.key)
   if (!own) return r
@@ -1442,7 +1448,14 @@ export class Settings {
       const listed = kinds.filter(knowsModels)
       if (!listed.length || listed.some((k) => findModel(k, value))) return undefined
       // (a CLI that offers no model keeps every one of its models in `others`, still taken by id)
-      const labels = [...new Set(listed.flatMap((k) => (noModels(k) ? (modelsOf(k)!.others ?? []) : modelsOf(k)!.models).map((m) => m.label)))]
+      const labels = [
+        ...new Set(
+          listed.flatMap((k) => {
+            const c = modelsOf(k)
+            return (noModels(k) ? (c?.others ?? []) : (c?.models ?? [])).map((m) => m.label)
+          }),
+        ),
+      ]
       const them = listed.map((k) => CLI_NAME[k]).join(' nor ')
       return listed.length === 1
         ? `${CLI_NAME[listed[0]]} has no model ${value}. Pick one of: default · ${labels.join(' · ')}.`

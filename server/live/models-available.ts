@@ -144,7 +144,13 @@ export function movePlan(f: AvailableInput): AvailableMove {
   const viewOf = (kind: string) => scopeViewOf(kind, patternsOrAll(f.settings.pick(scopeKeyOf(kind), 'machine').value))
   // per CLI: its models with an entry at 0 (in its list), and the entries of its own (`codex=0`)
   const byKind = new Map<string, { view: ScopeView; items: { entry: Zero; model: Model }[]; own: Zero[] }>()
-  const slot = (kind: string, view: ScopeView) => byKind.get(kind) ?? byKind.set(kind, { view, items: [], own: [] }).get(kind)!
+  const slot = (kind: string, view: ScopeView) => {
+    const had = byKind.get(kind)
+    if (had) return had
+    const made = { view, items: [], own: [] }
+    byKind.set(kind, made)
+    return made
+  }
   const entries: AvailableMove['entries'] = []
   const gone: AvailableMove['entries'] = []
   const accountNames = accounts().map((a) => a.label)

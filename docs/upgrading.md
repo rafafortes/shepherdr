@@ -99,3 +99,9 @@ task naming it started anyway. An agent already running on it keeps running. A p
 leaves out no longer brings it back into a picker (the model a slot already names still shows). And `shepherdr models` names
 the models a list leaves out apart from a CLI's own older ones. To go back to the earlier behaviour for a CLI, set its list
 to `all`.
+
+A list can also be `none`: the CLI then offers no model on the machine, its own default included, and nothing new
+starts on it. Before, None on the Available models tab wrote nothing and a CLI blocked whole could only be written as
+caps at 0; **Move blocked models here…** now turns such caps (a CLI's own `codex=0`, or every model at 0) into `none`
+after its preview, except for Claude Code while it has extra accounts, which follow its list. A settings file from
+before keeps working: an empty text is still every model.

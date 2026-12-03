@@ -157,7 +157,7 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a deskto
       expect(view.none).toBe(true)
       expect(view.models.every((x) => !x.available)).toBe(true)
       expect(view.pointing.length).toBeGreaterThan(0)
-      expect(await note.textContent()).toContain(`Still named by ${view.pointing.join(' · ')}. Those entries are skipped`)
+      expect(await note.textContent()).toContain(`Still named by ${view.pointing.join('; ')}. Those entries are skipped`)
       // the footer says what was written
       await section.getByText(/Written as claude\.models.*: none\./).waitFor()
       // one checked is a list again, and the panel goes
@@ -617,6 +617,33 @@ describe.skipIf(!browser)('Settings → Models → Available models, on a phone'
     } finally {
       await set('claude.models', null)
       await set('models.maxAtOnce', null)
+      await page.close()
+    }
+  })
+
+  test('a CLI that offers no model reads none, says so in a note that fits the phone, and a tap on a model writes the list again', async () => {
+    const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await set('claude.models', 'none')
+      const section = await openSection(page, true)
+      await until(
+        async () => (await line(section, 'Claude Code').textContent()) ?? '',
+        (t) => /none of 4 available/.test(t),
+      )
+      await line(section, 'Claude Code').tap()
+      const note = section.getByRole('status', { name: 'Claude Code offers no model' })
+      await note.waitFor()
+      await settled(page)
+      expect(await sideways(section)).toBeLessThanOrEqual(2)
+      expect(must(await note.boundingBox()).x + must(await note.boundingBox()).width).toBeLessThanOrEqual(390)
+      await section.getByRole('checkbox', { name: 'Opus 5.5' }).tap()
+      await until(
+        async () => (await cli('claude')).text,
+        (t) => t === 'claude-opus-5-5',
+      )
+      await note.waitFor({ state: 'detached' })
+    } finally {
+      await set('claude.models', null)
       await page.close()
     }
   })

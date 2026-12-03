@@ -3,7 +3,7 @@
 // follows and who keeps their own, and "Replace a model…" with its preview of every slot it changes.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
-import { setScope } from '../server/live/models.ts'
+import { scopePatterns, setScope } from '../server/live/models.ts'
 import { rolePairs } from '../server/live/settings.ts'
 import { layout, settled } from './layout.ts'
 
@@ -26,8 +26,9 @@ async function reset() {
   store.set('task.effort', 'high', 'machine')
   store.set('task.agent', 'Codex', { space: 'gtm' })
   store.set('space.maxTasks', '2', { space: 'gtm' })
-  for (const key of ['claude.models', 'models.maxAtOnce']) store.set(key, null, 'machine')
+  for (const key of ['claude.models', 'codex.models', 'models.maxAtOnce']) store.set(key, null, 'machine')
   setScope('claude', undefined)
+  setScope('codex', undefined)
   await emit()
 }
 async function emit() {
@@ -153,6 +154,80 @@ describe.skipIf(!browser)('chains in the table', () => {
       // the editor carries the mark on the entry's line too
       await gtm.click()
       await page.getByRole('dialog', { name: 'Edit this chain' }).getByText('blocked', { exact: true }).waitFor()
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
+  test('a CLI that offers no model: a step on it is marked not available, with no model set too, and the pickers do not offer it for a new choice', async () => {
+    await reset()
+    // gtm: Primary on Claude Code, Backup 1 on Codex with no model set, Backup 2 on pi; Codex offers no model
+    vm().set('task.agent', 'Claude Code', { space: 'gtm' })
+    vm().set('task.fallback', 'Codex', { space: 'gtm' })
+    vm().set('task.fallback2', 'pi', { space: 'gtm' })
+    vm().set('codex.models', 'none', 'machine')
+    setScope('codex', scopePatterns('none'))
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openModels(page)
+      const gtm = page.locator('[data-cell="p:vm-str:gtm|task"]')
+      await gtm.locator('[data-step="task.1"] [data-mark="unavailable"]').waitFor()
+      expect(await gtm.locator('[data-step="task.1"] [data-mark]').textContent()).toMatch(/not available/)
+      expect(await gtm.locator('[data-step="task.0"] [data-mark="unavailable"]').count()).toBe(0)
+      await gtm.click()
+      const pop = page.getByRole('dialog', { name: 'Edit this chain' })
+      await pop.getByRole('button', { name: 'Backup 1 agent: Codex', exact: true }).waitFor()
+      // the entry that names it keeps it in its own list; the others' lists do not offer it
+      await pop.getByRole('button', { name: 'Backup 1 agent: Codex', exact: true }).click()
+      expect(await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).count()).toBe(1)
+      await page.keyboard.press('Escape')
+      await pop.getByRole('button', { name: 'Primary agent: Claude Code', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).waitFor()
+      expect(await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).count()).toBe(0)
+      expect(await page.getByRole('menuitemradio', { name: 'Antigravity', exact: true }).count()).toBe(1)
+      await page.keyboard.press('Escape')
+      await pop.getByRole('button', { name: 'Backup 2 agent: Pi', exact: true }).click()
+      await page.getByRole('menuitemradio', { name: 'Claude Code', exact: true }).waitFor()
+      expect(await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).count()).toBe(0)
+      expect(await page.getByRole('menuitemradio', { name: 'Off', exact: true }).count()).toBe(1)
+      await page.keyboard.press('Escape')
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
+  test('Add a backup starts on the CLI before it unless that offers no model, and Replace a model… does not offer it for the replacement', async () => {
+    await reset()
+    vm().set('task.agent', 'Claude Code', { space: 'gtm' })
+    vm().set('task.fallback', 'Codex', { space: 'gtm' })
+    vm().set('task.model', 'claude-opus-5-5', { space: 'gtm' })
+    vm().set('codex.models', 'none', 'machine')
+    setScope('codex', scopePatterns('none'))
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const settings = await openModels(page)
+      await page.locator('[data-cell="p:vm-str:gtm|task"]').click()
+      const pop = page.getByRole('dialog', { name: 'Edit this chain' })
+      // Backup 1 is Codex, which offers no model: the new Backup 2 starts on the first CLI that does, not on Codex
+      await pop.getByRole('button', { name: 'Add a backup', exact: true }).click()
+      await pop.getByRole('button', { name: 'Backup 2 agent: Claude Code', exact: true }).waitFor()
+      expect(vm().get('task.fallback2', 'gtm')).toBe('Claude Code')
+      await answerOnlyNew(page)
+      // a press outside the open editor closes it (Escape would close Settings with it)
+      await settings.getByRole('heading', { name: 'Models', exact: true }).first().click()
+      await pop.waitFor({ state: 'detached' })
+      // Replace a model…: the replacement's Agent is not offered Codex
+      await settings.getByRole('button', { name: 'Replace a model…', exact: true }).click()
+      const dialog = page.getByRole('alertdialog', { name: 'Replace a model' })
+      await dialog.getByRole('button', { name: /^Replacement agent: / }).click()
+      await page.getByRole('menuitemradio', { name: 'Claude Code', exact: true }).waitFor()
+      expect(await page.getByRole('menuitemradio', { name: 'Codex', exact: true }).count()).toBe(0)
+      expect(await page.getByRole('menuitemradio', { name: 'Pi', exact: true }).count()).toBe(1)
+      await page.keyboard.press('Escape')
     } finally {
       await reset()
       await page.close()

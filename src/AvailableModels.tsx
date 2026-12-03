@@ -272,7 +272,7 @@ function NoModels({ c }: { c: AvailableCli }) {
       </Small>
       {c.pointing.length ? (
         <Small className="text-pretty text-need-fg!">
-          Still named by {c.pointing.join(' · ')}. Those entries are skipped, and the next entry of their chain takes their place; the Summary warns about each one.
+          Still named by {c.pointing.join('; ')}. Those entries are skipped, and the next entry of their chain takes their place; the Summary warns about each one.
         </Small>
       ) : (
         <Small className="text-pretty">Nothing names it now.</Small>

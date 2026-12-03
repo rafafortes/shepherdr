@@ -1382,3 +1382,21 @@ provider the list offers nothing of not drawn, a run on a left-out model keeping
 own default never off, the + column's `off`); the screens' rule is one shared module, so Limits & usage, the Summary and the + column
 read it the same. The Queue tab and "Make this the default" are not tied to one CLI: they work on the engine's line and on Settings'
 chain keys.
+
+## Models: `<cli>.models = none`, a CLI that offers no model
+
+Checked on 2026-12-03 against `upstream/main` (`e727b5d9`) and `upstream/v2.0` (`ebb17d58`), read only, after a fresh fetch.
+Searched: `git grep -i` on both lines for `offers no model`, `no model at all`, `models = none` and `available models` in `src/`,
+`server/` and `docs/` (and `web/`, `service/`, `core/`, `mods/` on `main`); `git log -i --grep` for `available model`, `model list`
+and `offers no model` on both; the public issues and pull requests (`gh issue list` and `gh pr list` with `available models none`
+and `disable CLI models`, read only). Found only `ecde86a1` SHEP-30 (#666, the model picker's layout) and `8c559631` (a ban
+list): nothing that names a model list. Upstream: nothing for this.
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **A CLI that offers no model (`<cli>.models = none`)** (none: upstream has no per-CLI list of models, as the Available models row says) | Nothing in upstream | **not from upstream** (ours: `scopePatterns` reads `none` as the object `NONE`, never an empty list; `excludedKey`, `notOffered` and `choose` with `noModels`; [docs/settings.md](settings.md#available-models)) | None in Available models asked for one model and wrote nothing, so a CLI could not be taken out whole (Codex, when it is not installed). The word alone is a list of its own for all five chat CLIs: every model, every other name and the CLI's own default are unavailable, no new agent starts on it, a run going on continues, and the screens draw none of it | None for a list of patterns or `all`: they read as before, and an empty text is still every model | L |
+
+Per CLI (AGENTS.md's "Every harness"): `test/models-none-list.test.ts` has a block for each of Claude Code (with its extra
+accounts), Codex, pi (its `enabledModels`), OpenCode and Antigravity (the list, the choice, the summary, the Routing marks and
+pickers, the Available models view, "Move blocked models here"), `test/engine-none-list.test.ts` the engine's starts, takeovers,
+restarts and holds for each, and the `layout-*` files the Available models tab, Limits & usage, the Summary and the pickers.
