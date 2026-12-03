@@ -208,4 +208,45 @@ describe.skipIf(!browser)('Make this the default…', () => {
       await page.close()
     }
   })
+
+  test('a level that sets no chain reads the new default too, and is named; a plan that cannot be asked for is said in the dialog', async () => {
+    await reset()
+    // this machine and gtm each set a Tasks chain; herdr-projects sets none, so it reads this machine's and then the default
+    vm().set('task.agent', 'Claude Code', 'machine')
+    vm().set('task.model', 'claude-sonnet-5-5', 'machine')
+    vm().set('task.model', 'gpt-6-sol', { space: 'gtm' })
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    // the dialog's own reads, refused while the test says so: the screen's error path, which the demo cannot be made to take
+    let fails = false
+    await page.route('**/api/action', (route) => {
+      const a = route.request().postDataJSON() as { type?: string }
+      return fails && a.type === 'chain-default' ? route.abort() : route.continue()
+    })
+    try {
+      await openModels(page)
+      await page.getByRole('button', { name: /^1 space follows/ }).waitFor()
+      const dlg = await openDialog(page, 2)
+      // the machine loses its chain: herdr-projects, which set none, now reads the default instead of the machine's
+      const reads = dlg.getByText(/^Read this chain too, as Everywhere's:/)
+      await reads.waitFor()
+      expect((await reads.textContent()) ?? '').toBe("Read this chain too, as Everywhere's: herdr-projects.")
+      await dlg.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await dlg.waitFor({ state: 'detached' })
+      // a plan that cannot be read says so where the plan would be, and nothing can be applied
+      fails = true
+      await page.locator('[data-cell="p:vm-str:gtm|task"]').click()
+      await page.getByRole('dialog', { name: 'Edit this chain' }).getByRole('button', { name: 'Make this the default…', exact: true }).click()
+      const broken = page.getByRole('alertdialog', { name: "Make gtm's Tasks chain the default" })
+      await broken.getByRole('status').filter({ hasText: 'Failed to fetch' }).waitFor()
+      expect(await broken.getByRole('button', { name: 'Make it the default', exact: true }).isDisabled()).toBe(true)
+      expect(await broken.getByRole('checkbox').count()).toBe(0)
+      await broken.getByRole('button', { name: 'Cancel', exact: true }).click()
+      expect(vm().pick('task.agent', 'all').from).toBe('default')
+    } finally {
+      fails = false
+      await reset()
+      await page.close()
+    }
+  })
 })

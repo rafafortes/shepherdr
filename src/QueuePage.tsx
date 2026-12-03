@@ -52,8 +52,12 @@ function useQueueView() {
   // the snapshot on screen now: one that arrives while a read is on its way makes that read out of date
   const seen = useRef(snap)
   const ask = useRef<() => void>(() => undefined)
+  // what the reads are doing, kept across the effect's runs: the app runs in StrictMode, which opens the tab twice (mount, close, mount),
+  // and the read the first one sent is the one the second waits for
+  const reads = useRef({ timer: null as ReturnType<typeof setTimeout> | null, busy: false, dirty: false, at: 0, gone: false, for: snap })
   useEffect(() => {
-    const r = { timer: null as ReturnType<typeof setTimeout> | null, busy: false, dirty: false, at: 0, gone: false, for: seen.current }
+    const r = reads.current
+    r.gone = false
     const go = () => {
       if (r.gone) return
       if (document.visibilityState === 'hidden') {
@@ -101,7 +105,7 @@ function useQueueView() {
       else r.dirty = true
     }
     document.addEventListener('visibilitychange', shownAgain)
-    go()
+    if (!r.busy) go()
     return () => {
       r.gone = true
       if (r.timer) clearTimeout(r.timer)
