@@ -220,6 +220,12 @@
     passed over like a held space's: the tasks on other models start in the same pass, and its held tasks start in turn as
     the model frees up. A first in line does not pass it. What counts toward a model, and what does not, is in
     [settings](settings.md).
+  - **A parked agent.** A message to a task whose agent was parked (idle for `agents.idleClose`, [settings](settings.md#idle-agents))
+    starts it again on its session. When its model is at its cap that moment, the task is Queued, not Working
+    (`Waiting for a free slot of its model: opus 1/1`), with its words kept in order; it counts as no run of the model and
+    no slot of its space, so it never keeps another task off. It starts by itself once the model has room, never past the
+    cap, the tasks that wait longest first, and the words go in as it starts. What waits for a task that is done, archived
+    or deleted is dropped.
   - **A blocked model.** A model at 0 (`models.maxAtOnce`, `pi.spark=0`) is blocked: nothing starts on it. A task whose chain has
     another model with room starts there (`Started on Codex: pi · spark is blocked (0 allowed)` in its chat). A task whose every model
     is blocked is held with `waiting: every model it may use is blocked (0 allowed): change its agent or a limit`, and it is not

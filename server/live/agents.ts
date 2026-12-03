@@ -283,6 +283,9 @@ type Events = {
   /** what a screen sent couldn't go in */
   failed: [key: string]
   output: [key: string]
+  /** an agent that words wait for would not start (the `ensure` behind a send was refused or failed): the words stay in
+   *  the outbox, and its owner says why and starts it again when it can (engine.startRefused) */
+  unstarted: [key: string, error: unknown]
 }
 
 /** where the hooks of the agents Shepherdr starts record their events */
@@ -1941,11 +1944,25 @@ export class Agents extends Emitter<Events> {
     this.save()
     const st = this.status(key)
     if (st === 'gone' && ensure)
-      ensure()
-        .then(() => this.deliver(key))
-        .catch(() => undefined)
+      ensure().then(
+        () => this.deliver(key),
+        (e) => this.unstarted(key, e),
+      )
     else this.deliver(key)
     return { waiting: true, waitsFor: hold ?? this.whyWaits(key), item }
+  }
+
+  /** the start behind a send was refused or failed: said in the log, and told to whoever owns the agent, which decides
+   *  what the words waiting for it mean now (a task waits for room or shows why it did not start). Never silent: the
+   *  words wait in the outbox, and nothing else would say they do */
+  private unstarted(key: string, e: unknown) {
+    const why = (e as Error)?.message ?? String(e)
+    console.error(`shepherdr: ${key}'s agent didn't start for what waits for it: ${why}`)
+    try {
+      this.emit('unstarted', key, e)
+    } catch (x) {
+      console.error(`shepherdr: couldn't tell that ${key}'s agent didn't start: ${(x as Error).message}`)
+    }
   }
 
   /** one thing into the CLI. A slash command is checked: a CLI may take its Enter for a pick in the list of commands
@@ -2041,6 +2058,17 @@ export class Agents extends Emitter<Events> {
 
   waiting(key: string) {
     return this.outbox.filter((o) => o.key === key)
+  }
+
+  /** what waits for the chats `drop` names is dropped, never to go in to an agent started again later for something else
+   *  (a task that ended, was archived or deleted: its words are of no use to it); how many items went */
+  dropWaiting(drop: (key: string) => boolean): number {
+    const left = this.outbox.filter((o) => !drop(o.key))
+    const n = this.outbox.length - left.length
+    if (!n) return 0
+    this.outbox = left
+    this.save()
+    return n
   }
 
   /** what went in with a screen's id in the last ten minutes, oldest first; at is when it went in */

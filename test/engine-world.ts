@@ -51,15 +51,21 @@ export function repo() {
   return dir
 }
 
-/** boot: what herdr says once the agent is ready; any but working leaves its brief waiting to go in */
-export function world(herdr = fakeHerdr(), o: { boot?: string; usage?: UsageLedger } = {}) {
+/** boot: what herdr says once the agent is ready; any but working leaves its brief waiting to go in. queue: a message to
+ *  an agent that is gone waits in the outbox as the real registry's does, its start going on behind it with nobody
+ *  waiting on it, and a start that is refused is told (agents.ts unstarted); without it a send starts the agent first
+ *  and the text goes in at once */
+export function world(herdr = fakeHerdr(), o: { boot?: string; usage?: UsageLedger; queue?: boolean } = {}) {
   process.env.SHEPHERDR_HOME = base
   const started: { key: string; first?: string; cwd: string; system?: string; pane?: string; kind: string; model?: string; effort?: string }[] = []
   const status: Record<string, string> = {}
   const sent: { key: string; text: string }[] = []
   const records: Record<string, { kind: string; model?: string; started: number; finished?: boolean; sessionId?: string; logs: string[] }> = {}
   const panes: Record<string, string> = {}
-  const outbox: string[] = []
+  /** what waits to go in to an agent, as the real registry's outbox keeps it, and what went in (a brief's first words
+   *  included), oldest first */
+  const outbox: { key: string; text: string; at: number }[] = []
+  const delivered: { key: string; text: string }[] = []
   /** work an agent started in the background that still runs: a subagent, or shells */
   const bg: Record<string, string | undefined> = {}
   /** what an agent reports of itself through its hooks */
@@ -70,6 +76,8 @@ export function world(herdr = fakeHerdr(), o: { boot?: string; usage?: UsageLedg
     // every agent this world has started, by key (the real registry's records: a coordinator's model counts, models.maxAtOnce)
     records,
     ensure: async (s: { key: string; first?: string; cwd: string; kind: string; model?: string; pane?: () => Promise<string> }) => {
+      // the real registry finds an agent that runs again, and starts nothing
+      if (o.queue && status[s.key] && status[s.key] !== 'gone') return null
       const pane = await s.pane?.()
       if (pane) {
         panes[s.key] = pane
@@ -85,21 +93,42 @@ export function world(herdr = fakeHerdr(), o: { boot?: string; usage?: UsageLedg
         logs: [`/tmp/${s.key}.jsonl`],
       } as (typeof records)[string]
       status[s.key] = o.boot ?? 'working'
-      if (o.boot) outbox.push(s.key)
+      if (o.boot) outbox.push({ key: s.key, text: s.first ?? '', at: Date.now() })
       return null
     },
-    send: async (key: string, text: string, o?: { ensure?: () => Promise<unknown> }) => {
+    send: async (key: string, text: string, so?: { ensure?: () => Promise<unknown> }) => {
       sent.push({ key, text })
+      const gone = !status[key] || status[key] === 'gone'
+      if (gone && o.queue) {
+        // as the real one: the words wait, the start behind them goes on, and a start that is refused is told
+        outbox.push({ key, text, at: Date.now() })
+        so?.ensure?.().then(
+          () => agents.deliver(key),
+          (e) => engine.startRefused(key, e),
+        )
+        return { waiting: true, item: {} }
+      }
       // as the real ones: a task with no agent up starts it first, and the text goes in once it is there
-      if (!status[key] || status[key] === 'gone') await o?.ensure?.().catch(() => undefined)
+      if (gone) await so?.ensure?.().catch(() => undefined)
       return { waiting: false, item: {} }
+    },
+    /** what waits goes in once its agent is up */
+    deliver: async (key: string) => {
+      if (status[key] && status[key] !== 'gone') brief(key)
+    },
+    /** the real registry's drop of what waits for chats that no longer need it */
+    dropWaiting: (drop: (key: string) => boolean) => {
+      const left = outbox.filter((x) => !drop(x.key))
+      const n = outbox.length - left.length
+      outbox.splice(0, outbox.length, ...left)
+      return n
     },
     status: (key: string) => status[key] ?? 'gone',
     background: (key: string) => bg[key],
     said: (key: string) => said[key],
     record: (key: string) => records[key],
     info: (key: string) => (status[key] && status[key] !== 'gone' && panes[key] ? { pane_id: panes[key] } : undefined),
-    waiting: (key: string) => outbox.filter((k) => k === key),
+    waiting: (key: string) => outbox.filter((x) => x.key === key),
     finish: async (key: string) => {
       if (records[key]) records[key].finished = true
       status[key] = 'gone'
@@ -186,10 +215,37 @@ export function world(herdr = fakeHerdr(), o: { boot?: string; usage?: UsageLedg
   }
   /** what waits to go in to it goes in */
   const brief = (key: string) => {
-    outbox.splice(0, outbox.length, ...outbox.filter((k) => k !== key))
+    delivered.push(...outbox.filter((x) => x.key === key))
+    outbox.splice(0, outbox.length, ...outbox.filter((x) => x.key !== key))
     engine.sent(key)
   }
-  return { routed, agents, engine, places, settings, started, sent, posted, settled, status, records, news, newsTo, cards, agentIs, brief, herdr, chat, bg, forgot, pruned, said, stopped }
+  return {
+    routed,
+    agents,
+    engine,
+    places,
+    settings,
+    started,
+    sent,
+    posted,
+    settled,
+    status,
+    records,
+    news,
+    newsTo,
+    cards,
+    agentIs,
+    brief,
+    herdr,
+    chat,
+    bg,
+    forgot,
+    pruned,
+    said,
+    stopped,
+    outbox,
+    delivered,
+  }
 }
 
 export const until = async (f: () => boolean, ms = 8000) => {

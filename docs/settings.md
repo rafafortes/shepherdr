@@ -1320,7 +1320,11 @@ does not hold dozens of idle CLIs around the clock:
   idle or done, with none of the background work that keeps its task at work still counting (the same read the task
   row uses) and no message waiting for it — has its pane and CLI closed, and whatever still runs under the pane is
   reaped with them. Its chat keeps reading its session, the task row and its chat say it is parked, and the next
-  message to the chat starts it again on the same session, with the model and effort it ran on. Never parked: one at
+  message to the chat starts it again on the same session, with the model and effort it ran on. When its model is
+  at its `models.maxAtOnce` cap then, the message waits with it: the task reads Queued (`Waiting for a free slot of its
+  model`, never Working), takes no slot of its model or space, and starts by itself, in turn, once the model has room,
+  the words going in first. A start refused for another reason (the model is blocked, or the CLI would not start) is said
+  in its chat, on the task and in the server log, and the words wait for your next message. Never parked: one at
   work or blocked, one asking you something (a card or its CLI's own question), one whose task is in a review round or
   on its way into main (checks, gate, merge — the machinery gives it its next word), and one with no session to come
   back to (claude and pi by their session id, opencode and agy by their mirror's name, codex by the uuid in its last

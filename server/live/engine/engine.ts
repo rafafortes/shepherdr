@@ -454,6 +454,9 @@ export function askOf(text = ''): string | undefined {
 /** finished: merged, or closed with nothing to merge */
 export const ended = (t: TaskRec) => !!(t.merged || t.closed)
 
+/** the start a launch hands back for a restart that has to run before the agent starts again (what it answers is not read) */
+type Restart = () => Promise<string | void>
+
 /** a task's backup keys as it keeps them itself (task add --set, or a scheduled task's): none when it keeps none */
 export function ownBackups(t: TaskRec): Record<string, string> {
   const set = t.scheduled ? { ...t.scheduled.set } : { ...t.set }
@@ -1101,6 +1104,13 @@ export class Engine extends Emitter<Events> {
   /** chats whose last start never became a turn (start.ts): when it failed and the words it shows, so a relaunch loop
    *  leaves it to the human until someone writes */
   private failedStarts = new Map<string, { at: number; why: string }>()
+  /** tasks waiting to start again (waitsToWake) that were refused for a cap that is full: since when, and what holds
+   *  them (their row says it, and the one that waited longest starts first). Kept in memory: the words themselves are in
+   *  the outbox, and the pass finds the rest again after a restart */
+  private roomWaits = new Map<string, { since: number; hold: Blocked<null>[] }>()
+  /** the agents being started again for what waits for them (resume): one start per task, so a message that comes while
+   *  it starts joins it instead of making a second one */
+  private waking = new Map<string, { fresh: boolean; p: Promise<unknown> }>()
   /** a CLI is installed here (a test says) */
   installed = (kind: string) => !!Bun.which(baseKind(kind))
   /** the provider of a model key is out now (its run-outs, or the return watch's outage: source.ts): a harness out is not
@@ -1235,6 +1245,7 @@ export class Engine extends Emitter<Events> {
       this.resumeQueue()
       this.resumeMerges()
       this.resumeTakeovers()
+      this.wakeWaiting()
     }, RECHECK_FIRST)
     recheck.unref?.()
     this.sweeps.push(recheck)
@@ -1309,6 +1320,13 @@ export class Engine extends Emitter<Events> {
     if (readOnly(file) || !existsSync(file) || statSync(file).size === 0) return
     const tasks = new Set(this.tasks.map((t) => t.id))
     this.agents.prune((key) => !key.includes('/') || tasks.has(key.split('/')[0]))
+    // and what still waits for the agent of a task that ended, was archived or is gone: dropped (a coordinator's, and a live
+    // task's, stay), so it never goes in to an agent started again later
+    this.agents.dropWaiting((key) => {
+      if (!key.includes('/')) return false
+      const t = this.task(key.split('/')[0])
+      return !t || ended(t) || !!t.archived
+    })
   }
 
   get tasks() {
@@ -1477,7 +1495,10 @@ export class Engine extends Emitter<Events> {
     if (t.reported && t.landing && t.landing.step !== 'rebase' && !asked) return 'merging'
     // at work, and never Needs you for a card it asked before this turn began
     if (working) return asked ? 'need' : 'work'
-    if (this.agents.waiting(key).length || Date.now() - (this.wrote.get(t.id) ?? 0) < ANSWER_GRACE) return 'work'
+    // words wait for its agent, or it was written to just now: at work. Unless Shepherdr closed its agent (parked, stopped)
+    // and nothing is starting it: it waits in line to start again, and is no run of its model's nor a slot of its space's
+    // until its start takes one (a model that is full is refused it)
+    if (this.agents.waiting(key).length || Date.now() - (this.wrote.get(t.id) ?? 0) < ANSWER_GRACE) return this.waitsToWake(t) ? 'queued' : 'work'
     if (t.reported) return 'ready'
     if (this.retrying(t)) return 'work'
     // its turn ended while work it started in the background (a subagent, a shell, a monitor) still runs and will wake
@@ -1526,6 +1547,11 @@ export class Engine extends Emitter<Events> {
       // in line to go back to work: what it waits for, before what went wrong on its way to the backup
       const back = status === 'queued' ? this.goesBack?.(t) : undefined
       if (back) return back === 'slot' ? 'Waiting for a free slot to go back to work' : 'Waiting for its model to answer again'
+      // its agent is closed and a message waits for it: it starts again once its model has room
+      if (status === 'queued' && this.wakeWait(t)) {
+        const room = this.roomWaits.get(t.id)
+        return room ? `Waiting for a free slot of its model: ${waitShort(room.hold, (x) => this.places.shownName(x))}` : 'Waiting for its agent to start again'
+      }
       if (t.trouble) return fitStatus(`Went wrong: ${t.trouble}`)
       // a To do row is its title alone
       if (status === 'todo') return ''
@@ -1623,6 +1649,8 @@ export class Engine extends Emitter<Events> {
       }
     }
     if (status === 'done' && before !== 'done') {
+      // what still waits for its agent is of no use to a task that ended: never to go in to an agent started again later
+      this.agents.dropWaiting((key) => key.split('/')[0] === t.id)
       t.posted = `done|${sub}`
       this.emit('card', t, status, sub)
       this.emit('news', t.project, `${t.id} ${t.closed ? `is done, nothing to merge${t.said ? `: ${t.said}` : ''}` : 'was merged'}`, 'done', { task: t.id, event: t.closed ? 'closed' : 'merged' })
@@ -2724,6 +2752,8 @@ export class Engine extends Emitter<Events> {
    */
   release(now = Date.now()) {
     this.sweepReviews(now)
+    // the tasks whose agent is gone with words waiting for it start again where their model has room
+    this.wakeWaiting()
     if (this.releasing) return
     this.releasing = true
     try {
@@ -3197,15 +3227,29 @@ export class Engine extends Emitter<Events> {
    * Its agent, in its herdr space. A worktree that is gone (a stop with no work put it away) is made again first, in
    * the same folder, so its agent's session (kept by folder) is found again; never a finished task's.
    */
-  private async launch(t: TaskRec, first?: string, made?: Made, as?: Harness, restart?: () => Promise<string | void>) {
+  private async launch(t: TaskRec, first?: string, made?: Made, as?: Harness, restart?: Restart) {
     // refused before the worktree it would make, the herdr space it would open and the CLI trust file it would write
     if (!launchesAgents()) throw refusedLaunch(this.key(t))
     const key = this.key(t)
-    const rec = this.agents.record(key)
     // a new run (a start, a restart, an agent that is gone started again) on a model that is full or blocked is refused
     // before anything is made: an agent that runs is only found again, and adds no run
     const hold = this.launchHold(t, as)
     if (hold) throw new Error(this.capRefusal('Not started', hold))
+    // and one that goes ahead counts on its model from this moment, before anything awaits: starts begun in the same
+    // tick (several messages to several parked agents) each see the runs the others just took, and never pass the cap
+    // together. A start of a task's own or a restart has claimed already (startTask, restart)
+    const claimed = !this.claims.has(key) && (as !== undefined || this.agents.status(key) === 'gone')
+    if (claimed) this.claim(key, { key: this.launchKey(t, as), space: this.nameOf(t) ?? '', role: 'task', id: t.id })
+    try {
+      return await this.launchAgent(t, first, made, as, restart)
+    } finally {
+      if (claimed) this.unclaim(key)
+    }
+  }
+
+  private async launchAgent(t: TaskRec, first?: string, made?: Made, as?: Harness, restart?: Restart) {
+    const key = this.key(t)
+    const rec = this.agents.record(key)
     const p = this.proj(t)
     const home = { repo: p.path, name: p.name }
     if (!made && !ended(t) && !existsSync(t.worktree!) && this.agents.status(key) === 'gone') {
@@ -3604,31 +3648,148 @@ export class Engine extends Emitter<Events> {
    *  restart, a backup), else on what it runs (its record), else on what it starts on. None while its agent runs (it is
    *  only found again) */
   launchHold(t: TaskRec, as?: Harness): Blocked<null>[] | undefined {
-    const key = this.key(t)
-    if (!as && this.agents.status(key) !== 'gone') return undefined
-    const rec = this.agents.record(key)
+    if (!as && this.agents.status(this.key(t)) !== 'gone') return undefined
+    return this.capHold(this.nameOf(t) ?? '', this.launchKey(t, as), t.id)
+  }
+
+  /** the model a new run of a task's agent goes on, as its usage is kept (keyOf): `as` when given (a restart, a backup),
+   *  else what its record runs, else what it starts on */
+  private launchKey(t: TaskRec, as?: Harness) {
+    const rec = this.agents.record(this.key(t))
     const on = as ?? (rec ? { kind: rec.kind, model: rec.model } : (t.agent ?? this.settings.harness('task', this.nameOf(t))))
-    return this.capHold(this.nameOf(t) ?? '', keyOf(on.kind, on.model), t.id)
+    return keyOf(on.kind, on.model)
   }
 
   /**
    * Writing to a task whose agent stopped starts it again, with its memory. `fresh`: its session is gone (start.ts), so
    * it starts on a new one and is told its brief again: all it remembers of the work is the branch and the chat. Its
-   * model full or blocked: it is not started now and the start is no failed one (the revive loop tries it again once
-   * there is room; what was written waits for it)
+   * model full or blocked: it is not started now and the start is no failed one (the send behind it says so, and a task
+   * whose model is full waits for room, startRefused; wakeWaiting starts it once there is, with what was written to it).
+   * One start at a time for a task: a call while it starts is the same start.
    */
   resume(id: string, fresh = false) {
     const t = this.task(id)
     if (!t?.worktree) return Promise.resolve(null)
+    const on = this.waking.get(id)
+    if (on?.fresh === fresh) return on.p
     const hold = this.launchHold(t)
     if (hold) return Promise.reject(new Error(this.capRefusal('Not started', hold)))
     const first = fresh ? `${taskFirst(t)}\n\n${freshLine()}` : undefined
-    return this.launch(t, first).catch((e) => {
-      // it never got going: the human hears why, in the chat and on the task, and nothing starts it again meanwhile
-      const kind = this.agents.record(this.key(t))?.kind
-      this.startFailed(this.key(t), `${kind ? (CLI_NAME[kind] ?? kind) : 'Its agent'} couldn't start: ${troubleOf(e)}`)
-      return null
-    })
+    const p: Promise<unknown> = this.launch(t, first)
+      .catch((e) => {
+        // it never got going: the human hears why, in the chat and on the task, and nothing starts it again meanwhile
+        const kind = this.agents.record(this.key(t))?.kind
+        this.startFailed(this.key(t), `${kind ? (CLI_NAME[kind] ?? kind) : 'Its agent'} couldn't start: ${troubleOf(e)}`)
+        return null
+      })
+      .finally(() => {
+        if (this.waking.get(id)?.p === p) this.waking.delete(id)
+      })
+    this.waking.set(id, { fresh, p })
+    return p
+  }
+
+  /** words wait for its agent, which Shepherdr closed (parked by the idle sweep, or stopped), and nothing is starting it:
+   *  the task waits to start again. It is no run of its model's and no slot of its space's meanwhile; a start takes its run
+   *  in the same breath (launch claims it), so nothing is both. One whose agent stopped by itself is the revive loop's */
+  private waitsToWake(t: TaskRec) {
+    const key = this.key(t)
+    return (
+      !!this.agents.record(key)?.finished &&
+      this.agents.status(key) === 'gone' &&
+      this.agents.waiting(key).length > 0 &&
+      !this.claims.has(key) &&
+      !this.waking.has(t.id) &&
+      !this.starting.has(t.id) &&
+      !this.handing.has(t.id)
+    )
+  }
+
+  /** it is Queued for this alone, not for the tasks it waits for, a held start or the way back */
+  private wakeWait(t: TaskRec) {
+    return this.waitsToWake(t) && !this.queued(t) && !this.holding(t) && !this.goesBack?.(t)
+  }
+
+  /**
+   * The start behind a message to a task's agent was refused or failed (agents.ts, whatever sent it: a coordinator's tell,
+   * your message, news). Its model is full: the task waits for room (Queued), its words stay in the outbox, and
+   * wakeWaiting starts it in turn once there is. Any other reason — its model is blocked (0 allowed), the launch threw —
+   * is said in its chat and shown on the task, as a start that went wrong is (startFailed), and nothing starts it again
+   * until someone writes to it.
+   */
+  startRefused(key: string, e: unknown) {
+    const t = this.task(key.split('/')[0])
+    if (!t || key !== this.key(t) || ended(t) || t.archived) return
+    const hold = this.launchHold(t)
+    if (hold && !allBlocked(hold)) return this.waitForRoom(t, hold)
+    const kind = this.agents.record(key)?.kind
+    this.startFailed(key, `${kind ? (CLI_NAME[kind] ?? kind) : 'Its agent'} couldn't start: ${troubleOf(e)}`)
+  }
+
+  /** a task waits for room on its model from now on (roomWaits): one card in its chat and one line in the log, however
+   *  often it is refused again; its row says what it waits for */
+  private waitForRoom(t: TaskRec, hold: Blocked<null>[]) {
+    const was = this.roomWaits.get(t.id)
+    this.roomWaits.set(t.id, { since: was?.since ?? Date.now(), hold })
+    if (!was) {
+      const why = this.capHoldWords(hold)
+      const id = `room:${t.id}:${Date.now()}`
+      this.chats.post(this.key(t), {
+        id,
+        card: { id, task: t.id, status: 'queued', text: `Waiting for a free slot of its model: ${why}. It starts again once there is room, and what was written to it goes in then.` },
+      })
+      console.info(`shepherdr: ${t.id}'s agent waits for room on its model: ${why}`)
+    }
+    this.settleOne(t)
+  }
+
+  /**
+   * The tasks whose agent Shepherdr closed (parked by the idle sweep, or stopped) and that have words waiting for it start
+   * again, the one that waited longest first: the words ask for it, and they go in once it is up, in order, on its session.
+   * A task whose model has no room waits for it, Queued, and starts once it does; each start counts on its model at once
+   * (launch claims it), so several waiting for the same model take it one by one as runs end and never pass its cap. A
+   * start refused for any other reason is said (startRefused). Called with every release (each status change and health
+   * sample), and when Shepherdr starts, so nothing waits on a start that was refused once. An agent that stopped by itself
+   * is the revive loop's (source.ts).
+   */
+  wakeWaiting() {
+    // herdr out of reach says nothing of which agents are gone
+    if (this.agents.reachable === false || !launchesAgents()) return
+    // a wait that is over: its agent started, or what waited for it is gone
+    for (const id of [...this.roomWaits.keys()]) {
+      const t = this.task(id)
+      if (t && this.waitsToWake(t)) continue
+      this.roomWaits.delete(id)
+      if (t) this.settleOne(t)
+    }
+    const waiting = this.tasks.filter((t) => this.wakes(t)).sort((a, b) => this.waitedSince(a) - this.waitedSince(b))
+    for (const t of waiting) this.wake(t)
+  }
+
+  /** it waits to start again, and may: not one that ended, was archived, was put away, or whose last start went wrong
+   *  (that is the human's to try again, by writing: start.ts); never one Needs you, To do or in another queue's hands */
+  private wakes(t: TaskRec) {
+    if (ended(t) || t.archived || !t.worktree || this.cleaning.has(t.id) || this.startFailedAt(this.key(t)) !== undefined) return false
+    return this.wakeWait(t) && this.statusOf(t) === 'queued'
+  }
+
+  /** since when words wait for a task's agent */
+  private waitedSince(t: TaskRec) {
+    return this.roomWaits.get(t.id)?.since ?? this.agents.waiting(this.key(t))[0]?.at ?? 0
+  }
+
+  private wake(t: TaskRec) {
+    const key = this.key(t)
+    const hold = this.launchHold(t)
+    if (hold && !allBlocked(hold)) return this.waitForRoom(t, hold)
+    this.roomWaits.delete(t.id)
+    this.resume(t.id).then(
+      () => {
+        if (this.agents.status(key) !== 'gone') void this.agents.deliver(key)
+      },
+      // coverage-exempt: resume rejects only for a cap hold, which was looked at just above with nothing awaited between
+      (e) => this.startRefused(key, e),
+    )
   }
 
   /**
@@ -5770,8 +5931,9 @@ export class Engine extends Emitter<Events> {
 
   /** what its agent must fix, written to it: it is at work again */
   private async sendBack(t: TaskRec, text: string) {
+    const since = Date.now()
     await this.agents.send(this.key(t), text, { ensure: () => this.launch(t) }).catch(() => undefined)
-    this.youWrote(this.key(t))
+    this.youWrote(this.key(t), { since })
   }
 
   /**
@@ -6108,8 +6270,9 @@ export class Engine extends Emitter<Events> {
     // while it waited goes in with the first message that reaches it
     const reviewer = this.takeNote(t)
     const note = await this.beforeWords(t.id)
+    const since = Date.now()
     await this.agents.send(this.key(t), [said, reviewer, note].filter(Boolean).join('\n\n'), { ensure: () => this.launch(t) })
-    this.youWrote(this.key(t))
+    this.youWrote(this.key(t), { since })
     return {}
   }
 
@@ -6313,8 +6476,9 @@ export class Engine extends Emitter<Events> {
   }
 
   /** a message sent to a task agent asks something of it: it is working again, not done. `go`: false for an answer in
-   *  its CLI's own menu or question, which is no go for a queued task */
-  youWrote(key: string, { go = true } = {}) {
+   *  its CLI's own menu or question, which is no go for a queued task. `since`: when the send began, so a start that
+   *  failed because of these very words is not taken for one an earlier write failed (it stays, and is said) */
+  youWrote(key: string, { go = true, since }: { go?: boolean; since?: number } = {}) {
     const [id] = key.split('/')
     const t = this.task(id)
     if (!t) return
@@ -6326,8 +6490,8 @@ export class Engine extends Emitter<Events> {
     // writing to an archived task brings it back: you talk to it again
     if (t.archived) this.unarchive(t.id)
     if (ended(t)) return
-    // writing to it is how a start that failed is tried again
-    this.started(key)
+    // writing to it is how a start that failed is tried again: not the start these very words just failed
+    if (since === undefined || (this.failedStarts.get(key)?.at ?? 0) < since) this.started(key)
     // a merge already going in is not undone by words that reach its agent: the gate, the checks and the merge carry
     // on, and the task keeps reading Merging until they end. Only a task not in flight goes back to its agent's turn.
     const inFlight = !!t.landing && t.landing.step !== 'rebase' && (this.runner.landings.has(t.id) || !!t.gateRun)

@@ -77,3 +77,49 @@ describe('the engine prunes real records on a fixture home', () => {
     }
   })
 })
+
+describe('what waits for the agents of tasks that are over (SHE-72)', () => {
+  const item = (key: string) => ({ id: `id-${key}`, key, text: `words for ${key}`, at: 1 })
+  const waitingKeys = ['T-1/Agent', 'T-2/Agent', 'T-3/Agent', 'GONE-9/Agent', 'p:box:~']
+  const outboxOnDisk = (home: string) => (JSON.parse(readFileSync(join(home, 'outbox.json'), 'utf8')) as { key: string }[]).map((o) => o.key).sort()
+
+  test('at start: a done, an archived and a deleted task lose what waited for them; a live task and a coordinator keep it', () => {
+    const home = tmp('engine-prune-outbox')
+    realWriteJson('agents.json', Object.fromEntries(['T-1/Agent', 'T-2/Agent', 'T-3/Agent', 'p:box:~'].map((key) => [key, record(key)])), home)
+    realWriteJson('outbox.json', waitingKeys.map(item), home)
+    const done = { ...task('T-2'), merged: true }
+    const archived = { ...task('T-3'), archived: 5 }
+    const { agents, engine } = boot(home, { next: {}, tasks: [task('T-1'), done, archived] })
+    try {
+      const kept = ['T-1/Agent', 'p:box:~']
+      expect(agents.outbox.map((o) => o.key).sort()).toEqual(kept)
+      expect(outboxOnDisk(home)).toEqual(kept) // durable when startup returns
+    } finally {
+      engine.stop()
+      agents.stop()
+    }
+  })
+
+  test('a tasks.json that could not be read, or is missing, freezes it: nothing that waits is dropped', () => {
+    const home = tmp('engine-prune-outbox-frozen')
+    realWriteJson('outbox.json', waitingKeys.map(item), home)
+    writeFileSync(join(home, 'tasks.json'), '{not json')
+    const { agents, engine } = boot(home)
+    try {
+      expect(agents.outbox.map((o) => o.key).sort()).toEqual([...waitingKeys].sort())
+      expect(outboxOnDisk(home)).toEqual([...waitingKeys].sort())
+    } finally {
+      engine.stop()
+      agents.stop()
+    }
+    const bare = tmp('engine-prune-outbox-missing')
+    realWriteJson('outbox.json', waitingKeys.map(item), bare)
+    const second = boot(bare)
+    try {
+      expect(second.agents.outbox).toHaveLength(waitingKeys.length)
+    } finally {
+      second.engine.stop()
+      second.agents.stop()
+    }
+  })
+})

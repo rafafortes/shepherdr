@@ -300,3 +300,123 @@ describe('the parked task row', () => {
     expect(src.engine.subOf(t)).toContain('a message starts it again')
   })
 })
+
+/** the words that wait for a parked agent that will not start (SHE-72): kept, said, and dropped when they are of no use */
+describe('words waiting for a parked agent that will not start', () => {
+  const until = async (f: () => boolean, ms = 4000) => {
+    const t0 = Date.now()
+    while (!f()) {
+      if (Date.now() - t0 > ms) throw new Error('timed out')
+      await Bun.sleep(10)
+    }
+  }
+  /** a registry of its own, with one parked agent's record per key */
+  const registry = (...keys: string[]) => {
+    const a = new Agents()
+    spyOn(a, 'refresh').mockResolvedValue(undefined as never)
+    for (const key of keys)
+      a.records[key] = {
+        key,
+        name: Agents.nameFor(key),
+        kind: 'claude',
+        cwd: home,
+        workspace: 'unstarted',
+        started: 0,
+        logs: [],
+        sessionId: `${key}-sess`,
+        finished: true,
+        parked: Date.now(),
+      } as never
+    return a
+  }
+  let said: string[] = []
+  let errSpy: ReturnType<typeof spyOn> | undefined
+  beforeEach(() => {
+    said = []
+    errSpy = spyOn(console, 'error').mockImplementation(((...a: unknown[]) => void said.push(a.join(' '))) as never)
+  })
+  afterEach(() => {
+    errSpy?.mockRestore()
+    errSpy = undefined
+  })
+
+  for (const [i, kind] of KINDS.entries())
+    test(`a ${kind} agent whose start is refused: its words stay in the outbox, in order, and the refusal is said, never swallowed`, async () => {
+      const key = `UNS-${i}/Agent`
+      const a = registry(key)
+      Object.assign(a.records[key] as object, { kind })
+      const told: [string, unknown][] = []
+      a.on('unstarted', (k, e) => told.push([k, e]))
+      const refused = new Error('Not started: claude/claude-opus-5-5 is at its limit (1 of 1 at once)')
+      const sent = await a.send(key, 'first', { ensure: () => Promise.reject(refused) })
+      expect(sent.waiting).toBe(true)
+      await until(() => told.length === 1)
+      // a second message while it waits is told the same way, and the first stays ahead of it
+      await a.send(key, 'second', { ensure: () => Promise.reject(refused) })
+      await until(() => told.length === 2)
+      expect(told[0]).toEqual([key, refused])
+      expect(a.waiting(key).map((o) => o.text)).toEqual(['first', 'second'])
+      expect(said.filter((l) => l === `shepherdr: ${key}'s agent didn't start for what waits for it: ${refused.message}`)).toHaveLength(2)
+      expect(a.dropWaiting((k) => k === key)).toBe(2)
+    })
+
+  test('a start that works delivers what waits, and says nothing', async () => {
+    const key = 'UNS-OK/Agent'
+    const a = registry(key)
+    const told: string[] = []
+    a.on('unstarted', (k) => told.push(k))
+    const delivered: string[] = []
+    spyOn(a, 'deliver').mockImplementation((async (k: string) => void delivered.push(k)) as never)
+    await a.send(key, 'carry on', { ensure: () => Promise.resolve(null) })
+    await until(() => delivered.length === 1)
+    expect(delivered).toEqual([key])
+    expect(told).toEqual([])
+    expect(said).toEqual([])
+    expect(a.dropWaiting((k) => k === key)).toBe(1)
+  })
+
+  test('an owner that throws on the event does not hide the refusal: both are in the log', async () => {
+    const key = 'UNS-THROW/Agent'
+    const a = registry(key)
+    a.on('unstarted', () => {
+      throw new Error('the listener broke')
+    })
+    await a.send(key, 'carry on', { ensure: () => Promise.reject(new Error('herdr is not answering')) })
+    await until(() => said.length === 2)
+    expect(said[0]).toBe(`shepherdr: ${key}'s agent didn't start for what waits for it: herdr is not answering`)
+    expect(said[1]).toBe(`shepherdr: couldn't tell that ${key}'s agent didn't start: the listener broke`)
+    expect(a.dropWaiting((k) => k === key)).toBe(1)
+  })
+
+  test('a refusal that is no Error is said as it is', async () => {
+    const key = 'UNS-STR/Agent'
+    const a = registry(key)
+    await a.send(key, 'carry on', { ensure: () => Promise.reject('no room') })
+    await until(() => said.length === 1)
+    expect(said[0]).toBe(`shepherdr: ${key}'s agent didn't start for what waits for it: no room`)
+    expect(a.dropWaiting((k) => k === key)).toBe(1)
+  })
+
+  test('dropWaiting drops what the chats it names wait for, keeps the rest, counts them, and what it keeps outlives a restart', async () => {
+    const gone = 'UNS-A/Agent'
+    const kept = 'UNS-B/Agent'
+    const other = 'p:somewhere'
+    const a = registry(gone, kept, other)
+    const never = () => Promise.reject(new Error('not now'))
+    for (const k of [gone, kept, other]) await a.send(k, `words for ${k}`, { ensure: never })
+    await a.send(gone, 'and more for the first', { ensure: never })
+    await until(() => said.length === 4)
+    // nothing named: nothing goes, and nothing is written
+    expect(a.dropWaiting(() => false)).toBe(0)
+    expect(a.waiting(gone)).toHaveLength(2)
+    expect(a.dropWaiting((k) => k === gone)).toBe(2)
+    expect(a.waiting(gone)).toEqual([])
+    expect(a.waiting(kept).map((o) => o.text)).toEqual([`words for ${kept}`])
+    // the outbox is saved: a registry started after it reads what was kept, and none of what was dropped
+    const back = new Agents()
+    expect(back.waiting(kept).map((o) => o.text)).toEqual([`words for ${kept}`])
+    expect(back.waiting(other)).toHaveLength(1)
+    expect(back.waiting(gone)).toEqual([])
+    expect(a.dropWaiting(() => true)).toBe(2)
+  })
+})

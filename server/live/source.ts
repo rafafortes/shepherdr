@@ -455,6 +455,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       this.emit('chat', item.key)
     })
     this.agents.on('failed', (key) => this.emit('chat', key))
+    // the agent a message waits for would not start: a task waits for room on its model or shows why; a coordinator's own
+    // start has said it already (coordinator: a card, and its wait for room, coordinatorsWaiting)
+    this.agents.on('unstarted', (key, e) => {
+      if (key.includes('/')) this.engine.startRefused(key, e)
+    })
     this.agents.on('output', (key) => {
       if (this.terms.includes(key)) this.agents.screen(key).then((s) => this.emit('terminal', key, s))
     })
@@ -4988,7 +4993,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     // a task's agent at rest that your words take back to work is brought up to its base first (engine.beforeWords)
     const note = key.includes('/') ? await this.engine.beforeWords(key.split('/')[0]) : undefined
     const r = await this.agents.send(key, note ? `${full}\n\n${note}` : full, { ensure, cid })
-    if (key.includes('/')) this.engine.youWrote(key)
+    if (key.includes('/')) this.engine.youWrote(key, { since: at })
     void fromScreen
     this.emit('chat', key)
     // at: when it began to go in, by this machine's clock: the log has it after that (a screen matching what it sent
@@ -5005,7 +5010,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const ensure = key.includes('/') ? () => this.resumeTaskAgent(key) : () => this.coordinator(key)
     if (!key.includes('/') && this.agents.status(key) === 'gone') await this.coordinator(key).catch(() => undefined)
     const r = await this.agents.send(key, text, { ensure, cid, idle: true, command: true })
-    if (key.includes('/')) this.engine.youWrote(key, { go: false })
+    if (key.includes('/')) this.engine.youWrote(key, { go: false, since: at })
     if (files.length) await this.send(key, '', files)
     this.emit('chat', key)
     return { waiting: r.waiting, waitsFor: r.waitsFor, at }

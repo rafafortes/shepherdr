@@ -319,7 +319,7 @@ describe('stale t.held never leaves an active or ready task stuck queued', () =>
       [`${p.key}-2/Agent`]: { started: now - 5_000 },
       [`${p.key}-3/Agent`]: { started: now - 5_000 },
     }
-    const stubAgents = { record: (k: string) => records[k], status: () => 'idle', waiting: () => [], prune: () => undefined }
+    const stubAgents = { record: (k: string) => records[k], status: () => 'idle', waiting: () => [], prune: () => undefined, dropWaiting: () => 0 }
     const stubChats = { openCard: () => undefined, openQuestion: () => undefined, menu: () => undefined, startMenuUp: () => false, unseen: () => [] }
     const e = new Engine(stubAgents as never, stubChats as never, w.places, w.settings, fakeHerdr().h as never)
     try {
