@@ -103,7 +103,7 @@ slots below are public: plugins outside the repo rely on them, so they change on
     never add to counts
   - Settings: `settingsPages` (a page under This device), `settingActions`. A page of core Settings is opened by its name, with
     `openPage(name, level)` from `@client/Settings.tsx`; a name that was a page and is now a tab keeps working: `Limits`
-    opens the Limits & usage tab of Models at the level asked for, and `Queue` (also `Waiting`, `Waiting now`) its Queue tab
+    opens the Limits & usage tab of Models at the level asked for, and `Queue` (also `Waiting`) its Queue tab
     (`ui.settings.tab` names the tab shown)
   - items with an `order` are sorted by it; base plugins space theirs out (10, 20, …), so yours can fit between.
 - Hooks and actions from `@client/kernel.ts`: `useSnap()` (the server's data: places, tasks, artifacts, settings),

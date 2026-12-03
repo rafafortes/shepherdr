@@ -477,7 +477,7 @@ width, a long name on two lines and a count in the tab's corner): **Routing**, *
 **Queue** and **Summary**. The tab shown is kept with the page, so a reload the app makes itself and a step back in the browser
 land on it; each tab's code is brought in when it is opened (Routing comes with the page). **Limits** is no page of its own any
 more: it is a name for the Limits & usage tab, and anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`,
-an old note) lands there. What waits now was part of that tab and is the Queue tab: `Queue`, `Waiting` and `Waiting now` name it
+an old note) lands there. What waits now was part of that tab and is the Queue tab: `Queue` and `Waiting` name it
 the same way (`openPage('Queue', level)`).
 
 - **Routing** (the default, this section): the profiles bar, **Replace a model…**, the chain table, and **When the primary

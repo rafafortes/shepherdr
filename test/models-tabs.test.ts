@@ -20,7 +20,7 @@ describe('the tabs of the Models page', () => {
     expect(pageFor('Limits', 'summary')).toEqual({ page: 'Models', tab: 'limits' })
     expect(pageFor('Models', 'available')).toEqual({ page: 'Models', tab: 'available' })
     // what waits now was part of the Limits & usage tab: the names it was known by open the Queue tab
-    for (const name of ['Queue', 'Waiting', 'Waiting now']) expect(pageFor(name)).toEqual({ page: 'Models', tab: 'queue' })
+    for (const name of ['Queue', 'Waiting']) expect(pageFor(name)).toEqual({ page: 'Models', tab: 'queue' })
     expect(pageFor('Queue', 'summary')).toEqual({ page: 'Models', tab: 'queue' })
     expect(pageFor('Ranking')).toEqual({ page: 'Ranking' })
     expect(pageFor('Secrets')).toEqual({ page: 'Secrets' })

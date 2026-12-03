@@ -20,7 +20,6 @@ const MOVED: Record<string, { page: string; tab: ModelsTab }> = {
   Limits: { page: 'Models', tab: 'limits' },
   Queue: { page: 'Models', tab: 'queue' },
   Waiting: { page: 'Models', tab: 'queue' },
-  'Waiting now': { page: 'Models', tab: 'queue' },
 }
 
 /** the page a name opens, and the tab of it when the name stands for one: a name that moved is the new page's tab, any other
