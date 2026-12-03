@@ -135,7 +135,7 @@ describe.skipIf(!browser)('a snapshot push redraws only when its revision change
       )
       world.chats[KEY].messages.push({ id: 'snap-barrier', who: 'agent', text: 'Barrier for the snapshot test', at: Date.now() })
       emit()
-      await page.getByText('Barrier for the snapshot test').waitFor()
+      await page.getByText('Barrier for the snapshot test', { exact: true }).waitFor()
       expect((await counts(page)).app ?? 0).toBe(0)
 
       // a task name that really changed advances the revision: the layout draws again
