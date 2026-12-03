@@ -27,7 +27,7 @@ function Part({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 /** a chain's steps as an ordered list: a faint number (1 is the primary) hangs in the margin, so a step that wraps is told
- *  from the next one, and its lines wrap inside the cell, so five backups never widen the table */
+ *  from the next one, and its lines wrap inside the cell, so ten backups never widen the table */
 export function ChainSteps({ chain, label }: { chain: MatrixChain; label: string }) {
   return (
     <ol aria-label={label} className="flex list-decimal flex-col gap-0.5 pl-5 marker:text-[0.75rem] marker:text-fg3 marker:tabular-nums">

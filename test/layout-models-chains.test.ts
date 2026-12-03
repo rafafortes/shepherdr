@@ -1,4 +1,4 @@
-// Settings → Models, the chains as one compact unit: five backups in all four roles never widen the table or the phone, the
+// Settings → Models, the chains as one compact unit: ten backups in all four roles never widen the table or the phone, the
 // marks on a step that cannot start (not available, blocked, out until …), "Make this the default…" with its preview of who
 // follows and who keeps their own, and "Replace a model…" with its preview of every slot it changes.
 import { describe, expect, test } from 'bun:test'
@@ -59,7 +59,7 @@ async function answerOnlyNew(page: Page) {
   }
 }
 
-/** a primary and five backups in every role, at Everywhere, each backup on another CLI with a long model name */
+/** a primary and ten backups in every role, at Everywhere, each backup on another CLI with a long model name */
 function fillEveryChain() {
   const clis = ['Codex', 'pi', 'OpenCode', 'Antigravity', 'Claude Code']
   const models: Record<string, string> = {
@@ -74,14 +74,14 @@ function fillEveryChain() {
       // the primary of the advisor is off until it is set
       if (i === 0) vm().set(pair.cli, 'Claude Code', 'all')
       if (i === 0) continue
-      const cli = clis[i - 1] ?? 'Codex'
+      const cli = clis[(i - 1) % clis.length] ?? 'Codex'
       vm().set(pair.cli, cli, 'all')
       vm().set(pair.model, models[cli] ?? 'default', 'all')
     }
 }
 
 describe.skipIf(!browser)('chains in the table', () => {
-  test('five backups in all four roles: no sideways scroll on a desktop, the table within its box, every chain whole', async () => {
+  test('ten backups in all four roles: no sideways scroll on a desktop, the table within its box, every chain whole', async () => {
     await reset()
     fillEveryChain()
     await emit()
@@ -91,8 +91,8 @@ describe.skipIf(!browser)('chains in the table', () => {
       const table = settings.getByRole('table', { name: 'Models by level', exact: true })
       // the table comes in with the page's lazy chunk, after the press that opens it: each chain's last entry is there
       // before the counts are read, or they read a table that is not drawn yet (0 of 6, seen in a full run)
-      for (const role of ROLES) await page.locator(`[data-cell="all|${role}"] [data-step]`).nth(5).waitFor()
-      for (const role of ROLES) expect(await page.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(6)
+      for (const role of ROLES) await page.locator(`[data-cell="all|${role}"] [data-step]`).nth(10).waitFor()
+      for (const role of ROLES) expect(await page.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(11)
       // the table is as wide as the box it is in, no cell is wider than its column, and the page does not scroll sideways
       const widths = await table.evaluate((el) => ({
         table: el.scrollWidth,
@@ -108,7 +108,7 @@ describe.skipIf(!browser)('chains in the table', () => {
     }
   })
 
-  test('five backups in all four roles: the phone does not scroll sideways either', async () => {
+  test('ten backups in all four roles: the phone does not scroll sideways either', async () => {
     await reset()
     fillEveryChain()
     await emit()
@@ -117,8 +117,8 @@ describe.skipIf(!browser)('chains in the table', () => {
       await openModels(page, true)
       const everywhere = page.locator('section[aria-label="Everywhere"]')
       // as on the desktop: each chain's last entry is there before the counts are read
-      for (const role of ROLES) await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).nth(5).waitFor()
-      for (const role of ROLES) expect(await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(6)
+      for (const role of ROLES) await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).nth(10).waitFor()
+      for (const role of ROLES) expect(await everywhere.locator(`[data-cell="all|${role}"] [data-step]`).count()).toBe(11)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
       expect(await everywhere.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
     } finally {

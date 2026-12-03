@@ -17,9 +17,9 @@ function fresh() {
 
 describe('the backup keys are a kind of their own', () => {
   test('every backup of the task chain is "backup"; the other keys keep theirs', () => {
-    expect(BACKUP_KEYS).toHaveLength(3 + 4 * 3)
+    expect(BACKUP_KEYS).toHaveLength(3 + 9 * 3)
     expect(BACKUP_KEYS).toContain('backup.model')
-    expect(BACKUP_KEYS).toContain('task.fallback5Effort')
+    expect(BACKUP_KEYS).toContain('task.fallback10Effort')
     for (const k of BACKUP_KEYS) expect(waitingKind(k)).toBe('backup')
     expect(waitingKind('task.agent')).toBe('agent')
     expect(waitingKind('reviewer.fallback2')).toBe('reviewer')

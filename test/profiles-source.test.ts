@@ -211,8 +211,8 @@ describe('shepherdr profile: the command, verb by verb', () => {
   })
 
   test('the keys a profile holds are the models of the four roles, backups included', () => {
-    expect(MODEL_KEYS).toContain('reviewer.fallback5Effort')
-    expect(MODEL_KEYS).toContain('advisor.fallback5Model')
+    expect(MODEL_KEYS).toContain('reviewer.fallback10Effort')
+    expect(MODEL_KEYS).toContain('advisor.fallback10Model')
     expect(MODEL_KEYS).toContain('task.fallback2Model')
     expect(MODEL_KEYS).not.toContain('space.maxTasks')
   })

@@ -59,11 +59,11 @@ describe('Make this the default: the chain goes to Everywhere and the levels tha
     expect(chain(s, 'task', 'e')).toEqual(before.e)
     // the writes are named by place, Everywhere's first
     expect(r.plan.writes[0]).toEqual({ key: 'task.agent', place: 'all' })
-    expect(r.plan.writes.filter((w) => w.place === 'all')).toHaveLength(18)
+    expect(r.plan.writes.filter((w) => w.place === 'all')).toHaveLength(33)
     expect(r.plan.writes.filter((w) => w.place === `p:${HOST}:a`).map((w) => w.key)).toContain('task.model')
     expect(
       places(r.moves)
-        .slice(0, 18)
+        .slice(0, 33)
         .every((p) => p === 'all'),
     ).toBe(true)
   })
@@ -233,7 +233,7 @@ describe('Make this the default for the levels chosen: their own chain is remove
     const writes = p.plan.writes
     expect(writes[0]).toEqual({ key: 'task.agent', place: 'all' })
     for (const id of [MACHINE_ID, ...SIX.map((x) => space(x.key))]) expect(writes.some((w) => w.place === id && w.key === 'task.model')).toBe(true)
-    expect(p.plan.writes.filter((w) => w.place === 'all')).toHaveLength(18)
+    expect(p.plan.writes.filter((w) => w.place === 'all')).toHaveLength(33)
     // one write, and afterwards no level has a chain of its own
     expect(s.setMany(p.moves)).toEqual({ ok: true })
     for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) {

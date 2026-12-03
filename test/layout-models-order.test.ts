@@ -37,6 +37,12 @@ async function mixed() {
   world.emit('snapshot')
 }
 
+/** a change of the demo's Settings reaches the open page */
+async function emit() {
+  world.sections = (await import('../server/demo/data.ts')).settings(world.stores)
+  world.emit('snapshot')
+}
+
 async function reset() {
   const store = vm()
   for (const level of ['all', 'machine', { space: 'gtm' }] as const) for (const key of CHAIN_KEYS) store.set(key, null, level)
@@ -150,11 +156,25 @@ describe.skipIf(!browser)('reordering a model chain', () => {
       expect(vm().get('task.fallback2Model', 'gtm')).toBe('gemini-4-hydrogen')
       expect(vm().everywhere()).toEqual(everywhere)
       await onlyNew(page)
-      // the chain has its primary and five backups now: no room to insert another, and no button to add one
+      // a chain with its primary and ten backups has no room to insert another, and no button to add one
+      const later = [6, 7, 8, 9, 10].map((n) => `task.fallback${n}`)
+      for (const key of later) vm().set(key, 'Codex', { space: 'gtm' })
+      await emit()
+      await until(
+        () => order(page),
+        (xs) => xs.length === 11,
+      )
       await page.getByRole('button', { name: 'Chain actions for gtm · Tasks · Primary', exact: true }).click()
       expect(await page.getByRole('menuitem', { name: 'Insert above', exact: true }).isDisabled()).toBe(true)
       await page.keyboard.press('Escape')
       expect(await page.getByRole('button', { name: 'Add a backup', exact: true }).count()).toBe(0)
+      // back to the six entries the rest of the test moves
+      for (const key of later) vm().set(key, 'off', { space: 'gtm' })
+      await emit()
+      await until(
+        () => order(page),
+        (xs) => xs.length === 6,
+      )
 
       // a press that is not on a handle moves nothing, in the editor's body
       const before = vm().chainAt('task', { space: 'gtm' })
@@ -178,7 +198,7 @@ describe.skipIf(!browser)('reordering a model chain', () => {
         vm()
           .chainAt('task', { space: 'gtm' })
           .map((x) => x.cli),
-      ).toEqual(['Claude Code', 'Antigravity', 'Codex', 'pi', 'OpenCode', 'off'])
+      ).toEqual(['Claude Code', 'Antigravity', 'Codex', 'pi', 'OpenCode', ...Array.from({ length: 6 }, () => 'off')])
       expect(vm().get('task.fallback', 'gtm')).toBe('Antigravity')
       expect(vm().get('backup.model', 'gtm')).toBe('gemini-4-hydrogen')
       expect(vm().everywhere()).toEqual(everywhere)

@@ -51,7 +51,7 @@ async function answerOnlyNew(page: Page) {
 /** the demo's Settings, profiles and undo points back as the tests found them */
 async function reset() {
   const store = vm()
-  const chain = ['reviewer.fallback', 'reviewer.fallback2', 'reviewer.fallback3', 'reviewer.fallback4', 'reviewer.fallback5']
+  const chain = ['reviewer.fallback', ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `reviewer.fallback${n}`)]
   for (const space of ['gtm', 'herdr-projects']) {
     for (const k of ['task.agent', 'task.model', 'task.effort', 'space.maxTasks', 'merge.train', ...chain]) store.set(k, null, { space })
   }

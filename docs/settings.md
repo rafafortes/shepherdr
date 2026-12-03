@@ -495,7 +495,7 @@ models can be seen and changed next to the others. Rows: **Everywhere**, this ma
 space only when it sets one of these keys itself: its settings are then in Settings → Agents, and it gets its row here).
 Columns: **Tasks**, **Coordinators**, **Reviewer** and **Advisor**, one cell each holding the role's **whole chain**, then
 **Max tasks** (`space.maxTasks`) and **Merge train** (`merge.train`). The columns have fixed widths and a chain's lines wrap
-inside its cell, so five backups in all four roles never make the table scroll sideways (a phone's cards neither).
+inside its cell, so ten backups in all four roles never make the table scroll sideways (a phone's cards neither).
 
 - **A chain cell** lists the entries that are on, the Primary first and each backup after it, one to a line:
   `pi · opencode-go/deepseek-v4.1-flash · high`, `Codex`. What the row sets is strong and what it inherits is faint, part by
@@ -509,7 +509,7 @@ inside its cell, so five backups in all four roles never make the table scroll s
   them as rows of their own, each still editable. A space leaves the fold once it sets something; a reset that leaves it with
   nothing keeps its row in view until its editor is closed. This machine's own row never folds.
 - **The chain editor** opens from a cell (a popover on a desktop, under the line on a phone): one entry to a line,
-  **Primary**, **Backup 1** … **Backup 5**, each with its **Agent**, **Model** and **Effort**, which are the controls
+  **Primary**, **Backup 1** … **Backup 10**, each with its **Agent**, **Model** and **Effort**, which are the controls
   Settings has (a CLI's own models and efforts, as its list offers them). A change writes the same keys Settings writes
   (`task.agent`, `task.model`, `task.effort`, `task.fallback2…`, …) at **that row's level**, so a change in a space's row is
   that space's own. A CLI change also resets a model or effort the new CLI lacks, to default, so it is never refused for
@@ -1101,22 +1101,21 @@ why. Each value shows where it comes from, with Reset to the inherited one, like
 ### A chain of backups
 
 Each role's backup is the first of a chain: **Add a backup** in the chain's editor (Models → Routing, or the Chain block under
-a role on Agents and How tasks work: Tasks, Coordinators, Reviewer, Advisor) adds the next under its last one, up to five, each with its own CLI, Model and Effort
-(Backup 2, Backup 2 model, Backup 2 effort …). The keys of Backup 2 to 5, by role, are:
+a role on Agents and How tasks work: Tasks, Coordinators, Reviewer, Advisor) adds the next under its last one, up to ten, each with its own CLI, Model and Effort
+(Backup 2, Backup 2 model, Backup 2 effort …). A full chain (a primary and ten backups) refuses one more with the reason.
+The keys of Backup 2 to 10, by role (its CLI, its model, its effort):
 
-- Tasks: CLI `task.fallback2`, `task.fallback3`, `task.fallback4`, `task.fallback5`; model `task.fallback2Model`,
-  `task.fallback3Model`, `task.fallback4Model`, `task.fallback5Model`; effort `task.fallback2Effort`,
-  `task.fallback3Effort`, `task.fallback4Effort`, `task.fallback5Effort`.
-- Coordinators: CLI `coordinator.fallback2`, `coordinator.fallback3`, `coordinator.fallback4`, `coordinator.fallback5`;
-  model `coordinator.fallback2Model`, `coordinator.fallback3Model`, `coordinator.fallback4Model`,
-  `coordinator.fallback5Model`; effort `coordinator.fallback2Effort`, `coordinator.fallback3Effort`,
-  `coordinator.fallback4Effort`, `coordinator.fallback5Effort`.
-- Reviewer: CLI `reviewer.fallback2`, `reviewer.fallback3`, `reviewer.fallback4`, `reviewer.fallback5`; model
-  `reviewer.fallback2Model`, `reviewer.fallback3Model`, `reviewer.fallback4Model`, `reviewer.fallback5Model`; effort
-  `reviewer.fallback2Effort`, `reviewer.fallback3Effort`, `reviewer.fallback4Effort`, `reviewer.fallback5Effort`.
-- Advisor: CLI `advisor.fallback2`, `advisor.fallback3`, `advisor.fallback4`, `advisor.fallback5`; model
-  `advisor.fallback2Model`, `advisor.fallback3Model`, `advisor.fallback4Model`, `advisor.fallback5Model`; effort
-  `advisor.fallback2Effort`, `advisor.fallback3Effort`, `advisor.fallback4Effort`, `advisor.fallback5Effort`.
+| | Tasks | Coordinators | Reviewer | Advisor |
+|---|---|---|---|---|
+| Backup 2 | `task.fallback2`, `task.fallback2Model`, `task.fallback2Effort` | `coordinator.fallback2`, `coordinator.fallback2Model`, `coordinator.fallback2Effort` | `reviewer.fallback2`, `reviewer.fallback2Model`, `reviewer.fallback2Effort` | `advisor.fallback2`, `advisor.fallback2Model`, `advisor.fallback2Effort` |
+| Backup 3 | `task.fallback3`, `task.fallback3Model`, `task.fallback3Effort` | `coordinator.fallback3`, `coordinator.fallback3Model`, `coordinator.fallback3Effort` | `reviewer.fallback3`, `reviewer.fallback3Model`, `reviewer.fallback3Effort` | `advisor.fallback3`, `advisor.fallback3Model`, `advisor.fallback3Effort` |
+| Backup 4 | `task.fallback4`, `task.fallback4Model`, `task.fallback4Effort` | `coordinator.fallback4`, `coordinator.fallback4Model`, `coordinator.fallback4Effort` | `reviewer.fallback4`, `reviewer.fallback4Model`, `reviewer.fallback4Effort` | `advisor.fallback4`, `advisor.fallback4Model`, `advisor.fallback4Effort` |
+| Backup 5 | `task.fallback5`, `task.fallback5Model`, `task.fallback5Effort` | `coordinator.fallback5`, `coordinator.fallback5Model`, `coordinator.fallback5Effort` | `reviewer.fallback5`, `reviewer.fallback5Model`, `reviewer.fallback5Effort` | `advisor.fallback5`, `advisor.fallback5Model`, `advisor.fallback5Effort` |
+| Backup 6 | `task.fallback6`, `task.fallback6Model`, `task.fallback6Effort` | `coordinator.fallback6`, `coordinator.fallback6Model`, `coordinator.fallback6Effort` | `reviewer.fallback6`, `reviewer.fallback6Model`, `reviewer.fallback6Effort` | `advisor.fallback6`, `advisor.fallback6Model`, `advisor.fallback6Effort` |
+| Backup 7 | `task.fallback7`, `task.fallback7Model`, `task.fallback7Effort` | `coordinator.fallback7`, `coordinator.fallback7Model`, `coordinator.fallback7Effort` | `reviewer.fallback7`, `reviewer.fallback7Model`, `reviewer.fallback7Effort` | `advisor.fallback7`, `advisor.fallback7Model`, `advisor.fallback7Effort` |
+| Backup 8 | `task.fallback8`, `task.fallback8Model`, `task.fallback8Effort` | `coordinator.fallback8`, `coordinator.fallback8Model`, `coordinator.fallback8Effort` | `reviewer.fallback8`, `reviewer.fallback8Model`, `reviewer.fallback8Effort` | `advisor.fallback8`, `advisor.fallback8Model`, `advisor.fallback8Effort` |
+| Backup 9 | `task.fallback9`, `task.fallback9Model`, `task.fallback9Effort` | `coordinator.fallback9`, `coordinator.fallback9Model`, `coordinator.fallback9Effort` | `reviewer.fallback9`, `reviewer.fallback9Model`, `reviewer.fallback9Effort` | `advisor.fallback9`, `advisor.fallback9Model`, `advisor.fallback9Effort` |
+| Backup 10 | `task.fallback10`, `task.fallback10Model`, `task.fallback10Effort` | `coordinator.fallback10`, `coordinator.fallback10Model`, `coordinator.fallback10Effort` | `reviewer.fallback10`, `reviewer.fallback10Model`, `reviewer.fallback10Effort` | `advisor.fallback10`, `advisor.fallback10Model`, `advisor.fallback10Effort` |
 
 The new one starts on the CLI of the one before it; Off takes it out. They
 go in turn: where the agent on Backup 1 can't go on either, Backup 2 takes over, the same way (the same CLI resumes its
@@ -1404,7 +1403,7 @@ first-class CLI aliases across Shepherdr:
   defaults to `Claude Code (<suffix>)` and must not collide with any built-in CLI name or another account's label.
   Invalid entries are skipped with a warning on startup.
 - **Where it appears.** Each configured account appears right after `Claude Code` in Settings → Agents (tasks,
-  coordinators, reviewers, advisors, and every backup slot `fallback`–`fallback5`), `Start with…` / `Restart agent…`,
+  coordinators, reviewers, advisors, and every backup slot `fallback`–`fallback10`), `Start with…` / `Restart agent…`,
   `shepherdr models`, and Settings → Models (its own quota toggle `quota.<id>`, `/usage` read, Limits/caps row
   `<id>`, `<id>/<model>`, Summary, and Ranking). One account running out of allowance marks only that account out and
   can fall back to another Claude login in the backup chain.

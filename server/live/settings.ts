@@ -9,6 +9,7 @@
 
 import { cpus, totalmem } from 'node:os'
 import { NOTIFY, NOTIFY_DEFAULT, NOTIFY_KEY } from '../../shared/alerts.ts'
+import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/apply-waiting.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
@@ -153,15 +154,15 @@ type Pair = { cli: string; model: string; effort: string }
 
 /**
  * Each role's backups, in order: a chain. Backup 1 is the pair the role always had (task.fallback, coordinator.fallback,
- * reviewer.fallback, advisor.fallback and theirs); the 2nd to the 5th have three keys each, `<role>.fallback<n>`,
+ * reviewer.fallback, advisor.fallback and theirs); the 2nd to the 10th have three keys each, `<role>.fallback<n>`,
  * `<role>.fallback<n>Model` and `<role>.fallback<n>Effort`, off until the human adds one. One that is off is skipped. The
  * next one takes over where the one before it can't go on either (engine.ts cantGoOn, source.ts coordinatorCantGoOn,
  * the brief's Reviewer line, source.ts advise); the way back still asks the primary alone (return.ts).
  */
-export const MAX_BACKUPS = 5
+export { MAX_BACKUPS }
 export type Chain = 'task' | 'coordinator' | 'reviewer' | 'advisor'
 const CHAINS: Chain[] = ['task', 'coordinator', 'reviewer', 'advisor']
-const EXTRA = [2, 3, 4, 5] as const
+const EXTRA = EXTRA_BACKUPS
 type ExtraName = `${Chain}${(typeof EXTRA)[number]}`
 const FIRST_BACKUP = { task: 'backup', coordinator: 'coordinatorBackup', reviewer: 'reviewBackup', advisor: 'advisorBackup' } as const
 const extraPair = (c: Chain, n: number): Pair => ({ cli: `${c}.fallback${n}`, model: `${c}.fallback${n}Model`, effort: `${c}.fallback${n}Effort` })
@@ -272,7 +273,7 @@ const BACKUPS = 'Backups'
 const ADD = 'Add a backup'
 
 /** a role's chain of backups, under its own rows (group): Backup 1 first (the rows as given, the CLI first), then the 2nd
- *  to the 5th, each with its Model and Effort. Every row is in the role's Backups sub-block; the 2nd to the 5th show once
+ *  to the 10th, each with its Model and Effort. Every row is in the role's Backups sub-block; the 2nd to the 10th show once
  *  they are on, and the screen adds the next one with the button at the sub-block's end (src/Settings.tsx) */
 const chainRows = (c: Chain, group: string, first: Row[], clis: readonly string[]): Row[] => [
   ...first.map((r, i) => ({ ...r, group, sub: BACKUPS, chain: { of: c, n: 1, ...(i === 0 ? { cli: true as const, add: ADD } : {}) } })),
@@ -1304,7 +1305,7 @@ export class Settings {
       (entries) => {
         if (!Number.isInteger(at) || at < 0 || at >= entries.length) return { ok: false, error: 'Choose a position in this chain.' }
         if (!kindOf(cli)) return { ok: false, error: 'Choose an agent CLI for the new entry.' }
-        if (entries.every((x) => !!kindOf(x.cli))) return { ok: false, error: 'This chain already has a primary and five backups.' }
+        if (entries.every((x) => !!kindOf(x.cli))) return { ok: false, error: `This chain already has a primary and ${MAX_BACKUPS} backups.` }
         const drop = entries.findLastIndex((x) => !kindOf(x.cli))
         const next = entries.filter((_, i) => i !== drop)
         next.splice(at - (drop < at ? 1 : 0), 0, { cli, model: 'default', effort: 'default' })
@@ -1792,7 +1793,7 @@ export class Settings {
     const l: Level = space ? { space } : 'machine'
     const name = { space: 'this space', machine: host, all: 'Everywhere', default: 'default' }
     const keys = (told: boolean) =>
-      // a chain's 2nd to 5th backups only once they are on: the rest say nothing
+      // a chain's 2nd to 10th backups only once they are on: the rest say nothing
       CATALOG.filter((s) => !!(s.told || s.prompt) === told).flatMap((s) =>
         s.rows
           .filter((r) => r.key !== 'alerts' && !(r.chain && r.chain.n > 1 && !kindOf(this.readAt(extraPair(r.chain.of as Chain, r.chain.n).cli, l).value)))

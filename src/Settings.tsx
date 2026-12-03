@@ -162,7 +162,7 @@ function PageBody({
   // a role's backups are its chain, edited as Models → Routing edits it, at this machine's levels; another machine's levels
   // (its table is on that machine) keep the rows
   const local = !page.level || page.level === 'all' || page.level.split(':')[1] === snap?.host
-  // a role's 2nd to 5th backups show once their CLI is on (or was just added here); its last one shown is followed by a
+  // a role's 2nd to 10th backups show once their CLI is on (or was just added here); its last one shown is followed by a
   // button that adds the next, on the same CLI as the one before it
   const [added, setAdded] = useState<string[]>([])
   const cliOf = (of: string, n: number) => page.rows.find((r) => r.chain?.of === of && r.chain.n === n && r.chain.cli)

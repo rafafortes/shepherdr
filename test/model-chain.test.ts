@@ -27,13 +27,18 @@ const mixed = () =>
     },
   })
 const chain = (s: Settings, role: 'task' | 'coordinator' | 'reviewer' | 'advisor' = 'task', space?: string) => s.chainAt(role, space ? { space } : 'all')
+/** a position with no entry, and so many of them (a chain is a primary and ten backups: eleven positions) */
+const OFF = { cli: 'off', model: 'default', effort: 'default' }
+const offs = (n: number) => Array.from({ length: n }, () => OFF)
+const POSITIONS = 11
 
 describe('a model chain moves and inserts whole entries', () => {
   test('a mixed chain keeps every CLI with its own model and effort when an entry moves to Primary', () => {
     const s = mixed()
     const before = chain(s)
     expect(s.moveChain('task', 4, 0, 'all')).toEqual({ ok: true })
-    expect(chain(s)).toEqual([before[4], before[0], before[1], before[2], before[3], before[5]])
+    expect(chain(s)).toHaveLength(POSITIONS)
+    expect(chain(s)).toEqual([before[4], before[0], before[1], before[2], before[3], ...before.slice(5)])
     for (const entry of chain(s)) {
       const kind = kindOf(entry.cli)
       if (!kind) continue
@@ -47,14 +52,14 @@ describe('a model chain moves and inserts whole entries', () => {
     const s = mixed()
     const before = chain(s)
     expect(s.moveChain('task', 0, 2, 'all')).toEqual({ ok: true })
-    expect(chain(s)).toEqual([before[1], before[2], before[0], before[3], before[4], before[5]])
+    expect(chain(s)).toEqual([before[1], before[2], before[0], ...before.slice(3)])
   })
 
   test('Insert above adds a default entry on the chosen CLI at that position and shifts the rest down', () => {
     const s = mixed()
     const before = chain(s)
     expect(s.insertChain('task', 1, 'OpenCode', 'all')).toEqual({ ok: true })
-    expect(chain(s)).toEqual([before[0], { cli: 'OpenCode', model: 'default', effort: 'default' }, ...before.slice(1, 5)])
+    expect(chain(s)).toEqual([before[0], { cli: 'OpenCode', model: 'default', effort: 'default' }, ...before.slice(1, POSITIONS - 1)])
   })
 
   test('Insert above keeps its position when an off entry before it is removed', () => {
@@ -66,10 +71,12 @@ describe('a model chain moves and inserts whole entries', () => {
         'task.fallback3': 'OpenCode',
         'task.fallback4': 'Antigravity',
         'task.fallback5': 'Codex',
+        // every later position is taken, so the one off entry, before the insert, is the one that makes room
+        ...Object.fromEntries([6, 7, 8, 9, 10].map((n) => [`task.fallback${n}`, 'Codex'])),
       },
     })
     expect(s.insertChain('task', 4, 'OpenCode', 'all')).toEqual({ ok: true })
-    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'OpenCode', 'OpenCode', 'Antigravity', 'Codex'])
+    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'OpenCode', 'OpenCode', 'Antigravity', 'Codex', 'Codex', 'Codex', 'Codex', 'Codex', 'Codex'])
   })
 
   test('a moved coordinator backup carries the model and effort it was reading from the tasks backup', () => {
@@ -115,7 +122,7 @@ describe('a model chain writes only the scope being edited', () => {
     expect(s.everywhere()).toEqual(everywhere)
     expect(s.pick('task.effort', 'machine')).toEqual({ value: 'low', from: 'machine' })
     expect(chain(s, 'task', 'docs')).toEqual(other)
-    expect(chain(s, 'task', 'gtm')).toEqual([before[3], before[0], before[1], before[2], before[4], before[5]])
+    expect(chain(s, 'task', 'gtm')).toEqual([before[3], before[0], before[1], before[2], ...before.slice(4)])
     for (const pair of chainPairs('task')) expect(s.pick(pair.cli, { space: 'gtm' }).from).toBe('space')
   })
 
@@ -125,13 +132,19 @@ describe('a model chain writes only the scope being edited', () => {
     expect(s.moveChain('task', 1, 0, 'all')).toMatchObject({ ok: false })
     expect(chain(s)).toEqual(before)
     expect(s.moveChain('task', -1, 0, 'all')).toEqual({ ok: false, error: 'Choose two positions in this chain.' })
-    expect(s.insertChain('task', 6, 'pi', 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
+    expect(s.insertChain('task', POSITIONS, 'pi', 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
+    // the last position is one: Backup 10
+    expect(s.insertChain('task', POSITIONS - 1, 'pi', 'all')).toEqual({ ok: true })
+    expect(chain(s)[POSITIONS - 1]).toEqual({ cli: 'pi', model: 'default', effort: 'default' })
     expect(s.insertChain('task', 1, 'off', 'all')).toEqual({ ok: false, error: 'Choose an agent CLI for the new entry.' })
 
     const full = mixed()
-    full.set('task.fallback5', 'Claude Code', 'all')
+    for (const n of [5, 6, 7, 8, 9]) full.set(`task.fallback${n}`, 'Claude Code', 'all')
+    // nine backups: one more fits
+    expect(full.insertChain('task', 1, 'pi', 'all')).toEqual({ ok: true })
     const fullBefore = chain(full)
-    expect(full.insertChain('task', 1, 'pi', 'all')).toEqual({ ok: false, error: 'This chain already has a primary and five backups.' })
+    expect(fullBefore.every((x) => !!kindOf(x.cli))).toBe(true)
+    expect(full.insertChain('task', 1, 'pi', 'all')).toEqual({ ok: false, error: 'This chain already has a primary and 10 backups.' })
     expect(chain(full)).toEqual(fullBefore)
   })
 })
@@ -141,8 +154,8 @@ describe('a model chain removes an entry and compacts itself', () => {
     const s = mixed()
     const before = chain(s)
     expect(s.removeChain('task', 1, 'all')).toEqual({ ok: true })
-    expect(chain(s)).toEqual([before[0], before[2], before[3], before[4], { cli: 'off', model: 'default', effort: 'default' }, { cli: 'off', model: 'default', effort: 'default' }])
-    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'OpenCode', 'Antigravity', 'off', 'off'])
+    expect(chain(s)).toEqual([before[0], before[2], before[3], before[4], ...offs(POSITIONS - 4)])
+    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'OpenCode', 'Antigravity', ...offs(POSITIONS - 4).map((x) => x.cli)])
   })
 
   test('Remove on the Primary promotes the first backup, with its own model and effort', () => {
@@ -157,7 +170,7 @@ describe('a model chain removes an entry and compacts itself', () => {
   test('a gap in the chain is closed by a remove, and the chain after it is the entries that were on, in order', () => {
     const s = fresh({ everywhere: { 'task.agent': 'Claude Code', 'task.fallback': 'off', 'task.fallback2': 'pi', 'task.fallback3': 'OpenCode', 'task.fallback4': 'Antigravity' } })
     expect(s.removeChain('task', 3, 'all')).toEqual({ ok: true })
-    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'Antigravity', 'off', 'off', 'off'])
+    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'Antigravity', ...offs(POSITIONS - 3).map((x) => x.cli)])
   })
 
   test("a coordinator's backup moved up by a remove keeps meaning its own CLI default, not the tasks' backup model", () => {
@@ -173,7 +186,7 @@ describe('a model chain removes an entry and compacts itself', () => {
     const before = chain(only)
     expect(only.removeChain('task', 0, 'all')).toEqual({ ok: false, error: 'The Primary is the only entry: change its agent instead, a chain needs one.' })
     expect(only.removeChain('task', 1, 'all')).toEqual({ ok: false, error: 'That position has no entry to remove.' })
-    expect(only.removeChain('task', 6, 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
+    expect(only.removeChain('task', POSITIONS, 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
     expect(only.removeChain('task', -1, 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
     expect(chain(only)).toEqual(before)
     // the advisor's Primary can be off: no advisor
@@ -195,8 +208,7 @@ describe('a model chain removes an entry and compacts itself', () => {
         .filter((_, i) => i !== 2)
         .map((x) => x.cli)
         .slice(0, 4),
-      'off',
-      'off',
+      ...offs(POSITIONS - 4).map((x) => x.cli),
     ])
     for (const pair of chainPairs('task')) expect(s.pick(pair.cli, { space: 'gtm' }).from).toBe('space')
   })

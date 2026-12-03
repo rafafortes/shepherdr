@@ -26,6 +26,14 @@ export const UNDO_KEEP = 5
 export const NAME_MAX = 40
 /** the keys of the models: every role's CLI, model and effort, its primary and backups (the columns of the Models page) */
 export const MODEL_KEYS = matrixSlots().flatMap((x) => [x.cli, x.model, x.effort])
+/** the backups a chain gained later (Backup 6 to 10 of each role): a profile saved before them has no word of their keys,
+ *  and what it saved is that no level set one. Applying it takes out any that is set now, so the chain it restores is the
+ *  one it held, never that chain with a later backup left under it */
+const LATER_KEYS = new Set(
+  matrixSlots()
+    .filter((x) => x.n > 5)
+    .flatMap((x) => [x.cli, x.model, x.effort]),
+)
 /** the limits a profile may hold as well: Max tasks, the most at once per model (this machine's, models.maxAtOnce) and Merge train */
 export const LIMIT_KEYS = ['space.maxTasks', 'models.maxAtOnce', 'merge.train']
 /** the keys a profile holds: the models, and the limits when it holds them */
@@ -184,7 +192,7 @@ export function planOf(site: Site, p: Pick<Profile, 'limits' | 'values' | 'names
   const changes: Change[] = []
   for (const { at, rec } of levels)
     for (const key of keysOf(p.limits)) {
-      if (!(key in rec)) continue
+      if (!(key in rec) && !LATER_KEYS.has(key)) continue
       const now = ownAt(site.settings, key, at)
       const then = rec[key] ?? null
       if (now !== then) changes.push({ key, at, now, then, label: labelOf(key), ...placeOf(site, at) })

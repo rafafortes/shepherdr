@@ -423,7 +423,18 @@ describe('settings.ts integration with Claude accounts', () => {
     reloadAccounts()
 
     const s = new Settings()
-    for (const key of ['task.agent', 'coordinator.agent', 'reviewer.agent', 'advisor.agent', 'task.fallback', 'task.fallback5', 'coordinator.fallback', 'reviewer.fallback', 'advisor.fallback']) {
+    for (const key of [
+      'task.agent',
+      'coordinator.agent',
+      'reviewer.agent',
+      'advisor.agent',
+      'task.fallback',
+      'task.fallback5',
+      'task.fallback10',
+      'coordinator.fallback',
+      'reviewer.fallback',
+      'advisor.fallback',
+    ]) {
       expect(s.set(key, 'claude-work', 'all')).toEqual({ ok: true })
       expect(s.get(key)).toBe('Claude Code (work)')
     }

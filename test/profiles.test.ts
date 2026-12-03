@@ -54,8 +54,8 @@ describe('a profile: what it keeps, at every level', () => {
     expect(r).toMatchObject({ ok: true, profile: { name: 'day', limits: false } })
     const v = r.profile!.values
     expect(Object.keys(v.all)).toEqual(MODEL_KEYS)
-    // 4 roles, 6 slots each, 3 keys a slot
-    expect(MODEL_KEYS.length).toBe(72)
+    // 4 roles, 11 slots each (a primary and ten backups), 3 keys a slot
+    expect(MODEL_KEYS.length).toBe(132)
     expect(v.all['task.agent']).toBe('pi')
     expect(v.all['task.effort']).toBeNull()
     expect(v.machine['task.agent']).toBeNull()
@@ -275,6 +275,32 @@ describe('apply: the difference, all of it or nothing, and what restores exactly
       { limits: false, names: {}, values: { all: {}, machine: {}, spaces: { gone: {} } } },
     )
     expect(plan).toEqual({ changes: [], skipped: ['gone'], added: ['A'] })
+  })
+
+  test('a profile saved when a chain had five backups takes out a sixth set since: it restores the chain it held, at every level', () => {
+    // as saved before Backup 6 to 10 existed: no word of their keys at any level
+    const old = { limits: false, names: { gtm: 'gtm' }, values: { all: { 'task.agent': 'Codex', 'task.fallback5': 'pi' }, machine: { 'task.agent': null }, spaces: { gtm: { 'task.agent': null } } } }
+    const s = new Settings({
+      everywhere: { 'task.agent': 'Codex', 'task.fallback5': 'pi', 'task.fallback6': 'OpenCode', 'task.fallback6Model': 'opencode-go/deepseek-v4.1-flash' },
+      machine: { 'reviewer.fallback7': 'Codex' },
+      spaces: { gtm: { 'task.fallback10': 'pi' } },
+    })
+    const site = { settings: s, machine: { host: HOST, name: 'box' }, spaces: [{ key: 'gtm', name: 'gtm' }] }
+    const plan = planOf(site, old)
+    expect(plan.changes.map((c) => [c.key, typeof c.at === 'string' ? c.at : c.at.space, c.now, c.then])).toEqual([
+      ['task.fallback6', 'all', 'OpenCode', null],
+      ['task.fallback6Model', 'all', 'opencode-go/deepseek-v4.1-flash', null],
+      ['reviewer.fallback7', 'machine', 'Codex', null],
+      ['task.fallback10', 'gtm', 'pi', null],
+    ])
+    // a key it never held that is not one of those backups is still left as it is (a limit, in a profile without limits)
+    expect(plan.changes.some((c) => c.key === 'task.fallback5')).toBe(false)
+    // and a profile saved now holds them: with none set, it matches as it is
+    const w = world({ everywhere: { 'task.agent': 'Codex' } })
+    const now = w.p.save('now').profile
+    if (!now) throw new Error('the profile was not saved')
+    expect(Object.keys(now.values.all)).toContain('task.fallback10Effort')
+    expect(planOf(w.site(), now).changes).toEqual([])
   })
 })
 

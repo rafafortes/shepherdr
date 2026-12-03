@@ -721,7 +721,7 @@ export interface SettingRow {
   label: string
   key: string
   value: string
-  /** one of a role's backups, in turn (n: 1 is Backup 1): the screen shows the 2nd to the 5th once their CLI (cli: its
+  /** one of a role's backups, in turn (n: 1 is Backup 1): the screen shows the 2nd to the 10th once their CLI (cli: its
    *  row) is on, and adds the next one with `add`, the words of its button */
   chain?: { of: string; n: number; cli?: true; add?: string }
   /** free text instead of a pick list */
@@ -799,7 +799,7 @@ export interface MatrixSlot {
   role: MatrixRole
   /** the role's group heading: Tasks, Coordinators, Reviewer, Advisor */
   title: string
-  /** Primary, Backup 1 … Backup 5 */
+  /** Primary, Backup 1 … Backup 10 */
   name: string
   n: number
   cli: string

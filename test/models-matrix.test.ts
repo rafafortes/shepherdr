@@ -18,11 +18,11 @@ const matrix = (s: Settings, spaces = SPACES) => modelsMatrix(s, { host: HOST, n
 const row = (m: ModelsMatrix, id: string) => m.rows.find((r) => r.id === id)!
 
 describe('the models matrix: slots and rows', () => {
-  test('each role has its primary and five backups, in the keys Settings writes them to', () => {
+  test('each role has its primary and ten backups, in the keys Settings writes them to', () => {
     const slots = matrixSlots()
-    expect(slots.map((x) => x.id)).toEqual(['task', 'coordinator', 'reviewer', 'advisor'].flatMap((r) => [0, 1, 2, 3, 4, 5].map((n) => `${r}.${n}`)))
+    expect(slots.map((x) => x.id)).toEqual(['task', 'coordinator', 'reviewer', 'advisor'].flatMap((r) => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `${r}.${n}`)))
     const task = slots.filter((x) => x.role === 'task')
-    expect(task.map((x) => x.name)).toEqual(['Primary', 'Backup 1', 'Backup 2', 'Backup 3', 'Backup 4', 'Backup 5'])
+    expect(task.map((x) => x.name)).toEqual(['Primary', ...[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `Backup ${n}`)])
     expect(task[0]).toMatchObject({ title: 'Tasks', cli: 'task.agent', model: 'task.model', effort: 'task.effort', n: 0 })
     expect(task[1]).toMatchObject({ cli: 'task.fallback', model: 'backup.model', effort: 'backup.effort', clis: ['off', 'Claude Code', 'Codex', 'pi', 'OpenCode', 'Antigravity'] })
     expect(task[2]).toMatchObject({ cli: 'task.fallback2', model: 'task.fallback2Model', effort: 'task.fallback2Effort' })

@@ -250,7 +250,7 @@ describe.skipIf(!browser)('a chain of backups', () => {
       await settled(page)
       const chain = (group: string) => settings.getByRole('heading', { name: group, exact: true }).locator('..').getByRole('group', { name: 'Chain', exact: true })
       const tasks = chain('Tasks')
-      // the chain says its Primary and Backup 1 and nothing of the 2nd to 5th while they are off
+      // the chain says its Primary and Backup 1 and nothing of the 2nd to 10th while they are off
       const cell = tasks.getByRole('list', { name: 'home · Tasks', exact: true })
       expect(await cell.getByRole('listitem').count()).toBe(2)
       await settings.getByRole('button', { name: 'Edit home · Tasks', exact: true }).click()

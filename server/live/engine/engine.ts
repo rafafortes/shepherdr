@@ -3766,7 +3766,7 @@ export class Engine extends Emitter<Events> {
 
   /**
    * Its agent can't go on (retry.ts): out of allowance, signed out, or its provider still down after the last try. The
-   * next backup of its chain (Settings' task.fallback on backup.model and backup.effort, then the 2nd to the 5th, of its
+   * next backup of its chain (Settings' task.fallback on backup.model and backup.effort, then the 2nd to the 10th, of its
    * space) takes over, each once: the same CLI starts again and resumes its own session, so nothing is lost; another CLI
    * takes over in the same worktree and branch, with the brief and what was done so far. Once the last one can't go on
    * either, or none is set, it waits for you.
@@ -3899,7 +3899,7 @@ export class Engine extends Emitter<Events> {
 
   /** every backup of a role's chain that is on, in turn (n: its place, 1 for Backup 1), each as backupFor says it: the
    *  harness it goes in on, or why it can't. Backup 1's model follows the tasks' pair as it always did (backupModelOf);
-   *  the 2nd to the 5th read their own */
+   *  the 2nd to the 10th read their own */
   backupsFor(role: 'task' | 'coordinator', space?: string, own?: Record<string, string>): BackupPlan[] {
     const get = (key: string) => own?.[key] ?? this.settings.get(key, space)
     return chainPairs(role).flatMap((p, i): BackupPlan[] => {

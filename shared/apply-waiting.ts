@@ -6,6 +6,13 @@
 // The advisor's applies at once: each question is advised with the advisor Settings name when it is asked, so no
 // waiting task has anything to take.
 
+/** the backups of a role's chain after its first, by number: Backup 2 to Backup 10, each with three keys of its own
+ *  (`<role>.fallback<n>`, `<role>.fallback<n>Model`, `<role>.fallback<n>Effort`). The one place that says how long a chain may be:
+ *  Settings' keys (server/live/settings.ts) and the lists below are built from it */
+export const EXTRA_BACKUPS = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const
+/** the most backups a role's chain holds, after its primary */
+export const MAX_BACKUPS = EXTRA_BACKUPS.length + 1
+
 /** the task agent's keys: a waiting task starts on what they name */
 export const TASK_AGENT_KEYS = ['task.agent', 'task.model', 'task.effort']
 
@@ -17,12 +24,12 @@ export const REVIEWER_KEYS = [
   'reviewer.fallback',
   'reviewer.fallbackModel',
   'reviewer.fallbackEffort',
-  ...[2, 3, 4, 5].flatMap((n) => [`reviewer.fallback${n}`, `reviewer.fallback${n}Model`, `reviewer.fallback${n}Effort`]),
+  ...EXTRA_BACKUPS.flatMap((n) => [`reviewer.fallback${n}`, `reviewer.fallback${n}Model`, `reviewer.fallback${n}Effort`]),
 ]
 
 /** the task chain's backups: Backup 1's CLI, model and effort (task.fallback, backup.model, backup.effort), then Backups 2
- *  to 5 (task.fallback<n>, task.fallback<n>Model, task.fallback<n>Effort) */
-export const BACKUP_KEYS = ['task.fallback', 'backup.model', 'backup.effort', ...[2, 3, 4, 5].flatMap((n) => [`task.fallback${n}`, `task.fallback${n}Model`, `task.fallback${n}Effort`])]
+ *  to 10 (task.fallback<n>, task.fallback<n>Model, task.fallback<n>Effort) */
+export const BACKUP_KEYS = ['task.fallback', 'backup.model', 'backup.effort', ...EXTRA_BACKUPS.flatMap((n) => [`task.fallback${n}`, `task.fallback${n}Model`, `task.fallback${n}Effort`])]
 
 /** whose waiting tasks a change reaches: the task agent's, the reviewer's, or the task chain's backups */
 export type WaitingKind = 'agent' | 'reviewer' | 'backup'

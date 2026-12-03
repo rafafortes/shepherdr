@@ -44,7 +44,7 @@ const undocumented = (list: string[], text: string, aliases: Record<string, stri
 describe('docs/settings.md names every setting key', () => {
   test('the walk covers generated rows and the two keys a space adds', () => {
     expect(keys.length).toBeGreaterThan(50)
-    for (const key of ['task.fallback5Effort', 'heartbeat.md', 'space.base', 'voice.service']) expect(keys).toContain(key)
+    for (const key of ['task.fallback10Effort', 'heartbeat.md', 'space.base', 'voice.service']) expect(keys).toContain(key)
   })
 
   test('every key appears in the doc, or has an alias that does', () => {

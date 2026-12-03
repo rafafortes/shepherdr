@@ -105,3 +105,12 @@ starts on it. Before, None on the Available models tab wrote nothing and a CLI b
 caps at 0; **Move blocked models here…** now turns such caps (a CLI's own `codex=0`, or every model at 0) into `none`
 after its preview, except for Claude Code while it has extra accounts, which follow its list. A settings file from
 before keeps working: an empty text is still every model.
+
+## Chains of ten backups
+
+A role's chain holds a primary and up to ten backups (five before): Backup 6 to 10 have keys of their own
+(`task.fallback6`, `task.fallback6Model`, `task.fallback6Effort` and so on, for each role;
+[A chain of backups](settings.md#a-chain-of-backups)), off until you add one, so an existing chain reads as it did. A
+profile saved while a chain ended at Backup 5 has no word of the later ones: applying it takes out any Backup 6 to 10 set
+since, at every level it holds, so it restores the chain it saved. Going back to an older release leaves those keys in
+`settings.json`, unread: a chain then ends at its fifth backup.

@@ -623,8 +623,9 @@ describe("Settings reviewer changed: the waiting tasks' reviewer, from the scree
     const { CATALOG } = await import('../server/live/settings.ts')
     const rows = new Set(CATALOG.flatMap((s) => s.rows.map((r) => r.key)))
     for (const key of [...REVIEWER_KEYS, ...TASK_AGENT_KEYS]) expect([key, rows.has(key)]).toEqual([key, true])
-    expect(REVIEWER_KEYS).toHaveLength(18)
-    expect([waitingKind('reviewer.fallback4Effort'), waitingKind('task.model'), waitingKind('advisor.agent'), waitingKind('reviewer.instructions')]).toEqual([
+    // a primary and ten backups, three keys each
+    expect(REVIEWER_KEYS).toHaveLength(33)
+    expect([waitingKind('reviewer.fallback10Effort'), waitingKind('task.model'), waitingKind('advisor.agent'), waitingKind('reviewer.instructions')]).toEqual([
       'reviewer',
       'agent',
       undefined,

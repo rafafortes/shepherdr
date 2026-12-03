@@ -1107,8 +1107,8 @@ describe('settings', () => {
     expect(note()).toContain('- Reviewer: a headless Codex or a Codex subagent (its default model and effort).')
     // planning, what to fix and what proof to show are the agent's judgment, not settings
     const section = () => s.sections([], [], null).find((x) => x.name === 'How tasks work')!
-    // a backup chain's 2nd to 5th, each with its own three keys
-    const extra = (c: string) => [2, 3, 4, 5].flatMap((n) => [`${c}.fallback${n}`, `${c}.fallback${n}Model`, `${c}.fallback${n}Effort`])
+    // a backup chain's 2nd to 10th, each with its own three keys
+    const extra = (c: string) => [2, 3, 4, 5, 6, 7, 8, 9, 10].flatMap((n) => [`${c}.fallback${n}`, `${c}.fallback${n}Model`, `${c}.fallback${n}Effort`])
     expect(section().rows.map((r) => r.key)).toEqual([
       'brief.review',
       'review.mustFix',
@@ -1140,13 +1140,14 @@ describe('settings', () => {
     s.set('brief.review', null)
     const n = (group: string, times: number) => Array<string>(times).fill(group)
     // the Tasks group: its three rows, a flags row per CLI (5), the instruction files and host rules rows with their per-model ones (4), then its chain
+    // (ten backups, three rows each)
     // each role's chain sits under its own rows, in its Backups sub-block; the way back is a group of its own, last
     expect(
       s
         .sections([], [], null)
         .find((x) => x.name === 'Agents')!
         .rows.map((r) => r.group),
-    ).toEqual([...n('Tasks', 3 + 5 + 4 + 15), ...n('Coordinators', 3 + 15), ...n('Advisor', 3 + 15 + 1), ...n('Back to the primary', 1)])
+    ).toEqual([...n('Tasks', 3 + 5 + 4 + 30), ...n('Coordinators', 3 + 30), ...n('Advisor', 3 + 30 + 1), ...n('Back to the primary', 1)])
     expect(
       s
         .sections([], [], null)
@@ -1450,14 +1451,14 @@ describe('interactive chat capabilities', () => {
 })
 
 describe('a chain of backups in Settings', () => {
-  test('the 2nd to 5th of each role are off until set; each is kept by its CLI name, and a model must be one its CLI has', () => {
+  test('the 2nd to 10th of each role are off until set; each is kept by its CLI name, and a model must be one its CLI has', () => {
     const s = new Settings()
-    for (const c of ['task', 'coordinator', 'reviewer', 'advisor']) for (const n of [2, 3, 4, 5]) expect(s.get(`${c}.fallback${n}`)).toBe('off')
+    for (const c of ['task', 'coordinator', 'reviewer', 'advisor']) for (const n of [2, 3, 4, 5, 6, 7, 8, 9, 10]) expect(s.get(`${c}.fallback${n}`)).toBe('off')
     expect(s.set('task.fallback2', 'claude code', 'all').ok).toBe(true)
     expect(s.get('task.fallback2')).toBe('Claude Code')
     expect(s.set('task.fallback2', 'OFF', 'all').ok).toBe(true)
     expect(s.get('task.fallback2')).toBe('off')
-    expect(s.set('task.fallback6', 'codex', 'all')).toEqual({ ok: false, error: 'No setting task.fallback6' })
+    expect(s.set('task.fallback11', 'codex', 'all')).toEqual({ ok: false, error: 'No setting task.fallback11' })
     // a model its own CLI doesn't have is refused, as for Backup 1
     expect(s.set('task.fallback2', 'claude', 'all').ok).toBe(true)
     expect(s.set('task.fallback2Model', 'Sonnet 5.5', 'all').ok).toBe(true)
@@ -1525,7 +1526,8 @@ describe('a chain of backups in Settings', () => {
     expect(setForTask('task.fallback2=codex')).toEqual({ key: 'task.fallback2', value: 'codex' })
     expect(setForTask('task.fallback3Model=Sonnet 5.5')).toEqual({ key: 'task.fallback3Model', value: 'Sonnet 5.5' })
     expect(setForTask('reviewer.fallback2=claude')).toEqual({ key: 'reviewer.fallback2', value: 'claude' })
-    expect('error' in setForTask('task.fallback9=codex')).toBe(true)
+    expect(setForTask('task.fallback10Effort=high')).toEqual({ key: 'task.fallback10Effort', value: 'high' })
+    expect('error' in setForTask('task.fallback11=codex')).toBe(true)
   })
 
   test('a reviewer of OpenCode is named in words with its article', async () => {
