@@ -249,6 +249,46 @@ describe('the safe point: a raise moves the agent once it is idle, and says what
     expect(started).toHaveLength(1)
   })
 
+  test('a target whose CLI is not installed here waits: the row says so, nothing is tried, stopped or logged, and the move is made once it is installed', async () => {
+    const s = await space('spm-missing')
+    const { t, id } = task(s.name)
+    await raised(s, id)
+    src.engine.installed = (k: string) => k !== 'pi'
+    const was = console.error
+    const said: string[] = []
+    console.error = (m: string) => void said.push(String(m))
+    try {
+      // every pass is the watcher's ten seconds: none of them starts, stops or logs anything for a move that cannot work
+      for (let pass = 0; pass < 3; pass++) await src.moveByPriority()
+    } finally {
+      console.error = was
+    }
+    expect(said).toEqual([])
+    expect(started).toEqual([])
+    expect(stopped).toEqual([])
+    expect(t.levelMove).toBeDefined()
+    expect(src.levelMoveWait(t, { kind: 'pi' })).toEqual({ why: "pi isn't installed on this machine", until: 'pi is installed here' })
+    expect(words(id)).toBe(`Moves to pi (${SPARK}, low), its critical priority's models, once pi is installed here: pi isn't installed on this machine.`)
+    // the command and the task's own view say it too
+    expect((await s.cli(['task', 'show', id])).out).toContain(`Agent move: ${words(id)}`)
+    expect((await s.cli(['task', 'priority', id, 'critical'])).out).toContain("once pi is installed here: pi isn't installed on this machine")
+    src.engine.installed = () => true
+    await src.moveByPriority()
+    expect(started).toHaveLength(1)
+    expect(started[0]).toMatchObject({ kind: 'pi', model: SPARK })
+    expect(t.levelMove).toBeUndefined()
+  })
+
+  test('a target the restart would refuse for its model or effort waits too, with the CLI’s own words; a CLI that is no chat agent as well', () => {
+    const t = { id: 'SPM-0', worktree: '/tmp/x' } as never
+    expect(src.levelMoveWait(t, { kind: 'claude', model: 'nope-9' })).toEqual({
+      why: 'Claude Code has no available model nope-9. Choose Default or an available model',
+      until: 'Settings name models Claude Code has',
+    })
+    expect(src.levelMoveWait(t, { kind: 'claude', effort: 'zzz' })).toEqual({ why: 'Claude Code does not support zzz effort on this model', until: 'Settings name models Claude Code has' })
+    expect(src.levelMoveWait(t, { kind: 'bogus' })?.until).toBe('Settings name models bogus has')
+  })
+
   test('moveToLevel without a mark, or with nothing to move, says so', async () => {
     const s = await space('spm-nomark')
     const { t, id } = task(s.name)

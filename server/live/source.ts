@@ -2846,14 +2846,21 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   }
 
   /**
-   * Why a task's agent cannot move onto its priority's models now, and until when: its agent is not idle (notIdle), the task
-   * is paused, stopped or not started, its machinery has the agent (a review round, its way into main), or the target is full
-   * or blocked under the caps. None when it can move now. `plus`: the runs this pass moved already, which count against a cap
+   * Why a task's agent cannot move onto its priority's models now, and until when: the task is paused, stopped or not started,
+   * the target's CLI is not installed here or Settings name a model or effort it does not have (the restart refuses both before
+   * it stops anything, so a move that can only fail waits here instead, once and in words, and is neither tried nor logged
+   * every pass), its agent is not idle (notIdle), its machinery has the agent (a review round, its way into main), or the
+   * target is full or blocked under the caps. None when it can move now. `plus`: the runs this pass moved already, which count
+   * against a cap
    */
   levelMoveWait(t: TaskRec, to: Harness, plus: Run[] = []): { why: string; until: string } | undefined {
     if (t.paused) return { why: 'it is paused', until: 'you resume it' }
     if (t.stopped) return { why: 'it is stopped', until: 'it is started again and idle' }
     if (t.held || !t.worktree) return { why: 'it has not started', until: 'it has started' }
+    const name = CLI_NAME[to.kind] ?? to.kind
+    if (!this.engine.installed(to.kind)) return { why: `${name} isn't installed on this machine`, until: `${name} is installed here` }
+    const problem = harnessProblem(to)
+    if (problem) return { why: problem.replace(/\.$/, ''), until: `Settings name models ${name} has` }
     const busy = this.notIdle(`${t.id}/Agent`)
     if (busy) return busy
     if (this.engine.machineryHoldsAgent(t)) return { why: 'a review round, or its way into main, is under way', until: 'that is over' }
