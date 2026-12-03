@@ -4,10 +4,12 @@
 // Nothing is stored here: a cell's value is the setting Settings reads at that row's level, and a write goes through the
 // same setting action at the row's place. The summary phase reads the same matrix (rows × keys with where each value
 // comes from).
-import type { MatrixCatalog, MatrixCell, MatrixRole, MatrixRow, MatrixSlot, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
+import type { MatrixCatalog, MatrixCell, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
+import { covers } from './engine/choose.ts'
 import { fitHarness } from './restart.ts'
-import { agentRow, Chain, CLI_NAME, kindOf, optionsOf, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
-import { effortsOf, findModel, knowsModels } from './models.ts'
+import { agentRow, Chain, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
+import { effortsOf, excludedKey, findModel, knowsModels } from './models.ts'
+import { keyOf } from './models-summary.ts'
 import { placeId } from './places.ts'
 
 /** the roles the table's column groups are, in order */
@@ -77,22 +79,49 @@ function catalogOf(s: Settings, kind: string): MatrixCatalog {
   }
 }
 
-/**
- * The whole table for this machine: its Everywhere, machine and space rows, as a screen or a summary reads them. `spaces`:
- * this machine's spaces, each with its key (its folder's name, or ~ for home) and the name it shows.
- */
-export function modelsMatrix(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[]): ModelsMatrix {
-  const slots = matrixSlots()
-  const plain = PLAIN_COLUMNS
-  const keys = [...new Set([...slots.flatMap((x) => [x.cli, x.model, x.effort]), ...plain.map((p) => p.key)])]
-  // the home space shows only when it sets one of these keys itself: its settings are the operator's to find in Settings
+/** a level of the table: its place id, the name it shows, its kind and the level Settings reads it at */
+export interface MatrixLevel {
+  id: string
+  name: string
+  kind: LevelKind
+  level: Level
+}
+
+/** the levels of this machine's table, in its order: Everywhere, this machine, then each space (the home space only when it
+ *  sets one of the table's keys itself: its settings are the operator's to find in Settings) */
+export function matrixLevels(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[]): MatrixLevel[] {
+  const keys = [...new Set([...matrixSlots().flatMap((x) => [x.cli, x.model, x.effort]), ...PLAIN_COLUMNS.map((p) => p.key)])]
   const home = spaces.find((sp) => sp.key === HOME)
   const homeSets = !!home && keys.some((k) => s.pick(k, { space: HOME }).from === 'space')
-  const levels: { id: string; name: string; kind: LevelKind; level: Level }[] = [
+  return [
     { id: 'all', name: 'Everywhere', kind: 'all', level: 'all' },
     { id: placeId.machine(machine.host), name: machine.name, kind: 'machine', level: 'machine' },
     ...spaces.filter((sp) => sp.key !== HOME || homeSets).map((sp) => ({ id: placeId.space(sp.key, machine.host), name: sp.name, kind: 'space' as const, level: { space: sp.key } })),
   ]
+}
+
+/** what the table reads besides the settings: whether a model key's provider is out now (the engine's own read), until when */
+export interface MatrixOpts {
+  out?: (key: string) => { until?: string } | undefined
+}
+
+/** whether the chain a level sets for a role is the very one it would read from the level above (it sets something) */
+function sameChain(s: Settings, role: Chain, level: Level): boolean {
+  if (level === 'all') return false
+  const here = (key: string) => s.pick(key, level).from === (typeof level === 'string' ? level : 'space')
+  if (!roleKeys(role).some(here)) return false
+  return JSON.stringify(s.chainAt(role, level)) === JSON.stringify(s.chainAt(role, level === 'machine' ? 'all' : 'machine'))
+}
+
+/**
+ * The whole table for this machine: its Everywhere, machine and space rows, as a screen or a summary reads them. `spaces`:
+ * this machine's spaces, each with its key (its folder's name, or ~ for home) and the name it shows.
+ */
+export function modelsMatrix(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[], opts: MatrixOpts = {}): ModelsMatrix {
+  const slots = matrixSlots()
+  const plain = PLAIN_COLUMNS
+  const keys = [...new Set([...slots.flatMap((x) => [x.cli, x.model, x.effort]), ...plain.map((p) => p.key)])]
+  const levels = matrixLevels(s, machine, spaces)
   const rows: MatrixRow[] = levels.map(({ id, name, kind, level }) => {
     const values = Object.fromEntries(keys.map((k) => [k, valueAt(s, k, level, kind)]))
     // a model shows its label, a CLI its name: what the screen's words and the options speak
@@ -113,7 +142,39 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
         },
       ]),
     )
-    return { id, name, kind, values, cells }
+    // what each role's chain is, step by step: the steps that are on, which keys the row sets, and what cannot start now
+    const val = (key: string): MatrixValue => values[key] ?? { value: 'default', from: 'default', set: false }
+    const zero = [...s.maxAtOnce(), ...(typeof level === 'object' ? s.maxAtOnce(level.space) : [])].filter((e) => e.max === 0)
+    const chains = Object.fromEntries(
+      ROLES.map(({ role }): [MatrixRole, MatrixChain] => {
+        const steps: MatrixStep[] = []
+        for (const x of slots.filter((y) => y.role === role)) {
+          const cli = val(x.cli)
+          const kind = kindOf(cli.value)
+          if (!kind) continue
+          const h = fitHarness({ kind, model: val(x.model).value, effort: val(x.effort).value })
+          const key = keyOf(kind, h.model)
+          const why = zero.some((e) => covers(e.pattern, key)) ? ('blocked' as const) : excludedKey(key) ? ('unavailable' as const) : opts.out?.(key) ? ('out' as const) : undefined
+          const until = why === 'out' ? opts.out?.(key)?.until : undefined
+          steps.push({
+            slot: x.id,
+            cli: CLI_NAME[kind] ?? kind,
+            model: h.model ? (findModel(kind, h.model)?.label ?? h.model) : '',
+            effort: h.effort ?? '',
+            set: { cli: cli.set, model: val(x.model).set, effort: val(x.effort).set },
+            ...(why ? { mark: { why, ...(until ? { until } : {}) } } : {}),
+          })
+        }
+        const inherited = slots
+          .filter((y) => y.role === role && steps.some((st) => st.slot === y.id))
+          .flatMap((y) => [y.cli, y.model, y.effort])
+          .filter((k) => !val(k).set)
+        const first = inherited[0]
+        const from = first ? val(first).from : kind
+        return [role, { steps, from, ...(sameChain(s, role as Chain, level) ? { same: true as const } : {}) }]
+      }),
+    ) as Record<MatrixRole, MatrixChain>
+    return { id, name, kind, values, cells, chains }
   })
   const catalog: Record<string, MatrixCatalog> = {}
   // keyed by the CLI's name, as a cell's value and the choices of its row are

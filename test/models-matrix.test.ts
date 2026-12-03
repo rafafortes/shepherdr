@@ -4,7 +4,7 @@ import { describe, expect, test } from 'bun:test'
 import { modelsMatrix, matrixSlots, wordsOf } from '../server/live/models-matrix.ts'
 import { Settings } from '../server/live/settings.ts'
 import { DemoWorld } from '../server/demo/world.ts'
-import { setModels } from '../server/live/models.ts'
+import { setModels, setScope } from '../server/live/models.ts'
 import type { ModelsMatrix } from '../shared/types.ts'
 
 const HOST = 'box'
@@ -153,5 +153,114 @@ describe('the demo world reads the same table', () => {
     // its machine's effort (high) still applies: the cell reads the whole of it
     expect(row(after, 'p:vm-str:herdr-projects').cells['task.0']!.words).toBe('pi · high')
     expect(row(after, 'p:vm-str:herdr-projects').values['task.agent']).toEqual({ value: 'pi', from: 'space', set: true })
+  })
+
+  test('the chain actions: remove and reset in a space, the default written at Everywhere on every machine, and a model replaced', async () => {
+    const world = new DemoWorld()
+    const place = 'p:vm-str:gtm'
+    const steps = async (id: string) => ((await world.act({ type: 'models-matrix' })) as ModelsMatrix).rows.find((r) => r.id === id)?.chains.task.steps ?? []
+    // gtm runs Codex of its own: the chain it has, with Backup 1 as Everywhere's, takes a second entry and loses it again
+    expect(await world.act({ type: 'model-chain', role: 'task', place, op: 'insert', at: 1, cli: 'pi' })).toEqual({ ok: true })
+    expect((await steps(place)).map((x) => x.cli)).toEqual(['Codex', 'pi', 'Codex'])
+    expect(await world.act({ type: 'model-chain', role: 'task', place, op: 'remove', at: 1 })).toEqual({ ok: true })
+    expect((await steps(place)).map((x) => x.cli)).toEqual(['Codex', 'Codex'])
+    // Make this the default: preview, then Everywhere has it, on every machine the demo has, and gtm follows it
+    const preview = (await world.act({ type: 'chain-default', role: 'task', place })) as { ok: boolean; plan?: { follow: { name: string }[] } }
+    expect(preview.ok).toBe(true)
+    expect(preview.plan?.follow.map((x) => x.name)).toEqual(['gtm'])
+    expect(await world.act({ type: 'chain-default', role: 'task', place, apply: true })).toMatchObject({ ok: true })
+    for (const store of Object.values(world.stores)) expect(store.pick('task.agent', 'all')).toEqual({ value: 'Codex', from: 'all' })
+    expect(world.stores['vm-str']?.pick('task.agent', { space: 'gtm' }).from).toBe('all')
+    // Replace a model: Codex's own default is set by Everywhere now; the replacement is written there on every machine
+    const named = (await world.act({ type: 'models-replace' })) as { named: { agent: string; model: string }[] }
+    expect(named.named).toContainEqual(expect.objectContaining({ agent: 'Codex', model: 'default' }))
+    expect(await world.act({ type: 'models-replace', from: { agent: 'Codex', model: 'default' }, to: { agent: 'Claude Code', model: 'claude-opus-5-5' }, apply: true })).toMatchObject({ ok: true })
+    for (const store of Object.values(world.stores)) expect(store.pick('task.agent', 'all')).toEqual({ value: 'Claude Code', from: 'all' })
+    // a refusal comes back as a result, never as an error
+    expect(await world.act({ type: 'chain-default', role: 'task', place: 'all' })).toEqual({ ok: false, error: "This is Everywhere's chain already." })
+    expect(await world.act({ type: 'models-replace', from: { agent: 'Codex', model: 'default' }, to: { agent: 'Codex', model: 'default' } })).toMatchObject({ ok: false })
+  })
+})
+
+describe("the matrix's chains: each role's steps that are on, as a row reads them", () => {
+  const chainsOf = (m: ModelsMatrix, id: string, role: 'task' | 'coordinator' | 'reviewer' | 'advisor' = 'task') => row(m, id).chains[role]
+
+  test('the steps are the ones that are on, in order, with their words and which keys the row sets', () => {
+    const s = fresh({ everywhere: { 'task.agent': 'pi', 'task.model': 'opencode-go/deepseek-v4.1-flash', 'task.effort': 'high', 'task.fallback2': 'pi' }, spaces: { gtm: { 'task.effort': 'low' } } })
+    const m = matrix(s)
+    // Backup 1 is Codex by default, Backup 2 is on, Backups 3 to 5 are off and are not steps
+    expect(chainsOf(m, 'all').steps).toEqual([
+      { slot: 'task.0', cli: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high', set: { cli: true, model: true, effort: true } },
+      { slot: 'task.1', cli: 'Codex', model: '', effort: '', set: { cli: false, model: false, effort: false } },
+      { slot: 'task.2', cli: 'pi', model: '', effort: '', set: { cli: true, model: false, effort: false } },
+    ])
+    // gtm sets only an effort of its own: the other keys are Everywhere's, and the chain says where they come from
+    const gtm = chainsOf(m, `p:${HOST}:gtm`)
+    expect(gtm.steps[0]).toEqual({ slot: 'task.0', cli: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'low', set: { cli: false, model: false, effort: true } })
+    expect(gtm.from).toBe('all')
+    // Everywhere sets all it has, but not Backup 1 (Codex, by default): its keys come from the default
+    expect(chainsOf(m, 'all').from).toBe('default')
+    // a space that sets nothing reads Everywhere's chain
+    expect(chainsOf(m, `p:${HOST}:docs`).steps.map((x) => x.cli)).toEqual(['pi', 'Codex', 'pi'])
+    expect(chainsOf(m, `p:${HOST}:docs`).steps.every((x) => !x.set.cli && !x.set.model && !x.set.effort)).toBe(true)
+  })
+
+  test("a role that is off has no steps (the advisor's primary), and a row that sets every key of a chain says where nothing comes from", () => {
+    const m = matrix(fresh({ everywhere: { 'advisor.agent': 'off' } }))
+    expect(chainsOf(m, 'all', 'advisor').steps).toEqual([])
+    const all = Object.fromEntries(
+      ['task.agent', 'task.model', 'task.effort', 'task.fallback', 'backup.model', 'backup.effort'].map((k) => [k, k === 'task.agent' ? 'Codex' : k === 'task.fallback' ? 'pi' : 'default']),
+    )
+    const full = matrix(fresh({ spaces: { gtm: all } }))
+    expect(chainsOf(full, `p:${HOST}:gtm`).from).toBe('space')
+  })
+
+  test('a step that cannot start says why: a 0 in the caps, a model off the available list, or a provider that is out', () => {
+    setModels('claude', undefined)
+    setScope('claude', ['claude-sonnet-*'])
+    try {
+      const s = fresh({
+        everywhere: {
+          'task.agent': 'Claude Code',
+          'task.model': 'claude-opus-5-5',
+          'task.fallback': 'Claude Code',
+          'backup.model': 'claude-sonnet-5-5',
+          'task.fallback2': 'Codex',
+          'task.fallback2Model': 'gpt-6-sol',
+          'task.fallback3': 'Codex',
+          'task.fallback3Model': 'gpt-6-luna',
+        },
+        machine: { 'models.maxAtOnce': 'codex/gpt-6-sol=0' },
+      })
+      const m = modelsMatrix(s, { host: HOST, name: 'box' }, SPACES, { out: (key) => (key === 'codex/gpt-6-luna' ? { until: 'Today 17:00' } : undefined) })
+      const marks = chainsOf(m, 'all').steps.map((x) => x.mark)
+      // Opus is off the list, Sonnet is on it, gpt-6-sol is at 0, gpt-6-luna's provider is out until 17:00
+      expect(marks).toEqual([{ why: 'unavailable' }, undefined, { why: 'blocked' }, { why: 'out', until: 'Today 17:00' }])
+      // the same read of a space: its own sub-limit at 0 blocks there only
+      const t = fresh({ everywhere: { 'task.agent': 'Codex', 'task.model': 'gpt-6-sol', 'task.fallback': 'off' }, spaces: { gtm: { 'models.maxAtOnce': 'codex/gpt-6-sol=0' } } })
+      const n = matrix(t)
+      expect(chainsOf(n, `p:${HOST}:gtm`).steps[0]?.mark).toEqual({ why: 'blocked' })
+      expect(chainsOf(n, `p:${HOST}:docs`).steps[0]?.mark).toBeUndefined()
+      expect(chainsOf(n, 'all').steps[0]?.mark).toBeUndefined()
+    } finally {
+      setScope('claude', undefined)
+    }
+  })
+
+  test('a row whose own chain is the very one it would inherit says so; one that differs, or sets nothing, does not', () => {
+    const chain = { 'task.agent': 'Codex', 'task.model': 'gpt-6-sol' }
+    const s = fresh({ everywhere: { ...chain }, machine: { 'task.effort': 'high' }, spaces: { gtm: { ...chain }, docs: { 'task.model': 'gpt-6-luna' }, web: { 'task.effort': 'high' } } })
+    const m = matrix(s, [...SPACES, { key: 'web', name: 'web' }])
+    // gtm sets the chain Everywhere says (and the machine's effort is not in it: gtm reads effort high from the machine, which differs from its own default? no, it sets none)
+    expect(chainsOf(m, `p:${HOST}:docs`).same).toBeUndefined()
+    // web sets an effort the machine already says: its chain is the machine's
+    expect(chainsOf(m, `p:${HOST}:web`).same).toBe(true)
+    // the machine sets an effort that differs from Everywhere's, and Everywhere never repeats anything
+    expect(chainsOf(m, `m:${HOST}`).same).toBeUndefined()
+    expect(chainsOf(m, 'all').same).toBeUndefined()
+    // gtm sets agent and model, which are Everywhere's, but its effort is the machine's: it reads the same chain as above it
+    expect(chainsOf(m, `p:${HOST}:gtm`).same).toBe(true)
+    // a role the row sets nothing of is never "the same"
+    expect(chainsOf(m, `p:${HOST}:web`, 'coordinator').same).toBeUndefined()
   })
 })

@@ -135,3 +135,109 @@ describe('a model chain writes only the scope being edited', () => {
     expect(chain(full)).toEqual(fullBefore)
   })
 })
+
+describe('a model chain removes an entry and compacts itself', () => {
+  test('Remove takes an entry out and the later ones move up: no off entry is left between them', () => {
+    const s = mixed()
+    const before = chain(s)
+    expect(s.removeChain('task', 1, 'all')).toEqual({ ok: true })
+    expect(chain(s)).toEqual([before[0], before[2], before[3], before[4], { cli: 'off', model: 'default', effort: 'default' }, { cli: 'off', model: 'default', effort: 'default' }])
+    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'OpenCode', 'Antigravity', 'off', 'off'])
+  })
+
+  test('Remove on the Primary promotes the first backup, with its own model and effort', () => {
+    const s = mixed()
+    const before = chain(s)
+    expect(s.removeChain('task', 0, 'all')).toEqual({ ok: true })
+    expect(chain(s)[0]).toEqual(before[1])
+    expect(s.harness('task')).toMatchObject({ kind: 'codex', model: 'gpt-6-sol' })
+    expect(chain(s).filter((x) => kindOf(x.cli))).toHaveLength(4)
+  })
+
+  test('a gap in the chain is closed by a remove, and the chain after it is the entries that were on, in order', () => {
+    const s = fresh({ everywhere: { 'task.agent': 'Claude Code', 'task.fallback': 'off', 'task.fallback2': 'pi', 'task.fallback3': 'OpenCode', 'task.fallback4': 'Antigravity' } })
+    expect(s.removeChain('task', 3, 'all')).toEqual({ ok: true })
+    expect(chain(s).map((x) => x.cli)).toEqual(['Claude Code', 'pi', 'Antigravity', 'off', 'off', 'off'])
+  })
+
+  test("a coordinator's backup moved up by a remove keeps meaning its own CLI default, not the tasks' backup model", () => {
+    const s = fresh({ everywhere: { 'backup.model': 'gpt-6-sol', 'coordinator.agent': 'Claude Code', 'coordinator.fallback': 'Codex', 'coordinator.fallback2': 'Claude Code' } })
+    expect(chain(s, 'coordinator')[1]).toEqual({ cli: 'Codex', model: 'gpt-6-sol', effort: 'default' })
+    expect(s.removeChain('coordinator', 1, 'all')).toEqual({ ok: true })
+    expect(chain(s, 'coordinator')[1]).toEqual({ cli: 'Claude Code', model: 'default', effort: 'default' })
+    expect(s.readAt('coordinator.fallbackModel', 'all')).toEqual({ value: 'default', from: 'all' })
+  })
+
+  test('a chain needs its Primary: the only entry stays, an off position is no entry, a bad one is refused; the advisor may have none', () => {
+    const only = fresh({ everywhere: { 'task.agent': 'Claude Code', 'task.fallback': 'off' } })
+    const before = chain(only)
+    expect(only.removeChain('task', 0, 'all')).toEqual({ ok: false, error: 'The Primary is the only entry: change its agent instead, a chain needs one.' })
+    expect(only.removeChain('task', 1, 'all')).toEqual({ ok: false, error: 'That position has no entry to remove.' })
+    expect(only.removeChain('task', 6, 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
+    expect(only.removeChain('task', -1, 'all')).toEqual({ ok: false, error: 'Choose a position in this chain.' })
+    expect(chain(only)).toEqual(before)
+    // the advisor's Primary can be off: no advisor
+    const advisor = fresh({ everywhere: { 'advisor.agent': 'Codex' } })
+    expect(advisor.removeChain('advisor', 0, 'all')).toEqual({ ok: true })
+    expect(advisor.get('advisor.agent')).toBe('off')
+  })
+
+  test('a remove writes only the scope being edited: a space takes the whole chain, and the others are as they were', () => {
+    const s = mixed()
+    const everywhere = s.everywhere()
+    const other = chain(s, 'task', 'docs')
+    const before = chain(s, 'task', 'gtm')
+    expect(s.removeChain('task', 2, { space: 'gtm' })).toEqual({ ok: true })
+    expect(s.everywhere()).toEqual(everywhere)
+    expect(chain(s, 'task', 'docs')).toEqual(other)
+    expect(chain(s, 'task', 'gtm').map((x) => x.cli)).toEqual([
+      ...before
+        .filter((_, i) => i !== 2)
+        .map((x) => x.cli)
+        .slice(0, 4),
+      'off',
+      'off',
+    ])
+    for (const pair of chainPairs('task')) expect(s.pick(pair.cli, { space: 'gtm' }).from).toBe('space')
+  })
+})
+
+describe('a model chain gives itself back to what the level above gives', () => {
+  test('Reset takes out every key of the chain that the level sets, and only those, in one save', () => {
+    const s = fresh({
+      everywhere: { 'task.agent': 'Claude Code', 'task.fallback': 'Codex' },
+      spaces: { gtm: { 'task.agent': 'pi', 'task.model': 'opencode-go/deepseek-v4.1-flash', 'task.fallback3': 'OpenCode', 'coordinator.agent': 'Codex' } },
+    })
+    expect(s.resetChain('task', { space: 'gtm' })).toEqual({ ok: true })
+    expect(chain(s, 'task', 'gtm')).toEqual(chain(s, 'task'))
+    expect(s.pick('task.agent', { space: 'gtm' }).from).toBe('all')
+    expect(s.pick('task.fallback3', { space: 'gtm' }).from).toBe('default')
+    // another role of the same level is not its business
+    expect(s.pick('coordinator.agent', { space: 'gtm' })).toEqual({ value: 'Codex', from: 'space' })
+    // a level that sets nothing of it has nothing to take out: a write of nothing
+    expect(s.resetChain('task', { space: 'docs' })).toEqual({ ok: true })
+    expect(s.resetChain('nonsense' as 'task', 'all')).toEqual({ ok: false, error: 'No such model chain.' })
+  })
+
+  test('Reset at Everywhere is the defaults again, and at this machine it gives back what Everywhere says', () => {
+    const s = fresh({ everywhere: { 'task.agent': 'Codex' }, machine: { 'task.effort': 'low', 'task.fallback2': 'pi' } })
+    expect(s.resetChain('task', 'machine')).toEqual({ ok: true })
+    expect(s.pick('task.effort', 'machine').from).toBe('default')
+    expect(s.get('task.agent')).toBe('Codex')
+    expect(s.resetChain('task', 'all')).toEqual({ ok: true })
+    expect(s.pick('task.agent', 'all')).toEqual({ value: s.pick('task.agent', 'all').value, from: 'default' })
+  })
+
+  test('chainOp does what the model-chain action names: a move, an insert, a remove and a reset', () => {
+    const s = mixed()
+    const before = chain(s)
+    expect(s.chainOp('task', { op: 'move', from: 4, to: 0 }, 'all')).toEqual({ ok: true })
+    expect(chain(s)[0]).toEqual(before[4])
+    expect(s.chainOp('task', { op: 'insert', at: 1, cli: 'OpenCode' }, 'all')).toEqual({ ok: true })
+    expect(chain(s)[1]).toEqual({ cli: 'OpenCode', model: 'default', effort: 'default' })
+    expect(s.chainOp('task', { op: 'remove', at: 1 }, 'all')).toEqual({ ok: true })
+    expect(chain(s)[1]).toEqual(before[0])
+    expect(s.chainOp('task', { op: 'reset' }, 'all')).toEqual({ ok: true })
+    expect(s.pick('task.agent', 'all').from).toBe('default')
+  })
+})

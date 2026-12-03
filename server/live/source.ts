@@ -88,6 +88,7 @@ import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { excludedKey, findModel, modelsOf, SCOPE_KEYS } from './models.ts'
+import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -838,6 +839,24 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       ...(t.agent ? { agent: t.agent } : {}),
     }))
     this.evalLedger.backfill({ tasks, agents, gates, chatUsage: (chat) => this.usage.chatUsage(chat), adviceChats: this.advices.counts() })
+  }
+
+  /** this machine's settings and the levels of its table, as the two writes that reach several levels read them */
+  private chainSite() {
+    return { settings: this.settings, machine: { host: HOST, name: NAME }, spaces: this.matrixSpaces() }
+  }
+
+  /** a role's chain was written (a move, an insert, a remove, a reset, the default or a replaced model): what reads the
+   *  chains is dropped or looked at again, and the screens read the settings anew */
+  private chainWritten(roles: string[]) {
+    this.limitsKept = undefined
+    if (roles.includes('task') || roles.includes('coordinator')) {
+      this.reconcileReturns()
+      this.refreshGoingBack()
+      this.engine.release()
+      for (const k of this.watched) this.emit('chat', k)
+    }
+    this.emit('snapshot')
   }
 
   /** what Models → Available models reads: the settings, the table's places, and the model of each agent running now */
@@ -4336,21 +4355,34 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         const pr = a.place?.startsWith('p:') ? this.spaceKey(a.place) : undefined
         if (a.place?.startsWith('p:') && !pr) return { ok: false, error: 'No such space.' }
         const level: Level = pr ? { space: pr } : a.place?.startsWith('m:') ? 'machine' : 'all'
-        const r = a.op === 'move' ? this.settings.moveChain(a.role, a.from, a.to, level) : this.settings.insertChain(a.role, a.at, a.cli, level)
-        if (r.ok) {
-          this.limitsKept = undefined
-          if (a.role === 'task' || a.role === 'coordinator') {
-            this.reconcileReturns()
-            this.refreshGoingBack()
-            this.engine.release()
-            for (const k of this.watched) this.emit('chat', k)
-          }
-          this.emit('snapshot')
-        }
+        const r = this.settings.chainOp(a.role, a, level)
+        if (r.ok) this.chainWritten([a.role])
         return r
       }
+      case 'chain-default': {
+        // a level's chain at Everywhere, and the levels that repeat it reset, in one write; planned again from the settings as
+        // they are now, so what is applied is what the preview said at that moment
+        const r = chainDefault(this.chainSite(), a.role, a.place)
+        if ('error' in r) return { ok: false, error: r.error }
+        if (!a.apply) return { ok: true, plan: r.plan }
+        const done = this.settings.setMany(r.moves)
+        if (!done.ok) return { ok: false, error: done.error }
+        this.chainWritten([a.role])
+        return { ok: true, plan: r.plan }
+      }
+      case 'models-replace': {
+        const site = this.chainSite()
+        if (!a.from || !a.to) return { ok: true, named: namedModels(site) }
+        const r = replaceModel(site, a.from, a.to)
+        if ('error' in r) return { ok: false, error: r.error, named: namedModels(site) }
+        if (!a.apply) return { ok: true, named: namedModels(site), plan: r.plan }
+        const done = this.settings.setMany(r.moves)
+        if (!done.ok) return { ok: false, error: done.error, named: namedModels(site) }
+        this.chainWritten([...new Set(r.plan.slots.map((x) => x.role))])
+        return { ok: true, named: namedModels(site), plan: r.plan }
+      }
       case 'models-matrix':
-        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces())
+        return modelsMatrix(this.settings, { host: HOST, name: NAME }, this.matrixSpaces(), { out: (key) => this.engine.outNow?.(key) })
       case 'models-summary':
         return this.summaryNow()
       case 'models-available':

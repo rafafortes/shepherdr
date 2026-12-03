@@ -67,6 +67,7 @@ import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
 import { entryPatterns, type HeldFact, knownOf, limitsView } from '../live/limits-view.ts'
 import { computeModelRanking } from '../live/model-ranking.ts'
 import { findModel, TABLE } from '../live/models.ts'
+import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
 import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
 import { keyOf, type LiveAgent, modelsSummary, type TaskFact } from '../live/models-summary.ts'
@@ -761,6 +762,28 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     })
   }
 
+  /** this machine's settings and the levels of its table, as the two writes that reach several levels read them */
+  private chainSite() {
+    return { settings: this.stores[D.DEMO_HOST], machine: { host: D.DEMO_HOST, name: D.DEMO_HOST }, spaces: this.matrixSpaces() }
+  }
+
+  /** a plan's writes, in one write on this machine's settings; Everywhere's go to every machine's, as a write at Everywhere does */
+  private writeAcross(moves: { key: string; value: string | null; level: 'all' | 'machine' | { space: string } }[]) {
+    const r = this.stores[D.DEMO_HOST].setMany(moves)
+    if (!r.ok) return r
+    for (const [host, st] of Object.entries(this.stores)) if (host !== D.DEMO_HOST) st.setMany(moves.filter((m) => m.level === 'all'))
+    this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
+    this.emit('snapshot')
+    return r
+  }
+
+  /** whether a model key's provider is out now, and until when, as the demo's usage ledger has it */
+  private outNow(key: string): { until?: string } | undefined {
+    const now = Date.now()
+    const st = this.usage.outOf(providerOf(key), now)
+    return st.out ? (st.last?.resetAt !== undefined ? { until: clockWords(st.last.resetAt, now, this.stores[D.DEMO_HOST].zone()) } : {}) : undefined
+  }
+
   /** what the restart sheet's rooms are read from (rooms.ts), as the live source has it: the demo's runs without the chat's
    *  own, its limits, its run-outs and its quota figures */
   private roomInput(space: string, except: string): RoomInput {
@@ -779,10 +802,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       runs: this.runsNow().filter((r) => r.id !== except),
       machine: s.maxAtOnce(),
       own: s.maxAtOnce(space),
-      out: (key) => {
-        const st = this.usage.outOf(providerOf(key), now)
-        return st.out ? (st.last?.resetAt !== undefined ? { until: clockWords(st.last.resetAt, now, s.zone()) } : {}) : undefined
-      },
+      out: (key) => this.outNow(key),
       quota: (provider) => quotas.get(provider),
       alertAt: demoQuota(this.usage, now).alertAt,
     }
@@ -1081,16 +1101,32 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         const level = kind === 'p' ? { space } : kind === 'm' ? ('machine' as const) : ('all' as const)
         const on = kind === 'all' ? Object.values(this.stores) : [this.stores[machine as keyof typeof this.stores]].filter(Boolean)
         for (const st of on) {
-          const r = a.op === 'move' ? st.moveChain(a.role, a.from, a.to, level) : st.insertChain(a.role, a.at, a.cli, level)
+          const r = st.chainOp(a.role, a, level)
           if (!r.ok) return r
         }
         this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
         this.emit('snapshot')
         return { ok: true }
       }
+      case 'chain-default': {
+        const r = chainDefault(this.chainSite(), a.role, a.place)
+        if ('error' in r) return { ok: false, error: r.error }
+        if (!a.apply) return { ok: true, plan: r.plan }
+        const done = this.writeAcross(r.moves)
+        return done.ok ? { ok: true, plan: r.plan } : { ok: false, error: done.error }
+      }
+      case 'models-replace': {
+        const site = this.chainSite()
+        if (!a.from || !a.to) return { ok: true, named: namedModels(site) }
+        const r = replaceModel(site, a.from, a.to)
+        if ('error' in r) return { ok: false, error: r.error, named: namedModels(site) }
+        if (!a.apply) return { ok: true, named: namedModels(site), plan: r.plan }
+        const done = this.writeAcross(r.moves)
+        return done.ok ? { ok: true, named: namedModels(site), plan: r.plan } : { ok: false, error: done.error, named: namedModels(site) }
+      }
       case 'models-matrix':
         // this machine's levels, as the live one reads them: its Everywhere, machine and spaces
-        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces())
+        return modelsMatrix(this.stores[D.DEMO_HOST], { host: D.DEMO_HOST, name: D.DEMO_HOST }, this.matrixSpaces(), { out: (key) => this.outNow(key) })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
         return this.summaryNow(

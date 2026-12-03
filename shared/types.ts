@@ -824,6 +824,25 @@ export interface MatrixCell {
   set: boolean
   from: MatrixValue['from']
 }
+/** one step of a role's chain as a row reads it: the agent, the model and the effort it starts on, in words ('' where it takes
+ *  the CLI's own default), which of the three this row sets itself, and why it cannot start now when it cannot */
+export interface MatrixStep {
+  /** its slot's id (task.0, task.1…) */
+  slot: string
+  cli: string
+  model: string
+  effort: string
+  set: { cli: boolean; model: boolean; effort: boolean }
+  /** not on its CLI's list of available models, blocked (0 allowed in the caps), or its provider is out (until when, if known) */
+  mark?: { why: 'unavailable' | 'blocked' | 'out'; until?: string }
+}
+/** a role's chain at a row: its steps that are on, Primary first (a backup that is off is not one), where the keys the row
+ *  does not set come from, and whether the chain the row sets is the very one it would read from the level above */
+export interface MatrixChain {
+  steps: MatrixStep[]
+  from: MatrixValue['from']
+  same?: true
+}
 export interface MatrixRow {
   /** the level's place id: all, m:<machine>, p:<machine>:<space> (the setting action's place) */
   id: string
@@ -832,6 +851,8 @@ export interface MatrixRow {
   /** every key the row reads (the slots' three keys, and the plain columns') */
   values: Record<string, MatrixValue>
   cells: Record<string, MatrixCell>
+  /** each role's chain as this row reads it */
+  chains: Record<MatrixRole, MatrixChain>
 }
 /** what one CLI takes: its models in the order the picks put them first, with the efforts each model takes */
 export interface MatrixCatalog {
@@ -840,6 +861,65 @@ export interface MatrixCatalog {
   models: { label: string; id: string; efforts: string[] }[]
   /** the levels its own default model takes */
   efforts: string[]
+}
+/** what a chain write does to one role's chain at one level, in one save: move an entry, insert a new one above a position
+ *  (on a CLI), take one out and compact the chain (the later ones move up, no gap), or give the whole chain back to what the
+ *  level above gives */
+export type ChainOp = { op: 'move'; from: number; to: number } | { op: 'insert'; at: number; cli: string } | { op: 'remove'; at: number } | { op: 'reset' }
+
+/** "Make this the default" for a role's chain (model-chains.ts): the chain is written at Everywhere, and every level whose own
+ *  chain is the very same one is reset, so it follows Everywhere again. The preview names who follows, who keeps its own
+ *  chain, and who already followed Everywhere and so reads the new chain too */
+export interface ChainDefaultPlan {
+  role: MatrixRole
+  /** the role in words (Tasks) and the level the chain comes from */
+  title: string
+  from: string
+  /** the chain, step by step in words */
+  chain: string[]
+  /** levels that set the same chain themselves: reset, so they follow Everywhere again */
+  follow: { id: string; name: string }[]
+  /** levels that set a chain of their own that differs, and read the same chain as before */
+  keep: { id: string; name: string }[]
+  /** levels whose chain changes because it reads Everywhere's: they set none of it, or keep some keys of their own (`own`) */
+  change: { id: string; name: string; own?: true }[]
+  /** every key the plan writes, at the place it is written (for the question about the waiting tasks) */
+  writes: { key: string; place: string }[]
+}
+/** a model some slot names, as "Replace a model…" offers it to be replaced: the agent and the model as Settings takes them
+ *  (the model is `default` for the CLI's own), in words, and how many slots set it themselves */
+export interface ModelReplaceNamed {
+  agent: string
+  model: string
+  label: string
+  slots: number
+}
+/** one slot "Replace a model…" changes: its level, role and position, and what it was and becomes in words */
+export interface ModelReplaceSlot {
+  place: string
+  level: string
+  role: MatrixRole
+  title: string
+  position: string
+  was: string
+  becomes: string
+}
+export interface ModelReplacePlan {
+  slots: ModelReplaceSlot[]
+  /** every key the plan writes, at the place it is written (for the question about the waiting tasks) */
+  writes: { key: string; place: string }[]
+}
+export interface ChainDefaultResult {
+  ok: boolean
+  error?: string
+  plan?: ChainDefaultPlan
+}
+export interface ModelReplaceResult {
+  ok: boolean
+  error?: string
+  /** the models slots set themselves, to pick the one to replace from */
+  named: ModelReplaceNamed[]
+  plan?: ModelReplacePlan
 }
 export interface ModelsMatrix {
   machine: { id: string; name: string }
@@ -1690,7 +1770,7 @@ export type Action =
    *  names (null clears it). One action, so a move happens whole or not at all and two moves cannot interleave */
   | { type: 'space-order'; moves: { place: string; value: string | null }[] }
   /** Settings → Models: move a whole CLI/model/effort entry, or insert one on the row's CLI, at one scope in one write */
-  | ({ type: 'model-chain'; role: MatrixRole; place?: string } & ({ op: 'move'; from: number; to: number } | { op: 'insert'; at: number; cli: string }))
+  | ({ type: 'model-chain'; role: MatrixRole; place?: string } & ChainOp)
   /** a task agent, reviewer or backup Setting changed at a level (place: a space, this machine, or none for Everywhere):
    *  the waiting tasks it reaches take what Settings name for their space, as Start with… gives each (engine retuneWaiting;
    *  a backup's: retuneBackups, for the tasks with backups of their own). dry: the counts only, for the question asked
@@ -1700,6 +1780,13 @@ export type Action =
   | { type: 'models-matrix' }
   /** Settings → Models → Summary: per provider and model, what they run, use and ran out of, and the warnings (read only) */
   | { type: 'models-summary' }
+  /** Settings → Models, "Make this the default": a level's chain of one role written at Everywhere, and the levels whose own
+   *  chain is the same one reset to follow it, in one write. Without `apply` it only answers what it would do */
+  | { type: 'chain-default'; role: MatrixRole; place: string; apply?: boolean }
+  /** Settings → Models, "Replace a model…": every slot that sets `from` (an agent and a model as the screen lists them) takes
+   *  `to` instead, at its own level, in one write. Without `from` it only lists the models slots set; without `apply` it only
+   *  answers what it would change */
+  | { type: 'models-replace'; from?: { agent: string; model: string }; to?: { agent: string; model: string; effort?: string }; apply?: boolean }
   /** Settings → Models → Available models: each CLI's models with which are available, and what "Move blocked models here" would do (read only) */
   | { type: 'models-available' }
   /** "Move blocked models here": the models with a `=0` entry in models.maxAtOnce (this machine's or Everywhere's) become

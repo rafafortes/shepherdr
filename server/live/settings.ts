@@ -13,7 +13,7 @@ import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
-import type { SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
+import type { ChainOp, SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import { accountOf, accounts, baseKind, onAccountsReload } from './cli-accounts.ts'
 import { type ByModel, byModel, CONTEXT_FILES, type ContextFiles, formatByModel, parseContextFilesByModel, parseHostRulesByModel } from './context-by-model.ts'
@@ -186,6 +186,8 @@ export const chainPairs = (c: Chain) => chainNames(c).map((name) => ({ name, ...
 /** a role's pairs as the Settings matrix has them: its primary first, then its backups, Backup 1 first */
 export const rolePairs = (c: Chain) => [{ name: c as PairName, ...PAIRS[c] }, ...chainPairs(c)]
 const chainKeys = (c: Chain) => chainNames(c).map((n) => PAIRS[n].cli)
+/** every key of a role's chain, Primary first: each position's CLI, model and effort */
+export const roleKeys = (c: Chain): string[] => rolePairs(c).flatMap((p) => [p.cli, p.model, p.effort])
 /** the backup reviewers' CLI keys: off, or one of the CLIs Shepherdr runs headless */
 const REVIEWER_BACKUP_KEYS = chainKeys('reviewer')
 /** the advisor's CLI keys, its backups' too: off (no advisor), or one of the CLIs Shepherdr runs headless */
@@ -1226,6 +1228,20 @@ export class Settings {
     return rolePairs(role).map((p) => ({ cli: this.readAt(p.cli, l).value, model: this.readAt(p.model, l).value, effort: this.readAt(p.effort, l).value }))
   }
 
+  /** one chain op (the `model-chain` action's): a move, an insert, a remove or a reset, at this level */
+  chainOp(role: Chain, op: ChainOp, l: Level): { ok: boolean; error?: string } {
+    switch (op.op) {
+      case 'move':
+        return this.moveChain(role, op.from, op.to, l)
+      case 'insert':
+        return this.insertChain(role, op.at, op.cli, l)
+      case 'remove':
+        return this.removeChain(role, op.at, l)
+      case 'reset':
+        return this.resetChain(role, l)
+    }
+  }
+
   /** move one whole entry to another position, writing the chain only at this level and all of it in one save */
   moveChain(role: Chain, from: number, to: number, l: Level): { ok: boolean; error?: string } {
     return this.writeChain(
@@ -1257,7 +1273,56 @@ export class Settings {
     )
   }
 
-  /** the one writer behind a move and an insert: the trial checks every CLI, model and effort before any key changes */
+  /** remove one entry, and compact the chain: the later ones move up, so no off entry is left between them (the off ones go
+   *  to the end). A chain needs its Primary (the advisor's may be off, which is no advisor); an entry that is off is no entry */
+  removeChain(role: Chain, at: number, l: Level): { ok: boolean; error?: string } {
+    return this.writeChain(
+      role,
+      (entries) => {
+        if (!Number.isInteger(at) || at < 0 || at >= entries.length) return { ok: false, error: 'Choose a position in this chain.' }
+        if (!kindOf(entries[at].cli)) return { ok: false, error: 'That position has no entry to remove.' }
+        const on = entries.filter((x, i) => i !== at && !!kindOf(x.cli))
+        if (!on.length && role !== 'advisor') return { ok: false, error: 'The Primary is the only entry: change its agent instead, a chain needs one.' }
+        return { ok: true, entries: [...on, ...entries.slice(on.length).map(() => ({ cli: 'off', model: 'default', effort: 'default' }))] }
+      },
+      l,
+    )
+  }
+
+  /** the whole chain of a role at this level back to what the level above gives: every key of it that this level sets is
+   *  removed, in one save (nothing to remove is a write of nothing) */
+  resetChain(role: Chain, l: Level): { ok: boolean; error?: string } {
+    if (!CHAINS.includes(role)) return { ok: false, error: 'No such model chain.' }
+    const moves = roleKeys(role)
+      .filter((key) => this.pick(key, l).from === kindOfLevel(l))
+      .map((key) => ({ key, value: null, level: l }))
+    return moves.length ? this.setMany(moves) : { ok: true }
+  }
+
+  /** the writes that make `entries` a role's chain at a level: every position's CLI, model and effort */
+  chainWrites(role: Chain, entries: { cli: string; model: string; effort: string }[], l: Level): { key: string; value: string; level: Level }[] {
+    return rolePairs(role).flatMap((p, i) => this.pairWrites(p, entries[i], l))
+  }
+
+  /** the writes that make one slot read `entry` at a level: its CLI, model and effort, or only those named in `only` */
+  pairWrites(
+    p: { cli: string; model: string; effort: string },
+    entry: { cli: string; model: string; effort: string },
+    l: Level,
+    only?: Set<'cli' | 'model' | 'effort'>,
+  ): { key: string; value: string; level: Level }[] {
+    // Coordinator → Backup 1 still follows the tasks' pair while its value is plain default. A moved or inserted
+    // entry that means this CLI's own default must say so explicitly, or the slot would silently change its model.
+    const own = (what: 'model' | 'effort') => (p.cli === PAIRS.coordinatorBackup.cli && entry[what].trim().toLowerCase() === 'default' ? OWN_DEFAULT : entry[what])
+    const all = [
+      { what: 'cli' as const, key: p.cli, value: entry.cli },
+      { what: 'model' as const, key: p.model, value: own('model') },
+      { what: 'effort' as const, key: p.effort, value: own('effort') },
+    ]
+    return all.filter((x) => !only || only.has(x.what)).map(({ key, value }) => ({ key, value, level: l }))
+  }
+
+  /** the one writer behind a move, an insert and a remove: the trial checks every CLI, model and effort before any key changes */
   private writeChain(
     role: Chain,
     change: (entries: { cli: string; model: string; effort: string }[]) => { ok: true; entries: { cli: string; model: string; effort: string }[] } | { ok: false; error: string },
@@ -1266,19 +1331,7 @@ export class Settings {
     if (!CHAINS.includes(role)) return { ok: false, error: 'No such model chain.' }
     const next = change(this.chainAt(role, l))
     if (!next.ok) return next
-    return this.setMany(
-      rolePairs(role).flatMap((p, i) => {
-        const entry = next.entries[i]
-        // Coordinator → Backup 1 still follows the tasks' pair while its value is plain default. A moved or inserted
-        // entry that means this CLI's own default must say so explicitly, or the slot would silently change its model.
-        const own = (what: 'model' | 'effort') => (p.cli === PAIRS.coordinatorBackup.cli && entry[what].trim().toLowerCase() === 'default' ? OWN_DEFAULT : entry[what])
-        return [
-          { key: p.cli, value: entry.cli, level: l },
-          { key: p.model, value: own('model'), level: l },
-          { key: p.effort, value: own('effort'), level: l },
-        ]
-      }),
-    )
+    return this.setMany(this.chainWrites(role, next.entries, l))
   }
 
   /** the picks a role's model rows lead with: this machine's, or none for a world of its own (the demo's) */
