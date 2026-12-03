@@ -209,6 +209,47 @@ describe('a change of a list sets a held task going', () => {
   })
 })
 
+describe('a CLI whose list is none offers no model, for the paths of source.ts too', () => {
+  const NONE_WORDS = 'on a CLI that offers no model'
+  test("a coordinator's first start goes to its backup, and with no backup it is refused with the CLI named, never waiting", async () => {
+    expect(src.settings.set('pi.models', 'none', 'machine').ok).toBe(true)
+    const { id } = await space('none-first')
+    await startCoordinator(id)
+    expect(starts.at(-1)).toMatchObject({ key: id, kind: 'codex' })
+    expect(cards(id).some((c) => c.startsWith('Started on Codex') && c.endsWith(': pi offers no model (its available models list is none)'))).toBe(true)
+    // no backup left (an earlier test of this file may have set a second one)
+    src.settings.set('coordinator.fallback', 'off', 'all')
+    src.settings.set('coordinator.fallback2', 'off', 'all')
+    const { id: alone } = await space('none-alone')
+    const err = await (src as unknown as { coordinator(id: string): Promise<unknown> }).coordinator(alone).catch((e: Error) => e)
+    expect((err as Error).message).toMatch(new RegExp(`^Not started: every model it may use is ${NONE_WORDS}: change its agent or the available models in Settings → Models\\.`))
+    expect(starts.some((x) => x.key === alone)).toBe(false)
+    expect((src as unknown as { capWaits: Map<string, unknown> }).capWaits.has(alone)).toBe(false)
+  })
+
+  test('a task held because its CLI offers no model is named so in the Queue, apart from one held by a model its list leaves out', async () => {
+    src.settings.set('task.fallback', 'off', 'all')
+    const dir = tmp('caps-none-held')
+    execSync(REPO, { cwd: dir, shell: '/bin/sh' })
+    const p = await src.places.add(dir, 'none-held')
+    const queue = async () =>
+      ((await src.act({ type: 'queue-view' })) as { waiting: { groups: { id: string; title: string; tasks: { id: string }[] }[] } }).waiting.groups.find((g) => g.id === 'blocked')
+    // a model its list leaves out: the words it always had
+    leave()
+    const left = src.engine.add({ project: p.name, title: 'N1', desc: 'Add N1.txt.', by: 'test', agent: { kind: 'pi', model: LEFT } })
+    expect(left.held?.why).toBe('blocked')
+    expect((await queue())?.title).toBe('Every model not on the available list')
+    // the CLI itself offers none: the task of its own default is held for that
+    expect(src.settings.set('pi.models', 'none', 'machine').ok).toBe(true)
+    const own = src.engine.add({ project: p.name, title: 'N2', desc: 'Add N2.txt.', by: 'test', agent: { kind: 'pi' } })
+    expect(own.held?.why).toBe('blocked')
+    expect(src.engine.holdLine(own)).toBe(`Blocked: every model it may use is ${NONE_WORDS}`)
+    // every held task now waits for the CLI (the first one too: its model is on a CLI that offers none)
+    expect((await queue())?.title).toBe('Every model on a CLI that offers no model')
+    expect((await queue())?.tasks.map((x) => x.id).sort()).toEqual([left.id, own.id].sort())
+  })
+})
+
 describe('the advisor whose every model is off the list is not asked', () => {
   test('nothing runs, and the card says it cannot run, naming the list', async () => {
     const dir = tmp('caps-unavailable-advisor')
