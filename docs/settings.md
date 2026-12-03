@@ -1227,6 +1227,12 @@ the question about the tasks already created never comes up for it (`shepherdr s
   the advisor's (`from="The advisor"`), with a card in the chat (what it answered and why) and an alert. A task's plain
   question in words (its last words ask you something, and nothing else holds it) gets an answer in words the same
   way. A plan is never sent by itself: it only ever gets a suggestion.
+- **When its asker has moved on.** A question whose asker has moved on is left to you, with no run and a card that says
+  so; it is checked before the run and again at the moment of sending, which may be minutes later. A turn alone is no
+  sign of it: a coordinator is woken all day by Shepherdr's own news (a task's card, a merge, a heartbeat) while its
+  card still waits on you, and such a turn changes nothing. The asker has moved on when you or another agent wrote to
+  it after the question (what closes a card), when it said more after plain words (they were its last), or when it
+  asked something newer in a turn that began after the question (cards asked together are all still open).
 - **What it never decides.** A permission, a terminal's own screen, a provider's cut-off, a start that went wrong or a
   login are never its to answer, and it leaves to you — a card says so, and the question keeps waiting — anything it
   is not sure of, and anything that would decide a permission, deleting or losing work, force-pushing, changing

@@ -1491,8 +1491,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         // a task's plain question: its last words ask something, and nothing else holds it (a cut-off, a start, a login)
         if (!t || t.trouble || this.retries.get(n.chat)?.over || this.agents.status(n.chat) === 'blocked') continue
         const last = this.chats.lastReply(n.chat)
-        // its last words, as the space's needs-you card shows them (alerts.ts lastReply): the same id either side
-        const said = this.chats.chat(n.chat).messages.findLast((m) => m.who === 'agent' && m.text && !m.card)
+        const said = this.lastWords(n.chat)
         if (!last || !said || !askOf(last)) continue
         q = { kind: 'words', title: last.slice(-3000) }
         qid = `words:${said.id}`
@@ -1517,6 +1516,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     }
   }
 
+  /** a chat's agent's last words, as the space's needs-you card shows them (alerts.ts lastReply): the same id either side */
+  private lastWords(chat: string) {
+    return this.chats.chat(chat).messages.findLast((m) => m.who === 'agent' && m.text && !m.card)
+  }
+
   /** when a question was asked: a card Needs you reads, or the agent's plain words by their id */
   private askedAt(chat: string, qid: string): number | undefined {
     const card = this.chats.openCardsQuick(chat).find((m) => m.question.id === qid)
@@ -1524,13 +1528,21 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   }
 
   /**
-   * A question whose asker has had a turn since asking it is not this advisor's to answer: a turn can begin with hidden
-   * news while the question really is still open, so it goes to the human instead. Checked before the run starts (no
-   * lease or quota spent on a stale question) as well as at the moment of sending, since a run may take eight minutes.
+   * Has its asker moved on from a question? A turn is no sign of it: a coordinator is woken all day by Shepherdr's own
+   * news (a task's card, a merge, a heartbeat) while its card still waits on you, and the news says so. It has when
+   * something real came after the question: you or another agent wrote to it (what closes a card), it said more after
+   * plain words (they are no longer its last), or in a turn that began after the question it asked another one (cards
+   * asked together, in one turn, are all still open). Such a question goes to the human, not to an answer that would
+   * arrive in a later context (SHE-201). Checked before the run starts (no lease or quota spent on a stale question) as
+   * well as at the moment of sending, since a run may take eight minutes.
    */
   private askMovedOn(chat: string, qid: string): string | undefined {
     const at = this.askedAt(chat, qid)
-    return at !== undefined && this.chats.turnStartedSince(chat, at) ? 'its asker has had a turn since it asked' : undefined
+    if (at === undefined) return undefined
+    if (this.chats.closedSince(chat, at)) return 'its asker was written to since it asked'
+    if (qid.startsWith('words:')) return this.lastWords(chat)?.id === qid.slice(6) ? undefined : 'its asker said more since it asked'
+    const turn = this.chats.turnStartedAfter(chat, at)
+    return turn !== undefined && this.advisable(chat, true).some((y) => y.qid !== qid && y.need.at >= turn) ? 'its asker asked something newer since it asked' : undefined
   }
 
   /** a question the advisor does not take: the human still has it, and the card says why */

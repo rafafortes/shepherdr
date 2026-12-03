@@ -1036,10 +1036,20 @@ export class Chats {
     return (this.events.get(key) ?? []).some((e) => e.kind === 'turn-end' && e.at > at)
   }
 
-  /** its log shows a turn that began after this time: since asking, its agent has been woken once more */
-  turnStartedSince(key: string, at: number): boolean {
+  /** when its first turn after this time began, if one did: since asking, its agent was woken again (by your words, another
+   *  agent's, Shepherdr's own news, an automation or its background work: the turn alone does not say which) */
+  turnStartedAfter(key: string, at: number): number | undefined {
     this.pull(key)
-    return (this.events.get(key) ?? []).some((e) => e.kind === 'turn-start' && e.at > at)
+    let first: number | undefined
+    for (const e of this.events.get(key) ?? []) if (e.kind === 'turn-start' && e.at > at && (first === undefined || e.at < first)) first = e.at
+    return first
+  }
+
+  /** what closes a card reached it after this time: your words (their notes on a page too), a message from another agent
+   *  or an answer sent from a screen. Never Shepherdr's own news, which wakes the agent and leaves what it asked open. */
+  closedSince(key: string, at: number): boolean {
+    this.pull(key)
+    return this.lastClose(key) > at
   }
 
   /** its log shows a turn since this time: a start became an agent at work, whatever its screen says */

@@ -15,10 +15,17 @@ const { LiveSource } = await import('../server/live/source.ts')
 const { placeId } = await import('../server/live/places.ts')
 const { adviceArgs, advisorPrompt, parseAdvice, runAdvisor } = await import('../server/live/advisor.ts')
 const { keyOf } = await import('../server/live/models-summary.ts')
+const { readerFor } = await import('../server/live/readers/index.ts')
+const { hidden, stripHidden } = await import('../server/live/agents.ts')
+const { fromAgentLine } = await import('../server/live/chatlines.ts')
 const { providerOfKey: providerOf } = await import('../shared/model-caps.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
+// one space that stays, so that a test taking its own away never leaves the list empty (the store keeps a copy of an empty one)
+const anchor = tmp('advisor-anchor')
+execSync(`git init -q -b main ${anchor}`)
+await src.places.add(anchor, 'adv-anchor')
 /** the session-only deny rules that keep agy's bypass from freeing worktree writes, URL and MCP tools (SHE-202) */
 const REVIEW_SETTINGS = '{"permissions":{"deny":["write_file(.)","read_url(*)","execute_url(*)","download_url(*)","mcp(*)"]}}'
 const REPO = 'git init -q -b main && git config user.email t@t && git config user.name T && echo hi > README.md && git add -A && git commit -qm init'
@@ -78,13 +85,19 @@ async function world(name: string) {
   src.agents.records[key] = { key, name: id, kind: 'pi', cwd: dir, workspace: p.name, logs: [], started: Date.now() } as never
   const done = () => {
     for (const k of ['advisor.agent', 'advisor.model', 'advisor.fallback', 'advisor.after']) src.settings.set(k, null, { space: p.name })
+    // the world goes: every look at the needs walks every task and space still there, so a long file slows down with each one left
+    src.engine.tasks.splice(
+      src.engine.tasks.findIndex((t) => t.id === id),
+      1,
+    )
+    src.places.remove(p.name)
   }
   return { p, id, key, dir, coord: placeId.space(p.name), done }
 }
 
 /** a choice card the agent asked (shepherdr ask), or a plan it waits on */
-function card(key: string, id: string, title: string, labels: string[], kind: 'Form' | 'Plan' = 'Form') {
-  src.chats.post(key, { id, question: { id, title, kind, choices: labels.map((label) => ({ label })), to: key } } as never)
+function card(key: string, id: string, title: string, labels: string[], kind: 'Form' | 'Plan' = 'Form', at?: number) {
+  src.chats.post(key, { id, ...(at !== undefined ? { at } : {}), question: { id, title, kind, choices: labels.map((label) => ({ label })), to: key } } as never)
 }
 
 /** what one chat's agent was sent (its coordinator also hears the news of its tasks) */
@@ -509,22 +522,36 @@ describe('by itself, once a question waited', () => {
   })
 })
 
-describe('a question settled while the advisor reads (SHE-201)', () => {
-  const ASKERS = ['claude', 'codex', 'pi', 'opencode', 'agy']
-  /** hold a run open, change the question under it, then let it answer: the check must be made now, not at run start */
-  async function held(w: Awaited<ReturnType<typeof world>>, qid: string, settle: () => void) {
-    let finish: ((r: { ok: boolean; out: string }) => void) | undefined
-    src.runAdvisor = (async () =>
-      new Promise((resolve) => {
-        finish = resolve
-      })) as never
-    const p = src.advise(w.key, qid)
-    settle()
-    if (!finish) throw new Error('the advisor never started its run')
-    finish(json({ decide: 'advisor', choice: 1, why: 'A fits.', sure: true }))
-    expect(await p).toEqual({ ok: true })
-  }
+const ASKERS = ['claude', 'codex', 'pi', 'opencode', 'agy']
+const events = () => (src.chats as unknown as { events: Map<string, unknown[]> }).events
+/** the id a plain question is asked by, `words:<id>`: that of the agent's last words in the chat */
+const wordsId = (key: string) => {
+  const said = src.chats.chat(key).messages.findLast((m) => m.who === 'agent' && m.text)
+  if (!said) throw new Error('the agent has said nothing yet')
+  return said.id
+}
+const reader = (kind: string) => {
+  const r = readerFor(kind)
+  if (!r) throw new Error(`no log reader for ${kind}`)
+  return r
+}
+type World = Awaited<ReturnType<typeof world>>
 
+/** hold a run open, change the question under it, then let it answer: the check must be made now, not at run start */
+async function held(w: World, qid: string, settle: () => void, o: { chat?: string; answer?: object } = {}) {
+  let finish: ((r: { ok: boolean; out: string }) => void) | undefined
+  src.runAdvisor = (async () =>
+    new Promise((resolve) => {
+      finish = resolve
+    })) as never
+  const p = src.advise(o.chat ?? w.key, qid)
+  settle()
+  if (!finish) throw new Error('the advisor never started its run')
+  finish(json(o.answer ?? { decide: 'advisor', choice: 1, why: 'A fits.', sure: true }))
+  expect(await p).toEqual({ ok: true })
+}
+
+describe('a question settled while the advisor reads (SHE-201)', () => {
   test('a card the coordinator settled is not answered, and the record says why', async () => {
     const w = await world('adv-settled-card')
     try {
@@ -541,36 +568,64 @@ describe('a question settled while the advisor reads (SHE-201)', () => {
     }
   })
 
-  test('a turn the asker had since it asked leaves the card to the human, with no run spent', async () => {
+  test('a newer card its asker posted in a turn since it asked leaves the older one to the human, with no run spent', async () => {
     const w = await world('adv-settled-turn')
     try {
-      card(w.key, 'ask:set2', 'Which store?', ['SQLite', 'Postgres'])
-      const ev = (src.chats as unknown as { events: Map<string, unknown[]> }).events
-      ev.set(w.key, [...(ev.get(w.key) ?? []), { kind: 'turn-start', id: 'start-after', at: Date.now() + 1000 }])
+      const t0 = Date.now()
+      card(w.key, 'ask:set2', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+      // a turn began after it, and in that turn the asker asked again
+      events().set(w.key, [{ kind: 'turn-start', id: 'start-after', at: t0 + 1000 }])
+      card(w.key, 'ask:set2b', 'Which store, given the billing service?', ['SQLite', 'Postgres'], 'Form', t0 + 1500)
       expect(await src.advise(w.key, 'ask:set2')).toEqual({ ok: true })
       expect(runs).toEqual([])
       expect(to(w.key)).toEqual([])
-      // a later turn may be only hidden news: the question still waits, so it is left to the human, not closed for good
-      expect(src.advices.get(w.key, 'ask:set2')).toMatchObject({ state: 'human', advice: { human: 'its asker has had a turn since it asked' } })
-      expect(cards(w.key).at(-1)).toContain('The advisor leaves this to you: its asker has had a turn since it asked')
+      // the question still waits, so it is left to the human, not closed for good
+      expect(src.advices.get(w.key, 'ask:set2')).toMatchObject({ state: 'human', advice: { human: 'its asker asked something newer since it asked' } })
+      expect(cards(w.key).at(-1)).toContain('The advisor leaves this to you: its asker asked something newer since it asked')
       // the card itself stands: the human can still answer it, and Needs you still shows it
-      expect(src.chats.openCard(w.key)).toBe('ask')
       expect(src.snapshot().needs.some((n) => n.chat === w.key && n.question?.id === 'ask:set2')).toBe(true)
+      // the newer one is the question it waits on now: that one is the advisor's
+      replies = [json({ decide: 'advisor', choice: 2, why: 'Billing runs Postgres.', sure: true })]
+      expect(await src.advise(w.key, 'ask:set2b')).toEqual({ ok: true })
+      expect(runs).toHaveLength(1)
+      expect(src.advices.get(w.key, 'ask:set2b')).toMatchObject({ state: 'sent' })
     } finally {
       w.done()
     }
   })
 
-  test('a plain question whose asker had a later turn is left to the human too', async () => {
+  test("a coordinator's older card, with a newer one asked in a later turn, is left to the human; the newer one is the advisor's", async () => {
+    const w = await world('adv-settled-coord')
+    try {
+      const t0 = Date.now()
+      card(w.coord, 'ask:c1', 'Queue the audit now or tonight?', ['Now', 'Tonight'], 'Form', t0)
+      events().set(w.coord, [{ kind: 'turn-start', id: 'start-after', at: t0 + 1000 }])
+      card(w.coord, 'ask:c2', 'Queue the audit now, tonight or never?', ['Now', 'Tonight', 'Never'], 'Form', t0 + 1500)
+      expect(await src.advise(w.coord, 'ask:c1')).toEqual({ ok: true })
+      expect(runs).toEqual([])
+      expect(src.advices.get(w.coord, 'ask:c1')).toMatchObject({ state: 'human', advice: { human: 'its asker asked something newer since it asked' } })
+      replies = [json({ decide: 'advisor', choice: 2, why: 'The machine is loaded now.', sure: true })]
+      expect(await src.advise(w.coord, 'ask:c2')).toEqual({ ok: true })
+      expect(runs).toHaveLength(1)
+      expect(to(w.coord).filter((t) => t.includes('from="The advisor"') && t.includes('Tonight'))).toHaveLength(1)
+    } finally {
+      w.done()
+    }
+  })
+
+  test('a plain question the human wrote to since is left to the human too', async () => {
     const w = await world('adv-settled-words')
     try {
-      const ev = (src.chats as unknown as { events: Map<string, unknown[]> }).events
-      ev.set(w.key, [...(ev.get(w.key) ?? []), { kind: 'agent', id: 'w9', at: Date.now(), text: 'Which port should it use?' }])
-      ev.set(w.key, [...(ev.get(w.key) ?? []), { kind: 'turn-start', id: 'start-after', at: Date.now() + 1000 }])
+      const t0 = Date.now()
+      events().set(w.key, [
+        { kind: 'agent', id: 'w9', at: t0, text: 'Which port should it use?' },
+        { kind: 'turn-start', id: 'start-after', at: t0 + 1000 },
+        { kind: 'user', id: 'u9', at: t0 + 1000, text: 'Use 8080.' },
+      ])
       expect(await src.advise(w.key, 'words:w9')).toEqual({ ok: true })
       expect(runs).toEqual([])
       expect(to(w.key)).toEqual([])
-      expect(src.advices.get(w.key, 'words:w9')).toMatchObject({ state: 'human', advice: { human: 'its asker has had a turn since it asked' } })
+      expect(src.advices.get(w.key, 'words:w9')).toMatchObject({ state: 'human', advice: { human: 'its asker was written to since it asked' } })
     } finally {
       w.done()
     }
@@ -595,6 +650,351 @@ describe('a question settled while the advisor reads (SHE-201)', () => {
       }
     })
   }
+})
+
+// What a CLI writes down for each kind of message that can reach an agent after it asked: the human's words, another agent's
+// relay, Shepherdr's own news and heartbeat (hidden text it types into the agent, which every CLI logs as an ordinary user
+// message) and the agent's reply (which ends its turn). Each CLI's lines are in its exact format and are read back through its own reader, so
+// the advisor's checks see what they see in a live log.
+type Who = 'user' | 'peer' | 'news' | 'wake' | 'agent'
+const iso = (at: number) => new Date(at).toISOString()
+const LINES: Record<string, (who: Who, text: string, at: number, id: string) => object[]> = {
+  claude: (who, text, at, id) => [
+    who === 'agent'
+      ? {
+          type: 'assistant',
+          uuid: id,
+          timestamp: iso(at),
+          isSidechain: false,
+          message: { id, role: 'assistant', model: 'claude-opus-5-5', content: [{ type: 'text', text }], stop_reason: 'end_turn', usage: { input_tokens: 1, output_tokens: 1 } },
+        }
+      : { type: 'user', uuid: id, timestamp: iso(at), isSidechain: false, message: { role: 'user', content: text }, ...(who === 'peer' ? { origin: { kind: 'peer' } } : {}) },
+  ],
+  codex: (who, text, at, id) => {
+    const message = (role: string, content: object[], kinds?: string[]) => ({
+      timestamp: iso(at),
+      type: 'response_item',
+      payload: { type: 'message', id, role, content, internal_chat_message_metadata_passthrough: { turn_id: id, ...(kinds ? { content_item_kinds: kinds } : {}) } },
+    })
+    return who === 'agent'
+      ? [message('assistant', [{ type: 'output_text', text }]), { timestamp: iso(at), type: 'event_msg', payload: { type: 'task_complete', turn_id: id } }]
+      : [{ timestamp: iso(at), type: 'event_msg', payload: { type: 'task_started', turn_id: id } }, message('user', [{ type: 'input_text', text }], ['user.text'])]
+  },
+  pi: (who, text, at, id) => [
+    {
+      type: 'message',
+      id,
+      parentId: null,
+      timestamp: iso(at),
+      message:
+        who === 'agent' ? { role: 'assistant', content: [{ type: 'text', text }], usage: {}, stopReason: 'stop', timestamp: at } : { role: 'user', content: [{ type: 'text', text }], timestamp: at },
+    },
+  ],
+  opencode: (who, text, at, id) => [
+    who === 'agent'
+      ? { id, type: 'assistant', seq: 1, time: at, data: { time: { created: at, completed: at }, content: [{ type: 'text', text }], finish: 'stop' } }
+      : { id, type: 'user', seq: 1, time: at, data: { time: { created: at }, text } },
+  ],
+  agy: (who, text, at, id) => [{ idx: Number(id), at, kind: who === 'agent' ? 'agent' : 'user', text }],
+}
+
+/** one chat's log in one CLI's format: each call writes one message at a time, read through the CLI's reader into the chat's events */
+function log(kind: string, key: string) {
+  const read = reader(kind)
+  const file = `/logs/advisor-${kind}-${key.replace(/\W/g, '-')}.jsonl`
+  let n = 1000
+  return (who: Who, text: string, at: number) => {
+    const id = String(++n)
+    const wrote =
+      who === 'news'
+        ? hidden(text, 'news', { task: 'POL-5', event: 'ready' })
+        : who === 'wake'
+          ? hidden(text, 'heartbeat', { reason: 'run now' })
+          : who === 'peer'
+            ? fromAgentLine({ name: 'POL-9 coordinator' }, text)
+            : text
+    const got = read.parse(
+      LINES[kind](who === 'news' || who === 'wake' ? 'user' : who, wrote, at, id).map((o, i) => ({ text: JSON.stringify(o), offset: n * 10 + i })),
+      file,
+    )
+    events().set(key, [...(events().get(key) ?? []), ...got])
+    return got
+  }
+}
+
+/** the asker's own turn (the brief, then a reply that asks: it hosts a card posted just before it) and Shepherdr's news after
+ *  it, each line starting a turn that the agent answers with the words in `replies` (none yet where one is undefined) */
+function asked(kind: string, key: string, t0: number, question: string, replies: (string | undefined)[]) {
+  const say = log(kind, key)
+  say('user', 'Pick a store for the outbox.', t0 - 2000)
+  say('agent', question, t0 + 500)
+  replies.forEach((r, i) => {
+    say('news', 'A task of this space is ready for review.', t0 + 1000 + i * 2000)
+    if (r !== undefined) say('agent', r, t0 + 2000 + i * 2000)
+  })
+  return say
+}
+
+describe('Shepherdr’s own news is no move-on: its asker still waits on the question', () => {
+  const SEE_CARD = 'I need a decision before I go on: see the card.'
+  const STILL = ['Noted: it still waits on your answer to my card.', 'Merged, thanks: it still waits on your answer to my card.']
+  // news turns that said nothing yet: plain words are the agent's last words only while nothing of its own follows them
+  const NOTHING = [undefined, undefined]
+  const PORT = 'The tests pass. Which port should the dev server use, 8080 or 3000?'
+  const advised = () => alerts.filter((a) => a.title.startsWith('The advisor answered'))
+  const said = (key: string, text: string) => to(key).filter((t) => t.includes('from="The advisor"') && t.includes(text))
+  const advisor = json({ decide: 'advisor', choice: 1, why: 'It fits.', sure: true })
+
+  for (const kind of ASKERS) {
+    test(`${kind}: its log tells Shepherdr's news, which starts a turn and closes nothing, from the human's words and a relay, which close a card`, async () => {
+      const w = await world(`adv-kinds-${kind}`)
+      try {
+        const t0 = Date.now()
+        const say = log(kind, w.key)
+        say('user', 'Pick a store for the outbox.', t0 - 2000)
+        say('agent', 'Which store should it be?', t0)
+        // Shepherdr's news and its heartbeat are user lines like any other, and each begins a turn; the words in them are all its own
+        for (const [who, at] of [
+          ['news', t0 + 1000],
+          ['wake', t0 + 3000],
+        ] as const) {
+          const read = say(who, 'A task of this space is ready for review.', at)
+          expect(read.filter((e) => e.kind === 'turn-start')).toHaveLength(1)
+          expect(read.filter((e) => e.kind === 'user').map((e) => (e.kind === 'user' ? stripHidden(e.text) : 'not a user line'))).toEqual([''])
+          say('agent', 'Noted.', at + 1000)
+        }
+        expect(src.chats.turnStartedAfter(w.key, t0)).toBe(t0 + 1000)
+        expect(src.chats.turnStartedAfter(w.key, t0 + 1500)).toBe(t0 + 3000)
+        expect(src.chats.closedSince(w.key, t0)).toBe(false)
+        // the human's words close what it asked
+        say('user', 'SQLite, please.', t0 + 5000)
+        expect(src.chats.closedSince(w.key, t0)).toBe(true)
+        expect(src.chats.closedSince(w.key, t0 + 5000)).toBe(false)
+        // so does a relay from another agent: Claude Code logs it as an event of its own, the others as a line with an envelope
+        const relay = say('peer', 'The proxy expects 8080.', t0 + 7000)
+        expect(relay.some((e) => e.kind === 'peer')).toBe(kind === 'claude')
+        expect(src.chats.closedSince(w.key, t0 + 6000)).toBe(true)
+      } finally {
+        w.done()
+      }
+    })
+
+    test(`${kind}: after its news turns a task's card and a coordinator's card go to the advisor by themselves`, async () => {
+      const w = await world(`adv-news-auto-${kind}`)
+      try {
+        const record = src.agents.records[w.key]
+        if (!record) throw new Error('the asker has no agent record')
+        record.kind = kind
+        const t0 = Date.now()
+        card(w.key, 'ask:a1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+        card(w.coord, 'ask:a2', 'Queue the audit now or tonight?', ['Now', 'Tonight'], 'Form', t0)
+        // two turns Shepherdr's own news started (a task's card, a merge) since each card was asked
+        for (const key of [w.key, w.coord]) asked(kind, key, t0, SEE_CARD, STILL)
+        replies = [advisor, advisor]
+        // one at a time, oldest first
+        await src.watchAdvice(t0 + 3 * 60_000)
+        await src.watchAdvice(t0 + 3 * 60_000)
+        expect(runs).toHaveLength(2)
+        expect(said(w.key, 'SQLite')).toHaveLength(1)
+        expect(said(w.coord, 'Now')).toHaveLength(1)
+        expect(src.advices.get(w.key, 'ask:a1')).toMatchObject({ state: 'sent', auto: true })
+        expect(src.advices.get(w.coord, 'ask:a2')).toMatchObject({ state: 'sent', auto: true })
+        expect(advised()).toHaveLength(2)
+      } finally {
+        w.done()
+      }
+    })
+
+    test(`${kind}: after its news turns Ask the advisor on a task's card and on a coordinator's card answers too`, async () => {
+      const w = await world(`adv-news-manual-${kind}`)
+      try {
+        const record = src.agents.records[w.key]
+        if (!record) throw new Error('the asker has no agent record')
+        record.kind = kind
+        const t0 = Date.now()
+        card(w.key, 'ask:m1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+        card(w.coord, 'ask:m2', 'Queue the audit now or tonight?', ['Now', 'Tonight'], 'Form', t0)
+        for (const key of [w.key, w.coord]) asked(kind, key, t0, SEE_CARD, STILL)
+        replies = [advisor, advisor]
+        expect(await src.act({ type: 'advise', chat: w.key, question: 'ask:m1' })).toEqual({ ok: true })
+        expect(await src.act({ type: 'advise', chat: w.coord, question: 'ask:m2' })).toEqual({ ok: true })
+        expect(runs).toHaveLength(2)
+        expect(said(w.key, 'SQLite')).toHaveLength(1)
+        expect(said(w.coord, 'Now')).toHaveLength(1)
+        // the human asked and is looking: no alert
+        expect(advised()).toEqual([])
+      } finally {
+        w.done()
+      }
+    })
+
+    test(`${kind}: a plain question with only news turns since it was asked is answered too`, async () => {
+      const w = await world(`adv-news-words-${kind}`)
+      try {
+        const record = src.agents.records[w.key]
+        if (!record) throw new Error('the asker has no agent record')
+        record.kind = kind
+        const t0 = Date.now()
+        asked(kind, w.key, t0, PORT, NOTHING)
+        replies = [json({ decide: 'advisor', reply: 'Use 8080.', why: 'The proxy expects it.', sure: true })]
+        await src.watchAdvice(t0 + 3 * 60_000)
+        expect(runs).toHaveLength(1)
+        expect(to(w.key)).toEqual([`The advisor, answering for ${src.user} (who left your question to it): Use 8080.`])
+      } finally {
+        w.done()
+      }
+    })
+
+    test(`${kind}: the human's words, a relay from another agent or a newer card after the question leave it to the human, with no run`, async () => {
+      // the human's words after plain words
+      const a = await world(`adv-moved-words-${kind}`)
+      try {
+        const t0 = Date.now()
+        const say = asked(kind, a.key, t0, PORT, NOTHING)
+        const id = wordsId(a.key)
+        say('user', 'Use 8080, and write it in the README.', t0 + 5000)
+        expect(await src.advise(a.key, `words:${id}`)).toEqual({ ok: true })
+        expect(runs).toEqual([])
+        expect(src.advices.get(a.key, `words:${id}`)).toMatchObject({ state: 'human', advice: { human: 'its asker was written to since it asked' } })
+      } finally {
+        a.done()
+      }
+      // a relay from another agent after plain words
+      const b = await world(`adv-moved-relay-${kind}`)
+      try {
+        const t0 = Date.now()
+        const say = asked(kind, b.key, t0, PORT, NOTHING)
+        const id = wordsId(b.key)
+        say('peer', 'The proxy expects 8080.', t0 + 5000)
+        expect(await src.advise(b.key, `words:${id}`)).toEqual({ ok: true })
+        expect(runs).toEqual([])
+        expect(src.advices.get(b.key, `words:${id}`)).toMatchObject({ state: 'human', advice: { human: 'its asker was written to since it asked' } })
+      } finally {
+        b.done()
+      }
+      // a newer card the asker posted in a turn after the first one
+      const c = await world(`adv-moved-card-${kind}`)
+      try {
+        const t0 = Date.now()
+        card(c.key, 'ask:v1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+        const say = asked(kind, c.key, t0, SEE_CARD, ['Noted: it still waits on your answer to my card.'])
+        say('news', 'A task of this space was merged.', t0 + 3000)
+        card(c.key, 'ask:v2', 'Which store, given the billing service?', ['SQLite', 'Postgres'], 'Form', t0 + 3500)
+        say('agent', 'Asked again, with the billing service in mind: see the new card.', t0 + 4000)
+        expect(await src.advise(c.key, 'ask:v1')).toEqual({ ok: true })
+        expect(runs).toEqual([])
+        expect(src.advices.get(c.key, 'ask:v1')).toMatchObject({ state: 'human', advice: { human: 'its asker asked something newer since it asked' } })
+        // the human's own words close the card (the card-closing rule): the advisor is not offered it at all
+        say('user', 'Postgres.', t0 + 6000)
+        expect(await src.advise(c.key, 'ask:v2')).toEqual({ ok: false, error: 'This question no longer waits, or no advisor is set for its space.' })
+        expect(runs).toEqual([])
+      } finally {
+        c.done()
+      }
+    })
+
+    test(`${kind}: while the advisor reads, a news turn does not stop its answer, and the human's words do`, async () => {
+      // news during the run: the card is still the asker's question, and the answer goes in
+      const a = await world(`adv-during-news-${kind}`)
+      try {
+        const t0 = Date.now()
+        card(a.key, 'ask:d1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+        const say = asked(kind, a.key, t0, SEE_CARD, [])
+        await held(a, 'ask:d1', () => {
+          say('news', 'A task of this space is ready for review.', t0 + 1000)
+          say('agent', STILL[0], t0 + 2000)
+        })
+        expect(said(a.key, 'SQLite')).toHaveLength(1)
+        expect(src.advices.get(a.key, 'ask:d1')).toMatchObject({ state: 'sent' })
+      } finally {
+        a.done()
+      }
+      // the human's words during the run on a plain question: it is theirs, nothing is sent
+      const b = await world(`adv-during-words-${kind}`)
+      try {
+        const t0 = Date.now()
+        const say = asked(kind, b.key, t0, PORT, [])
+        const id = wordsId(b.key)
+        await held(b, `words:${id}`, () => say('user', 'Use 3000.', t0 + 1000), { answer: { decide: 'advisor', reply: 'Use 8080.', why: 'The proxy.', sure: true } })
+        expect(to(b.key)).toEqual([])
+        expect(src.advices.get(b.key, `words:${id}`)).toMatchObject({ state: 'human', advice: { human: 'its asker was written to since it asked' } })
+      } finally {
+        b.done()
+      }
+    })
+  }
+
+  test('a turn that only background work began is no move-on either', async () => {
+    const w = await world('adv-news-bare')
+    try {
+      const t0 = Date.now()
+      card(w.key, 'ask:b1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+      // Claude Code's notice of a finished background job wakes it with no words of anybody's: a turn and nothing else
+      const woke = reader('claude').parse(
+        [
+          {
+            text: JSON.stringify({
+              type: 'user',
+              uuid: 'bg1',
+              timestamp: iso(t0 + 1000),
+              isSidechain: false,
+              origin: { kind: 'task-notification' },
+              message: { role: 'user', content: '<task-notification>\n<task-id>abc</task-id>\n</task-notification>' },
+            }),
+            offset: 0,
+          },
+        ],
+        '/logs/advisor-claude-bg.jsonl',
+      )
+      expect(woke.map((e) => e.kind)).toContain('turn-start')
+      expect(woke.map((e) => e.kind)).not.toContain('user')
+      events().set(w.key, woke)
+      replies = [advisor]
+      expect(await src.advise(w.key, 'ask:b1')).toEqual({ ok: true })
+      expect(runs).toHaveLength(1)
+      expect(said(w.key, 'SQLite')).toHaveLength(1)
+    } finally {
+      w.done()
+    }
+  })
+
+  test('while the advisor reads, the asker saying more after plain words, or asking again, leaves the question to the human', async () => {
+    const w = await world('adv-during-more')
+    try {
+      const t0 = Date.now()
+      events().set(w.key, [{ kind: 'agent', id: 'w1', at: t0, text: 'Which port should it use?' }])
+      await held(
+        w,
+        'words:w1',
+        () =>
+          events().set(w.key, [
+            ...(events().get(w.key) ?? []),
+            { kind: 'turn-start', id: 's1', at: t0 + 1000 },
+            { kind: 'agent', id: 'w2', at: t0 + 2000, text: 'Never mind: I found it in the config.' },
+          ]),
+        {
+          answer: { decide: 'advisor', reply: 'Use 8080.', why: 'The proxy.', sure: true },
+        },
+      )
+      expect(to(w.key)).toEqual([])
+      expect(src.advices.get(w.key, 'words:w1')).toMatchObject({ state: 'human', advice: { human: 'its asker said more since it asked' } })
+    } finally {
+      w.done()
+    }
+    const c = await world('adv-during-card')
+    try {
+      const t0 = Date.now()
+      card(c.key, 'ask:e1', 'Which store?', ['SQLite', 'Postgres'], 'Form', t0)
+      await held(c, 'ask:e1', () => {
+        events().set(c.key, [{ kind: 'turn-start', id: 's1', at: t0 + 1000 }])
+        card(c.key, 'ask:e2', 'Which store, given billing?', ['SQLite', 'Postgres'], 'Form', t0 + 1500)
+      })
+      expect(to(c.key)).toEqual([])
+      expect(src.advices.get(c.key, 'ask:e1')).toMatchObject({ state: 'human', advice: { human: 'its asker asked something newer since it asked' } })
+    } finally {
+      c.done()
+    }
+  })
 })
 
 describe('the advisor on the caps: a harness with room, a run held as a lease, and a question that waits', () => {
