@@ -3786,10 +3786,16 @@ export class Engine extends Emitter<Events> {
     if (hold && !allBlocked(hold)) return this.waitForRoom(t, hold)
     this.roomWaits.delete(t.id)
     if (hold) return this.startRefused(key, new Error(this.capRefusal('Not started', hold)))
-    // resume is refused only by a cap hold, looked at just above (a launch that throws is its own startFailed)
-    void this.resume(t.id).then(() => {
-      if (this.agents.status(key) !== 'gone') void this.agents.deliver(key)
-    })
+    // resume is refused only by a cap hold, which the two returns above have ruled out (a launch that throws is its own
+    // startFailed). The handler stays all the same: nothing in the server catches a rejection that gets away, and one
+    // would end it
+    void this.resume(t.id).then(
+      () => {
+        if (this.agents.status(key) !== 'gone') void this.agents.deliver(key)
+      },
+      // coverage-exempt: resume rejects only for a cap hold, and the blocked and the full cases returned above, with nothing awaited between
+      (e) => this.startRefused(key, e),
+    )
   }
 
   /**
