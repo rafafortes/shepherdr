@@ -297,6 +297,7 @@ describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
       patch = (r) => ({ ...r, rows: (r.rows as Record<string, unknown>[]).map((row) => (String(row.key) === 'codex/gpt-6-sol' ? { ...row, ratingsUp: 0, ratingsDown: 2 } : row)) })
       const s = await openRanking(page)
       const table = s.getByRole('table', { name: 'Model ranking' })
+      await rows(table).filter({ hasText: 'GPT-6-Sol' }).first().waitFor()
       const cells = await rows(table).filter({ hasText: 'GPT-6-Sol' }).locator('td').allTextContents()
       // down only: "-2", never " / -2"
       expect(cells).toContain('-2')
