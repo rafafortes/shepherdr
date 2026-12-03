@@ -6,8 +6,9 @@
 // functions below), and every 6 hours anyway; until then, or where a CLI can't tell, the table below holds. A level a
 // model lacks becomes the nearest it has (nearest), never an error at start.
 // pi lists every model of every provider it has a login for: where its settings name the models it cycles through
-// (enabledModels), the menus offer only those, and the rest stay usable by id (others). OpenCode's list is scoped the
-// same way by this machine's opencode.models (setOpencodeScope, set by settings.ts). Antigravity (agy) lists its models
+// (enabledModels), the menus offer only those, and the rest stay usable by id (others). Every CLI's list can be narrowed
+// the same way by this machine's `<cli>.models` (claude.models, codex.models, pi.models, opencode.models, agy.models;
+// setScope, set by settings.ts), on top of pi's own enabledModels. Antigravity (agy) lists its models
 // with the effort in each id (gemini-3.8-flash-low): they are grouped into their base model, whose efforts those are.
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -154,43 +155,113 @@ export function offers(provider: string): string[] {
   return ['pi', 'opencode'].filter((kind) => (rawOf(kind)?.models ?? []).some((m) => m.id.toLowerCase().startsWith(p)))
 }
 
+/** the chat CLIs whose models Shepherdr's own list can narrow (`<cli>.models`); Claude Code's extra accounts follow claude */
+export const SCOPED_CLIS = ['claude', 'codex', 'pi', 'opencode', 'agy'] as const
+/** the setting that narrows a CLI's models: claude.models, codex.models, pi.models, opencode.models, agy.models */
+export const scopeKeyOf = (kind: string) => `${baseKind(kind)}.models`
+/** every such setting's key */
+export const SCOPE_KEYS: string[] = SCOPED_CLIS.map(scopeKeyOf)
+
 /** what this CLI takes; nothing for a CLI Shepherdr passes no model or effort to */
 export function modelsOf(kind: string): CliModels | undefined {
   const base = baseKind(kind)
   const got = rawOf(base)
   if (!got) return undefined
-  // scoping runs a glob per pattern over every model, and one snapshot asks for these models thousands of times (each
-  // place's restart hint): kept while neither the list nor its patterns change
-  const patterns = base === 'pi' ? piEnabled() : base === 'opencode' ? opencodeScope : undefined
-  if (!patterns && base !== 'pi') return got
+  const outer = base === 'pi' ? piEnabled() : undefined
+  const mine = scopes[base]
+  if (!outer && !mine && base !== 'pi') return got
+  return scopeOf(base, got, outer, mine).out
+}
+
+/** one CLI's list as its patterns last scoped it, and what it was scoped from */
+interface Scoped {
+  from: CliModels
+  /** pi's own enabledModels, the outer scope */
+  outer?: string[]
+  /** Shepherdr's own `<cli>.models` */
+  mine?: string[]
+  /** what the menus offer, with the models left out kept in `others` */
+  out: CliModels
+  /** every model the list covers (the CLI's own, in its order; for pi, its enabled ones): what the available list picks among */
+  universe: Model[]
+  /** the ids (lowercase) Shepherdr's list leaves out: never the CLI's own older models, nor pi's outside its enabledModels */
+  excluded: Set<string>
+  /** the list has patterns and none keeps a model, so every model stays on offer */
+  unmatched: boolean
+}
+const scoped: Record<string, Scoped> = {}
+
+/** scoping runs a glob per pattern over every model, and one snapshot asks for these models thousands of times (each
+ *  place's restart hint): kept while neither the list nor its patterns change */
+function scopeOf(base: string, got: CliModels, outer: string[] | undefined, mine: string[] | undefined): Scoped {
   const s = scoped[base]
-  if (s?.from !== got || s.patterns !== patterns) scoped[base] = { from: got, patterns, out: base === 'pi' ? scopePi(withProvider(got), patterns) : scopeModels(got, patterns) }
-  return scoped[base].out
+  if (s?.from === got && s.outer === outer && s.mine === mine) return s
+  const built = buildScope(base, got, outer, mine)
+  scoped[base] = built
+  return built
 }
 
-/** each CLI's list as its patterns last scoped it, and what it was scoped from */
-const scoped: Record<string, { from?: CliModels; patterns?: string[]; out?: CliModels }> = {}
-
-/** the OpenCode models the menus offer (opencode.models, set by settings.ts): none offers every model OpenCode lists */
-let opencodeScope: string[] | undefined
-
-/** settings.ts hands in this machine's opencode.models, parsed (scopePatterns); undefined: every model */
-export function setOpencodeScope(patterns: string[] | undefined) {
-  opencodeScope = patterns
+function buildScope(base: string, got: CliModels, outer: string[] | undefined, mine: string[] | undefined): Scoped {
+  const first = base === 'pi' ? scopePi(withProvider(got), outer) : got
+  const split = splitScope(first, mine)
+  return { from: got, outer, mine, out: split.out, universe: first.models, excluded: new Set(split.excluded.map((m) => m.id.toLowerCase())), unmatched: split.unmatched }
 }
 
-/** this machine's opencode.models as text, handed in by settings.ts: a value nothing keeps (a pattern error) is logged
- *  once and every model listed, so it never stops the server */
-export function scopeOpencodeText(text: string) {
+/** each CLI's own list of the models Shepherdr offers (`<cli>.models`, parsed by scopePatterns); none: every model */
+const scopes: Record<string, string[] | undefined> = {}
+
+/** settings.ts hands in this machine's `<cli>.models` for a CLI, parsed (scopePatterns); undefined: every model */
+export function setScope(kind: string, patterns: string[] | undefined) {
+  scopes[baseKind(kind)] = patterns
+}
+
+/** the OpenCode models the menus offer (opencode.models): none offers every model OpenCode lists */
+export const setOpencodeScope = (patterns: string[] | undefined) => setScope('opencode', patterns)
+
+/** this machine's `<cli>.models` as text, handed in by settings.ts: a value nothing keeps (a pattern error) is logged once
+ *  and every model listed, so it never stops the server */
+export function scopeText(kind: string, text: string) {
   try {
-    setOpencodeScope(scopePatterns(text))
+    setScope(kind, scopePatterns(text))
   } catch (e) {
-    console.error(`shepherdr: opencode.models ignored: ${(e as Error).message}`)
-    setOpencodeScope(undefined)
+    console.error(`shepherdr: ${scopeKeyOf(kind)} ignored: ${(e as Error).message}`)
+    setScope(kind, undefined)
   }
 }
+export const scopeOpencodeText = (text: string) => scopeText('opencode', text)
 
-/** the patterns of a list written as text (opencode.models): commas or spaces between them, any case; `all` or empty is
+/** what Shepherdr's own list does to a CLI's models now: the models it covers (the CLI's own list, pi's enabled ones), the
+ *  ones it leaves out, and whether its patterns keep none (so every model stays offered). Nothing for a CLI with no list */
+export interface ScopeView {
+  patterns?: string[]
+  universe: Model[]
+  excluded: Model[]
+  unmatched: boolean
+}
+export const scopeView = (kind: string): ScopeView | undefined => scopeViewOf(kind, scopes[baseKind(kind)])
+
+/** the same for patterns of the caller's own: a seeded world's settings (the demo's) never set the live lists */
+function scopeViewOf(kind: string, patterns: string[] | undefined): ScopeView | undefined {
+  const base = baseKind(kind)
+  const got = rawOf(base)
+  if (!got) return undefined
+  const outer = base === 'pi' ? piEnabled() : undefined
+  // nothing scopes it (no list of Shepherdr's, no pi settings): the CLI's own models are the whole list
+  if (!outer && !patterns && base !== 'pi') return { universe: got.models, excluded: [], unmatched: false }
+  const s = patterns === scopes[base] ? scopeOf(base, got, outer, patterns) : buildScope(base, got, outer, patterns)
+  return { ...(patterns ? { patterns } : {}), universe: s.universe, excluded: s.universe.filter((x) => s.excluded.has(x.id.toLowerCase())), unmatched: s.unmatched }
+}
+
+/** whether Shepherdr's own list for a CLI leaves a model out (not the CLI's own older ones, not pi's models outside its
+ *  enabledModels): the model by id, name or alias, as findModel takes it */
+export function excludedModel(kind: string, value?: string): boolean {
+  const base = baseKind(kind)
+  if (!scopes[base]) return false
+  const m = findModel(base, value)
+  return !!m && !!scoped[base]?.excluded.has(m.id.toLowerCase())
+}
+
+/** the patterns of a list written as text (`<cli>.models`): commas or spaces between them, any case; `all` or empty is
  *  every model (undefined). Throws on a pattern that is no model id or glob. */
 export function scopePatterns(text: string): string[] | undefined {
   const list = text
@@ -252,8 +323,12 @@ export function scopePi(c: CliModels, patterns?: string[]): CliModels {
 
 /** the models a list of patterns keeps, in that order: a glob on provider/model or on the model alone, any case. The
  *  others stay findable by id (others); none matching leaves the list as it was. */
-export function scopeModels(c: CliModels, patterns?: string[]): CliModels {
-  if (!patterns?.length || !c.models.length) return c
+export const scopeModels = (c: CliModels, patterns?: string[]): CliModels => splitScope(c, patterns).out
+
+/** the same scope with what it left out: `excluded` are the models of `c.models` the patterns do not keep (none when they
+ *  keep none: the list stays whole, and `unmatched` says so, for the warning that the patterns match nothing) */
+export function splitScope(c: CliModels, patterns?: string[]): { out: CliModels; excluded: Model[]; unmatched: boolean } {
+  if (!patterns?.length || !c.models.length) return { out: c, excluded: [], unmatched: false }
   const picked: Model[] = []
   for (const p of patterns) {
     const glob = new Bun.Glob(p.trim().toLowerCase())
@@ -262,8 +337,9 @@ export function scopeModels(c: CliModels, patterns?: string[]): CliModels {
       if (!picked.includes(m) && (glob.match(id) || glob.match(id.slice(id.indexOf('/') + 1)))) picked.push(m)
     }
   }
-  if (!picked.length) return c
-  return { ...c, models: picked, others: [...c.models.filter((m) => !picked.includes(m)), ...(c.others ?? [])] }
+  if (!picked.length) return { out: c, excluded: [], unmatched: true }
+  const excluded = c.models.filter((m) => !picked.includes(m))
+  return { out: { ...c, models: picked, others: [...excluded, ...(c.others ?? [])] }, excluded, unmatched: false }
 }
 
 /** a model by its id, its name on screen or an alias (opus, sonnet:high's sonnet), any case; nothing when this CLI
@@ -280,7 +356,7 @@ export function findModel(kind: string, value?: string): Model | undefined {
     // pi: a model without its provider
     (base === 'pi' ? all.find((m) => m.id.toLowerCase().endsWith(`/${v}`)) : undefined) ??
     // agy: a full id (gemini-3.8-flash-low) is its base model, with that effort
-    (base === 'agy' ? c.models.find((m) => agyFullIds(m).includes(v)) : undefined)
+    (base === 'agy' ? all.find((m) => agyFullIds(m).includes(v)) : undefined)
   )
 }
 
@@ -295,8 +371,9 @@ export function opencodeList(models: OpencodeModel[], def?: string): CliModels {
 /** whether this CLI can say which models it has: else any model id goes */
 export const knowsModels = (kind: string) => !!modelsOf(kind)?.models.length
 
-/** agy's full model ids, as its list has them (each effort its own): what --model takes */
-export const agyIds = (): string[] => (modelsOf('agy')?.models ?? []).flatMap(agyFullIds)
+/** agy's full model ids, as its list has them (each effort its own): what --model takes. The models Shepherdr's own list
+ *  (agy.models) leaves out are still taken by id, so their ids stay here: a slot that names one starts on its full id */
+export const agyIds = (): string[] => [...(modelsOf('agy')?.models ?? []), ...(modelsOf('agy')?.others ?? [])].flatMap(agyFullIds)
 
 /** the model as the CLI takes it: its id, or what was written when the CLI can't tell */
 export function modelArg(kind: string, value?: string): string | undefined {

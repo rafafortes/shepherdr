@@ -3,7 +3,7 @@
 // What the restart sheet offers (restartInfo) and the calm hint a chat shows once Settings say something else than
 // what its agent runs on (restartHint) come from here.
 import type { Message, RestartCli, RestartHint, RestartInfo } from '../../shared/types.ts'
-import { effortFor, effortsOf, findModel, modelArg, modelsOf } from './models.ts'
+import { effortFor, effortsOf, excludedModel, findModel, modelArg, modelsOf } from './models.ts'
 import { picksOf } from './model-picks.ts'
 import { orderByPicks } from '../../shared/picks.ts'
 import { chatProblem } from './readers/index.ts'
@@ -119,7 +119,8 @@ export function restartClis(kinds: string[], picksOfKind: (kind: string) => { pi
       const c = modelsOf(kind)
       if (!c) return { kind, name: name(kind) }
       const picks = picksOfKind(kind)
-      const saved = (c.others ?? []).filter((m) => picks.pinned.includes(m.id) || picks.recent.includes(m.id))
+      // (never one Shepherdr's own list of available models leaves out)
+      const saved = (c.others ?? []).filter((m) => (picks.pinned.includes(m.id) || picks.recent.includes(m.id)) && !excludedModel(kind, m.id))
       const models = orderByPicks([...c.models, ...saved], picks)
       const listed = new Set(models.map((m) => m.id))
       return {

@@ -73,3 +73,13 @@ A refused request gets a page with the exact command for the host it saw, and th
 `shepherdr` command work — they never depend on it. The lab-ingress proxy passes `Host` through untouched, so the
 published page keeps working once its name is set. `x-forwarded-host` is deliberately not trusted here: a browser can
 send that header itself.
+
+## Lists of available models
+
+Every chat CLI has a list of the models it offers on a machine (`claude.models`, `codex.models`, `pi.models`,
+`opencode.models`, `agy.models`; [Available models](settings.md#available-models)). Each is `all` until you set it, so an
+existing setup behaves as before and nothing is written for you: no value is migrated, and the `=0` entries you may
+have built in `models.maxAtOnce` to hide models stay as they are. Two small changes for a setup that already used
+`opencode.models`: a pin or a recent pick of a model the list leaves out no longer brings it back into a picker (the
+model a slot already names still shows), and `shepherdr models` names the models a list leaves out apart from a CLI's
+own older ones.

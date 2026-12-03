@@ -433,6 +433,7 @@ It needs OpenCode 2.x.
   glob patterns on `provider/model` or on the model alone, comma or space separated, any case: `shepherdr set opencode.models '*-free'`.
   `all` (the default, or empty) offers every model OpenCode lists. The others stay usable by id. A model left out of the menus
   still shows in Models → Summary and Limits where it has a cap of its own, is a slot's model, runs now or had usage this week; its provider shows with it.
+  Every other CLI has the same list: see [Available models](#available-models).
 
 ## Antigravity
 
@@ -506,6 +507,34 @@ before it, as Agents' Add a backup does), and at the end **Max tasks** (`space.m
 - Only this machine's levels are shown. Another machine's models are on that machine's Settings page.
 - The caps and limits of every space, provider and model (Max tasks, the sub-limits, what waits and why) are on Settings →
   Limits, the page beside this one: see [Limits](#limits).
+
+### Available models
+
+Each CLI lists every model it has, so the pickers, the Summary and Limits would offer them all. A machine says which
+models are **available** with one list per CLI: `claude.models`, `codex.models`, `pi.models`, `opencode.models` and
+`agy.models` (Settings → Available models, Everywhere or this machine; this machine's own value wins). Each is the
+format `opencode.models` has always had: glob patterns on `provider/model` or on the model alone, comma or space
+separated, any case (`claude-opus-*, claude-sonnet-*`, `gpt-6*`, `spark/*`, `gemini-3.8-*`, `*-free`); `all` (the
+default, or empty) is every model the CLI lists. The patterns are matched in the order written, and that order is the
+order of the menus. Claude Code's extra accounts (`accounts.json` aliases) follow `claude.models`.
+
+- **What a list changes.** The pickers (Settings' Model rows, a backup's, the + menu, the restart sheet), the Models
+  table's choices, Models → Summary and Limits (a provider lists only the models its CLI offers) and the Limits + column
+  offer only the available models. A model left out is **not removed**: it stays usable by id (`shepherdr task add
+  --model`, a value already written in Settings) and keeps showing, with its provider, where it has a cap, is a slot's
+  model, runs now or had usage this week. A stored value is never dropped, and a model a slot already names stays in
+  that slot's picker. A pin or a recent pick of a model the list leaves out does not bring it back into a picker.
+- **pi** has its own list outside Shepherdr, `enabledModels` in pi's settings. `pi.models` applies on top of it: a model is
+  offered only when both let it through. A model outside pi's `enabledModels` stays where it was (usable by id), and
+  pi's list stays the outer source.
+- **The CLI's own older models** (the ones Claude Code and Codex keep outside their menus, offered once one is in use)
+  are not part of the list: it picks among the models the CLI offers, and the older ones behave as before. Codex's
+  built-in fallback table (used until `codex debug models` answers) is scoped too.
+- **A list that matches nothing** keeps every model on offer, never an empty picker, and Models → Summary warns about it
+  (`claude.models (…) matches none of Claude Code's models, so every one is on offer`). A value that is no pattern is
+  refused when set, and ignored (logged once, every model listed) when a file holds it.
+- `shepherdr models` names the models a list leaves out apart from the CLI's older ones. The lists are not part of a
+  [profile](#profiles).
 
 ### Summary
 

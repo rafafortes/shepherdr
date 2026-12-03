@@ -19,7 +19,7 @@ import { accountOf, accounts, baseKind, onAccountsReload } from './cli-accounts.
 import { type ByModel, byModel, CONTEXT_FILES, type ContextFiles, formatByModel, parseContextFilesByModel, parseHostRulesByModel } from './context-by-model.ts'
 import { cleanFlagsLine, KINDS as FLAG_KINDS, NAMES as FLAG_NAMES, parseFlags } from './flags.ts'
 import { picksOf, rememberModel } from './model-picks.ts'
-import { effortFor, effortsOf, findModel, knowsModels, LEVELS, modelsOf, offers, scopeOpencodeText, scopePatterns } from './models.ts'
+import { effortFor, effortsOf, excludedModel, findModel, knowsModels, LEVELS, modelsOf, offers, SCOPE_KEYS, scopePatterns, scopeText } from './models.ts'
 import { type Reviewer, type Said, SEVERITIES, settingsBlock, settingsLines, type Ways } from './prompts.ts'
 import { CHAT_KINDS, chatKinds, chatProblem } from './readers/index.ts'
 import { type EventRule, eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone } from './trigger.ts'
@@ -327,6 +327,11 @@ const agentRows = (group: string, role: string, cli: string[], model: string, ef
 /** the Settings section of the quota reads and the warning share: drawn on Settings → Models, not as a page */
 export const QUOTAS = 'Quotas'
 export const AUTOPILOT = 'Autopilot'
+/** the Settings section of the lists of available models, one per chat CLI (OpenCode has a section of its own) */
+const AVAILABLE = 'Available models'
+/** the hint of one CLI's `<cli>.models` row */
+const availableHint = (cli: string, example: string) =>
+  `The ${cli} models the menus offer: glob patterns on provider/model or on the model alone, any case, comma or space separated: ${example}. all (or empty): every model ${cli} lists. A model left out stays usable by id, and shows where it is set, runs or has a cap. Patterns that match no model keep every model on offer, and Models → Summary says so.`
 
 /** settings from before review was on or off and waiting for GitHub's checks a way to merge: as they are now */
 function upgrade(v: Values): Values {
@@ -595,7 +600,7 @@ export const CATALOG: Section[] = [
   },
   {
     // OpenCode's models the menus offer (models.ts scopeModels): this machine's OpenCode, so a machine's own or Everywhere
-    // (the value reaches models.ts through Settings.scopeOpencode). The others stay usable by id
+    // (the value reaches models.ts through Settings.scopeModels). The others stay usable by id
     name: 'OpenCode',
     levels: ['all', 'machine'],
     about: "The OpenCode models the menus offer. OpenCode lists every model it has, and this machine's OpenCode may be set to a few of them.",
@@ -607,6 +612,24 @@ export const CATALOG: Section[] = [
         text: true,
         hint: 'Glob patterns on provider/model or on the model alone, any case, comma or space separated: *-free, or opencode/*-free, opencode-go/longcat-*. all (or empty): every model OpenCode lists. The others stay usable by id.',
       },
+    ],
+  },
+  {
+    // the same list for every other chat CLI (models.ts splitScope), set at this machine or Everywhere like OpenCode's above
+    name: AVAILABLE,
+    levels: ['all', 'machine'],
+    about: "The models each CLI offers on this machine. A CLI lists every model it has, and the machine's list may keep a few of them.",
+    rows: [
+      { label: 'Claude Code models shown', key: 'claude.models', value: 'all', text: true, hint: availableHint('Claude Code', 'claude-opus-*, claude-sonnet-*') },
+      { label: 'Codex models shown', key: 'codex.models', value: 'all', text: true, hint: availableHint('Codex', 'gpt-6*, gpt-5.6-sol') },
+      {
+        label: 'pi models shown',
+        key: 'pi.models',
+        value: 'all',
+        text: true,
+        hint: `${availableHint('pi', 'spark/*, opencode-go/deepseek-*')} It applies on top of pi's own enabledModels: only a model both let through is offered.`,
+      },
+      { label: 'Antigravity models shown', key: 'agy.models', value: 'all', text: true, hint: availableHint('Antigravity', 'gemini-3.8-*') },
     ],
   },
   {
@@ -897,7 +920,8 @@ export function agentRow(r: Row, get: (key: string) => string, picksOfKind: (kin
     if (!c.models.length) return { ...r, value: stored }
     const picks = picksOfKind(kind)
     // an older model it still takes by id stays on offer while it is pinned or was picked, as in the restart sheet
-    const saved = (c.others ?? []).filter((m) => picks.pinned.includes(m.id) || picks.recent.includes(m.id))
+    // (one Shepherdr's own list leaves out is not: leaving it out is the human's choice, and a pick does not undo it)
+    const saved = (c.others ?? []).filter((m) => (picks.pinned.includes(m.id) || picks.recent.includes(m.id)) && !excludedModel(kind, m.id))
     const ordered = orderByPicks([...c.models, ...saved], picks)
     const labels = ordered.map((m) => m.label)
     const ids = Object.fromEntries(ordered.map((m) => [m.label, m.id]))
@@ -1021,7 +1045,7 @@ export class Settings {
       this.convertCaps(raw, [['everywhere', raw.everywhere], ['machine', raw.machine], ...Object.entries(spaces).map(([k, v]) => [`space ${k}`, v] as [string, unknown])])
       // settings no longer kept (Autopilot's old limits and wake picks) leave the file too
       if (JSON.stringify(this.d) !== JSON.stringify(raw)) this.save()
-      this.scopeOpencode()
+      this.scopeModels()
       return
     }
     // settings.json once held one level, set Everywhere (and before that scopes, many task settings and one CLI for
@@ -1041,7 +1065,7 @@ export class Settings {
       spaces: {},
     }
     this.convertCaps(raw, [['everywhere', all]])
-    this.scopeOpencode()
+    this.scopeModels()
   }
 
   /** a file from before the harness keys (no capsFormat): each models.maxAtOnce text it holds that is written another way now is
@@ -1062,11 +1086,12 @@ export class Settings {
     if (!this.seed) writeJson('settings.json', this.d, this.dir)
   }
 
-  /** this machine's OpenCode models (opencode.models) reach models.ts here, at each load and change: models.ts can't
-   *  import this file. A seeded world (the demo's, a dry run's copy) keeps its own and never sets the live one */
-  private scopeOpencode() {
+  /** this machine's lists of available models (claude.models, codex.models, pi.models, opencode.models, agy.models) reach
+   *  models.ts here, at each load and change: models.ts can't import this file. A seeded world (the demo's, a dry run's
+   *  copy) keeps its own and never sets the live ones */
+  private scopeModels() {
     if (this.seed) return
-    scopeOpencodeText(this.pick('opencode.models', 'machine').value)
+    for (const key of SCOPE_KEYS) scopeText(key.slice(0, key.indexOf('.')), this.pick(key, 'machine').value)
   }
 
   /** the values set at one level */
@@ -1153,7 +1178,7 @@ export class Settings {
     else at[key] = value
     if (typeof l === 'object' && !Object.keys(at).length) delete this.d.spaces[l.space]
     this.save()
-    if (key === 'opencode.models') this.scopeOpencode()
+    if (SCOPE_KEYS.includes(key)) this.scopeModels()
     this.choseModel(key, value, l)
     return note ? { ok: true, note } : { ok: true }
   }
@@ -1190,7 +1215,7 @@ export class Settings {
     this.d = trial.d
     this.save()
     for (const m of moves) {
-      if (m.key === 'opencode.models') this.scopeOpencode()
+      if (SCOPE_KEYS.includes(m.key)) this.scopeModels()
       this.choseModel(m.key, m.value, m.level)
     }
     return { ok: true }
@@ -1279,7 +1304,7 @@ export class Settings {
     if (JSON.stringify(next) === JSON.stringify(this.d.everywhere)) return false
     this.d.everywhere = next
     this.save()
-    this.scopeOpencode()
+    this.scopeModels()
     return true
   }
 
@@ -1937,7 +1962,7 @@ export function refuse(key: string, value: string): string | undefined {
     const p = parseHostRulesByModel(value)
     if (!p.ok) return p.error
   }
-  if (key === 'opencode.models') {
+  if (SCOPE_KEYS.includes(key)) {
     try {
       scopePatterns(value)
     } catch (e) {

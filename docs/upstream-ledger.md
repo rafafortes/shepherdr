@@ -1294,3 +1294,19 @@ Checked against `upstream/main` and `upstream/v2.0`, their code, history and pub
 | **Sessions of agents started with `CLAUDE_CONFIG_DIR` are not found** (upstream Issue #1120) | `upstream/main` inspects `/proc/<pid>/environ` to locate sessions when `CLAUDE_CONFIG_DIR` differs from `~/.claude` | **skip** (solved structurally) | Here Shepherdr owns each configured account's `configDir` in `<shepherdr-home>/accounts.json` and passes it explicitly to launch envs, worktree trust, log/session finders (`find.ts`, `background.ts`, `review-pane.ts`, `activity.ts`), live-switch, headless runs, and `/usage` reads — no `/proc` sniffing needed | — | S |
 
 **Our design:** Machine-local `<shepherdr-home>/accounts.json` declares `claude-*` CLI aliases (`base: "claude"`, `label`, `configDir`), keeping host login paths out of the repository and leaving `accounts.json`-less hosts identical to before. Per-CLI check (operator rule 2026-11-14): `claude` isolates logins via `CLAUDE_CONFIG_DIR` (plus unsetting `CLAUDE_SECURESTORAGE_CONFIG_DIR` in spawned headless processes); `codex` (`CODEX_HOME`, not installed here) keeps `base: "claude"` future-proofed and rejects unsupported bases cleanly; `pi` and `opencode` are already multi-provider harnesses (`pi.<provider>`, `opencode.<provider>`); `agy` uses one fixed home (`~/.gemini/antigravity-cli`) and stays untouched.
+
+
+## Available models for every CLI (`<cli>.models`)
+
+Checked on 2026-12-02 against `upstream/main` (`428acab2`) and `upstream/v2.0` (`ebb17d58`): code, history, and public
+issues and pull requests (read only).
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **A list of the models each CLI makes available** (none: upstream stops at pinned and recent picks in the model picker, which this line already has, [PR #29](https://github.com/rafafortes/shepherdr/pull/29)) | Nothing in upstream: it has no list that narrows what a CLI offers, for any CLI | **not from upstream** (ours: `claude.models`, `codex.models`, `pi.models`, `opencode.models`, `agy.models`, [docs/settings.md](settings.md#available-models)) | `opencode.models` was the only list; the others were narrowed by hand with `models.maxAtOnce=0` entries, and every provider with a cap listed all of its models. Each CLI now has the same list, in the same format, applied where the lists are read (`modelsOf`) | — | M |
+
+Per CLI (AGENTS.md's "Every harness"): Claude Code (its extra `accounts.json` aliases follow `claude.models`), Codex
+(its built-in fallback table is scoped as well), pi (applies on top of pi's own `enabledModels`, which stays the outer
+source), OpenCode (unchanged) and Antigravity (scopes its base models; a model left out keeps its full ids for `--model`)
+each have tests of their own. The CLIs' own older models (Claude Code's and Codex's hidden ones) and the models outside
+pi's `enabledModels` are not part of the list.

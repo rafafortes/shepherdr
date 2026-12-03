@@ -43,7 +43,7 @@ import { chatDir } from './inbox.ts'
 import type { Machines } from './machines.ts'
 import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
-import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf } from './models.ts'
+import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, scopeKeyOf, scopeView } from './models.ts'
 import { keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
@@ -875,7 +875,10 @@ export class CliCommands {
             const c = modelsOf(k!)
             if (!c) return `${CLI_NAME[k!]}: Shepherdr passes it no model or effort; it picks its own.`
             const rows = c.models.map((m) => `  ${m.id.padEnd(28)} ${m.label === m.id ? '' : `${m.label}: `}${m.efforts.length ? m.efforts.join(', ') : 'no effort levels'}`)
-            return `${CLI_NAME[k!]} (--agent ${k}), effort levels ${c.efforts.join(', ')}:\n${rows.length ? rows.join('\n') : '  any model id it knows'}${c.others?.length ? `\n  it also takes older ones by id: ${c.others.map((m) => m.id).join(', ')}` : ''}`
+            // the models Shepherdr's own list (<cli>.models) leaves out are named apart from the older ones the CLI's own table keeps
+            const left = new Set(scopeView(k!)?.excluded.map((m) => m.id))
+            const older = (c.others ?? []).filter((m) => !left.has(m.id))
+            return `${CLI_NAME[k!]} (--agent ${k}), effort levels ${c.efforts.join(', ')}:\n${rows.length ? rows.join('\n') : '  any model id it knows'}${older.length ? `\n  it also takes older ones by id: ${older.map((m) => m.id).join(', ')}` : ''}${left.size ? `\n  left out by ${scopeKeyOf(k!)}, still taken by id: ${[...left].join(', ')}` : ''}`
           })
           .join('\n\n')
       }

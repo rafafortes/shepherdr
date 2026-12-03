@@ -30,7 +30,7 @@ import type {
 import { accountIds, accountOf } from './cli-accounts.ts'
 import { covers } from './engine/choose.ts'
 import type { Harness } from './engine/engine.ts'
-import { findModel, modelsOf } from './models.ts'
+import { findModel, modelsOf, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
 import { placeId } from './places.ts'
 import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
@@ -551,6 +551,17 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
           go: { row: 'cap', slot: m.key },
         })
     }
+  }
+  // a list of available models whose patterns keep none of the CLI's models: the CLI offers every one, as if it were `all`
+  for (const kind of SCOPED_CLIS) {
+    const v = scopeView(kind)
+    if (!v?.unmatched) continue
+    out.push({
+      id: `scope:${kind}`,
+      level: 'note',
+      words: `${scopeKeyOf(kind)} (${v.patterns?.join(', ')}) matches none of ${harnessName(kind)}'s models, so every one is on offer.`,
+      fix: 'Fix its patterns in Models → Available models, or set it to all.',
+    })
   }
   for (const r of rows) {
     if (r.runOuts.count7d >= PATTERN && !r.local) {
