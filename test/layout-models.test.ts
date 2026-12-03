@@ -314,6 +314,9 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       // a chain with a primary and five backups has no room: no button
       for (const k of ['reviewer.fallback', 'reviewer.fallback2', 'reviewer.fallback3', 'reviewer.fallback4', 'reviewer.fallback5']) vm().set(k, 'Codex', 'all')
       await emit()
+      // the frame with the full chain lands after emit() returns: the cell lists its six entries before the editor is opened
+      // on it, or the editor opens on the chain of the frame before and the count below reads one entry
+      await page.locator('[data-cell="all|reviewer"] [data-step]').nth(5).waitFor()
       await cell(page, 'Everywhere · Reviewer').click()
       await editor(page)
         .getByRole('list', { name: /chain$/ })

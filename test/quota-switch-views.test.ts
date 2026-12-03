@@ -250,11 +250,14 @@ describe('the demo world answers the same: a reading above a threshold marks the
     const v = (await w.act({ type: 'limits-view' })) as import('../shared/types.ts').LimitsView
     const group = v.waiting.groups.find((g) => g.id.startsWith('quota:'))
     expect(group?.title).toBe('Quota switch point · OpenCode · OpenCode Go')
-    expect(group?.limit).toBe('estimate: Week window at 142%, switch at 80% until a fresher reading is below it')
+    // the demo's ledger follows the wall clock's working hours (server/demo/usage.ts), so the estimate's share moves by a
+    // point or two with the hour this runs at: it is read once here, and every view below is held to that one figure
+    const share = Number(group?.limit?.match(/^estimate: Week window at (\d+)%, switch at 80% until a fresher reading is below it$/)?.[1])
+    expect(share).toBeGreaterThanOrEqual(80)
     expect(group?.tasks.map((t) => t.id)).toEqual(['GTM-23'])
     const go = v.providers.find((p) => p.provider === 'pi.opencode-go')
     expect(go?.switch?.marks).toEqual([{ at: 80, where: 'gtm' }])
-    expect(go?.switch?.words[0]).toMatch(/^gtm: New starts go to backups until a fresher reading is below it · Week window at 142% \(estimate\)$/)
+    expect(go?.switch?.words[0]).toBe(`gtm: New starts go to backups until a fresher reading is below it · Week window at ${share}% (estimate)`)
     // Claude Code's last read failed in the demo: its reading is not usable, so it holds nothing
     expect(v.providers.find((p) => p.provider === 'claude')?.switch?.words).toEqual([])
     // a chain whose entries are all OpenCode Go's, at gtm's switch point: its cell is marked and the Summary warns
@@ -262,7 +265,7 @@ describe('the demo world answers the same: a reading above a threshold marks the
     await w.act({ type: 'setting', key: 'task.model', value: 'opencode-go/glm-5.3-flash', place: `p:vm-str:gtm` })
     await w.act({ type: 'setting', key: 'task.fallback', value: 'off', place: `p:vm-str:gtm` })
     const m = (await w.act({ type: 'models-matrix' })) as import('../shared/types.ts').ModelsMatrix
-    expect(m.rows.find((r) => r.id === 'p:vm-str:gtm')?.chains.task.steps[0]?.mark).toMatchObject({ why: 'quota', window: 'Week', share: 142, at: 80, estimate: true })
+    expect(m.rows.find((r) => r.id === 'p:vm-str:gtm')?.chains.task.steps[0]?.mark).toMatchObject({ why: 'quota', window: 'Week', share, at: 80, estimate: true })
     const sum = (await w.act({ type: 'models-summary' })) as import('../shared/types.ts').ModelsSummary
     expect(sum.warnings.find((x) => x.id === 'quotachain:gtm|task')).toMatchObject({ level: 'risk' })
   })

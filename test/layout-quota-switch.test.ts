@@ -3,6 +3,8 @@
 // inheritance as the other limits show it. Each usage bar has a mark at the switch point and, where a window is at it, what the
 // level does now; a chain cell marks the entry; a held task's words say the window, the switch point and the refill; the Summary
 // warns when a role's whole chain is at it. At 1440 and 390 wide, on the demo (its OpenCode Go estimate is its usable reading).
+// The demo's ledger follows the wall clock's working hours (server/demo/usage.ts), so that estimate's share moves by a point or
+// two with the hour a test runs at: the tests hold its words and that it is over the switch points they set, never its figure.
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, openQuotaSettings, settled } from './layout.ts'
@@ -130,8 +132,8 @@ describe.skipIf(!browser)('Quota settings on a desktop: one closed line with its
       ])
       // OpenCode Go's estimate is over both: what each level does now, in words, an estimate said so
       const states = await page.locator('[data-switch-state]').allTextContents()
-      expect(states.some((t) => /^New starts go to backups until a fresher reading is below it · Week window at 142% \(estimate\)$/.test(t))).toBe(true)
-      expect(states.some((t) => /^gtm: New starts go to backups until a fresher reading is below it · Week window at 142% \(estimate\)$/.test(t))).toBe(true)
+      expect(states.some((t) => /^New starts go to backups until a fresher reading is below it · Week window at \d+% \(estimate\)$/.test(t))).toBe(true)
+      expect(states.some((t) => /^gtm: New starts go to backups until a fresher reading is below it · Week window at \d+% \(estimate\)$/.test(t))).toBe(true)
       // Claude Code's last read failed in the demo: its reading cannot hold a start, so it says nothing of the switch
       expect(states.some((t) => t.includes('5 h window at 62%'))).toBe(false)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440)
@@ -153,8 +155,9 @@ describe.skipIf(!browser)('Quota settings on a desktop: one closed line with its
       await open(page, 'Routing')
       const mark = page.locator('ol[aria-label="gtm · Tasks"] [data-mark="quota"]')
       await mark.waitFor()
-      expect((await mark.textContent())?.trim()).toBe('· quota 142% (estimate)')
-      expect(await mark.getAttribute('title')).toBe('Estimate: Week window at 142%, switch point 80%')
+      const text = (await mark.textContent())?.trim() ?? ''
+      expect(text).toMatch(/^· quota \d+% \(estimate\)$/)
+      expect(await mark.getAttribute('title')).toBe(`Estimate: Week window at ${text.match(/\d+/)?.[0]}%, switch point 80%`)
       // the other levels have no threshold: no mark
       expect(await page.locator('ol[aria-label="Everywhere · Tasks"] [data-mark="quota"]').count()).toBe(0)
       // the Summary warns, with a count on its tab
@@ -176,10 +179,13 @@ describe.skipIf(!browser)('Quota settings on a desktop: one closed line with its
       await open(page)
       const waiting = page.getByRole('region', { name: 'Waiting now' })
       await waiting.getByText('Quota switch point · OpenCode · OpenCode Go').first().waitFor()
-      await waiting.getByText('estimate: Week window at 142%, switch at 80% until a fresher reading is below it').first().waitFor()
+      await waiting
+        .getByText(/^estimate: Week window at \d+%, switch at 80% until a fresher reading is below it$/)
+        .first()
+        .waitFor()
       expect(await waiting.getByRole('button', { name: 'GTM-23', exact: true }).count()).toBe(1)
       // its row says the provider, the window, the switch point and the refill, short
-      expect(await waiting.getByText(/Waiting: .* at 142% \(Week, switch 80%\)/).count()).toBeGreaterThan(0)
+      expect(await waiting.getByText(/Waiting: .* at \d+% \(Week, switch 80%\)/).count()).toBeGreaterThan(0)
     } finally {
       await reset()
       await page.close()
@@ -223,7 +229,7 @@ describe.skipIf(!browser)('Quota settings on a phone (390 wide): the line wraps,
       const state = page.locator('[data-switch-state]').first()
       await state.scrollIntoViewIfNeeded()
       expect(await state.textContent()).toContain('New starts go to backups')
-      expect(await page.getByText(/Waiting: .* at 142% \(Week, switch 80%\)/).count()).toBeGreaterThan(0)
+      expect(await page.getByText(/Waiting: .* at \d+% \(Week, switch 80%\)/).count()).toBeGreaterThan(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally {
       await reset()
