@@ -192,7 +192,7 @@
   are not `normal`, and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
   nothing, so a task from before reads as normal, and so does a level this release does not know.
 - **Models by priority.** A priority picks the models: Settings → Models by priority ([settings](settings.md)) name, for
-  `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to five
+  `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to ten
   backups each), or say **Same as Normal**, which is every level's default and changes nothing: a task of that priority
   runs exactly as a `normal` one does, backups included. A level that names a chain has its own backups and never borrows
   Normal's. What `task add` or **Start with…** chose for one task (`--agent`, `--model`, `--effort`, `--reviewer`,

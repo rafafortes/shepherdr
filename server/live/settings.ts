@@ -9,7 +9,7 @@
 
 import { cpus, totalmem } from 'node:os'
 import { NOTIFY, NOTIFY_DEFAULT, NOTIFY_KEY } from '../../shared/alerts.ts'
-import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/apply-waiting.ts'
+import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/chain-length.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
@@ -169,8 +169,9 @@ type ExtraName = `${Chain}${(typeof EXTRA)[number]}`
 const FIRST_BACKUP = { task: 'backup', coordinator: 'coordinatorBackup', reviewer: 'reviewBackup', advisor: 'advisorBackup' } as const
 const extraPair = (c: Chain, n: number): Pair => ({ cli: `${c}.fallback${n}`, model: `${c}.fallback${n}Model`, effort: `${c}.fallback${n}Effort` })
 
-/** a place in a priority level's chain (shared/priority-keys.ts): `task.high.0` is its primary, `task.high.1` to `.5` its backups */
-type LevelPairName = `${LevelRole}.${RaisedLevel}.${0 | 1 | 2 | 3 | 4 | 5}`
+/** a place in a priority level's chain (shared/priority-keys.ts): `task.high.0` is its primary, `task.high.1` to `.10` its
+ *  backups (Backup 1, then the extra ones the chain's length says) */
+type LevelPairName = `${LevelRole}.${RaisedLevel}.${0 | 1 | (typeof EXTRA)[number]}`
 const levelPairName = (role: LevelRole, level: RaisedLevel, n: number) => `${role}.${level}.${n}` as LevelPairName
 
 type PairName = Role | 'reviewBackup' | 'coordinatorBackup' | 'advisor' | 'advisorBackup' | ExtraName | LevelPairName
@@ -422,7 +423,7 @@ const BASE_QUOTA_ROWS: Row[] = [
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 
 /** the rows of one level's chain for a role (Models by priority): the primary's agent (Same as Normal until a CLI is picked),
- *  model and effort, then its five backups, each with its own model and effort. Nothing of it is read while the agent is
+ *  model and effort, then its backups (as many as every chain holds), each with its own model and effort. Nothing of it is read while the agent is
  *  Same as Normal: the level's tasks run on Normal's chain, backups included */
 const levelRows = (role: LevelRole, level: RaisedLevel, clis: readonly string[]): Row[] => {
   const group = `${role === 'task' ? 'Tasks' : 'Reviewer'} · ${capital(level)}`
@@ -1944,7 +1945,7 @@ export class Settings {
   }
 
   /** a level's key that says nothing now, so shepherdr show leaves it out: every key of its chain but the agent while that is
-   *  Same as Normal (nothing of it is read), and a 2nd to 5th backup until it is on */
+   *  Same as Normal (nothing of it is read), and a 2nd to 10th backup until it is on */
   private levelSilent(key: string, l: Level): boolean {
     const lk = levelKeyOf(key)
     if (!lk || (lk.n === 0 && lk.what === 'cli')) return false

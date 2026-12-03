@@ -9,14 +9,11 @@
 // The advisor's applies at once: each question is advised with the advisor Settings name when it is asked, so no
 // waiting task has anything to take.
 
+import { EXTRA_BACKUPS } from './chain-length.ts'
 import { levelKeyOf } from './priority-keys.ts'
 
-/** the backups of a role's chain after its first, by number: Backup 2 to Backup 10, each with three keys of its own
- *  (`<role>.fallback<n>`, `<role>.fallback<n>Model`, `<role>.fallback<n>Effort`). The one place that says how long a chain may be:
- *  Settings' keys (server/live/settings.ts) and the lists below are built from it */
-export const EXTRA_BACKUPS = [2, 3, 4, 5, 6, 7, 8, 9, 10] as const
-/** the most backups a role's chain holds, after its primary */
-export const MAX_BACKUPS = EXTRA_BACKUPS.length + 1
+// how long a chain may be is said once, in chain-length.ts: a file of its own, so that this one and priority-keys.ts,
+// which it reads, can both read it without a cycle
 
 /** the task agent's keys: a waiting task starts on what they name */
 export const TASK_AGENT_KEYS = ['task.agent', 'task.model', 'task.effort']

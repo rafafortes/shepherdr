@@ -1,9 +1,10 @@
 // Models by priority: the Settings keys a task priority (high, critical) names its models with, for the tasks' agents and
-// for their reviewers. Each level has a whole chain (a primary and five backups) or follows Normal ("Same as Normal", the
+// for their reviewers. Each level has a whole chain (a primary and ten backups, as every chain holds) or follows Normal ("Same as Normal", the
 // default), nothing between. Validated like every other agent, model and effort key, shown by `shepherdr show` only while
 // they say something, and never part of the Normal lists (REVIEWER_KEYS, MODEL_KEYS) the Models matrix reads.
 import { describe, expect, test } from 'bun:test'
 import { REVIEWER_KEYS, TASK_AGENT_KEYS, BACKUP_KEYS, waitingKind } from '../shared/apply-waiting.ts'
+import { MAX_BACKUPS } from '../shared/chain-length.ts'
 import { RAISED_LEVELS } from '../shared/priority.ts'
 import { LEVEL_KEYS, LEVEL_ROLES, SAME_AS_NORMAL, levelKeyOf, levelPair, levelPairs } from '../shared/priority-keys.ts'
 import { tmp } from './tmp.ts'
@@ -15,13 +16,20 @@ const { MODEL_KEYS } = await import('../server/live/profiles.ts')
 const fresh = () => new Settings({ everywhere: {}, machine: {}, spaces: {} })
 
 describe('the keys', () => {
-  test('72 of them: each of the two roles, two levels, six places of a chain, three keys a place', () => {
-    expect(LEVEL_KEYS).toHaveLength(72)
-    expect(new Set(LEVEL_KEYS).size).toBe(72)
+  test('132 of them: each of the two roles, two levels, eleven places of a chain (a primary and ten backups), three keys a place', () => {
+    expect(LEVEL_KEYS).toHaveLength(132)
+    expect(new Set(LEVEL_KEYS).size).toBe(132)
     expect(levelPair('task', 'high', 0)).toEqual({ cli: 'task.high.agent', model: 'task.high.model', effort: 'task.high.effort' })
     expect(levelPair('reviewer', 'critical', 1)).toEqual({ cli: 'reviewer.critical.fallback', model: 'reviewer.critical.fallbackModel', effort: 'reviewer.critical.fallbackEffort' })
     expect(levelPair('task', 'critical', 5)).toEqual({ cli: 'task.critical.fallback5', model: 'task.critical.fallback5Model', effort: 'task.critical.fallback5Effort' })
-    expect(levelPairs('task', 'high').map((p) => p.cli)).toEqual(['task.high.agent', 'task.high.fallback', 'task.high.fallback2', 'task.high.fallback3', 'task.high.fallback4', 'task.high.fallback5'])
+    // the chain is as long as every role's (shared/chain-length.ts): Backup 6 to 10 are keys of a level's chain too
+    expect(levelPair('reviewer', 'high', 10)).toEqual({ cli: 'reviewer.high.fallback10', model: 'reviewer.high.fallback10Model', effort: 'reviewer.high.fallback10Effort' })
+    expect(levelPairs('task', 'high').map((p) => p.cli)).toEqual([
+      'task.high.agent',
+      'task.high.fallback',
+      ...[2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => `task.high.fallback${n}`),
+    ])
+    expect(levelPairs('task', 'high')).toHaveLength(MAX_BACKUPS + 1)
     expect(levelKeyOf('reviewer.high.fallback3Model')).toEqual({ role: 'reviewer', level: 'high', n: 3, what: 'model' })
     expect(levelKeyOf('task.agent')).toBeUndefined()
     expect(levelKeyOf('task.normal.agent')).toBeUndefined()
@@ -30,16 +38,16 @@ describe('the keys', () => {
   test('they are rows of the catalog, in a section of their own, and stay out of Normal’s lists', () => {
     const rows = CATALOG.flatMap((s) => s.rows.map((r) => ({ section: s.name, key: r.key })))
     for (const key of LEVEL_KEYS) expect(rows.filter((r) => r.key === key).map((r) => r.section)).toEqual(['Models by priority'])
-    // the reviewer's list (18 keys) and the Models matrix's (72) are Normal's: a level's key is in neither
-    expect(REVIEWER_KEYS).toHaveLength(18)
-    expect(MODEL_KEYS).toHaveLength(72)
+    // the reviewer's list (33 keys) and the Models matrix's (132) are Normal's: a level's key is in neither
+    expect(REVIEWER_KEYS).toHaveLength(33)
+    expect(MODEL_KEYS).toHaveLength(132)
     for (const key of LEVEL_KEYS) {
       expect(REVIEWER_KEYS).not.toContain(key)
       expect(MODEL_KEYS).not.toContain(key)
       expect(TASK_AGENT_KEYS).not.toContain(key)
       expect(BACKUP_KEYS).not.toContain(key)
     }
-    expect(CATALOG.find((s) => s.name === 'Models by priority')?.rows).toHaveLength(72)
+    expect(CATALOG.find((s) => s.name === 'Models by priority')?.rows).toHaveLength(132)
   })
 
   test('a level key is the kind of waiting task it reaches: the primary an agent, the rest backups, the reviewer chain a reviewer', () => {
@@ -48,6 +56,8 @@ describe('the keys', () => {
     expect(waitingKind('task.high.fallback2Model')).toBe('backup')
     expect(waitingKind('reviewer.critical.agent')).toBe('reviewer')
     expect(waitingKind('reviewer.high.fallback5Effort')).toBe('reviewer')
+    expect(waitingKind('reviewer.critical.fallback10Model')).toBe('reviewer')
+    expect(waitingKind('task.critical.fallback10')).toBe('backup')
     expect(waitingKind('task.normal.agent')).toBeUndefined()
   })
 })
@@ -186,7 +196,7 @@ describe('shepherdr show', () => {
     expect(shown(s, 'reviewer.critical.')).toEqual(['reviewer.critical.agent'])
     expect(s.set('task.high.agent', 'pi', 'machine').ok).toBe(true)
     expect(shown(s, 'task.high.')).toEqual(['task.high.agent', 'task.high.model', 'task.high.effort', 'task.high.fallback', 'task.high.fallbackModel', 'task.high.fallbackEffort'])
-    // the 2nd to 5th backups say nothing until they are on
+    // the 2nd to 10th backups say nothing until they are on
     expect(s.set('task.high.fallback2', 'claude', 'machine').ok).toBe(true)
     expect(shown(s, 'task.high.')).toContain('task.high.fallback2')
     expect(shown(s, 'task.high.')).not.toContain('task.high.fallback3')
