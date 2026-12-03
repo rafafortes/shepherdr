@@ -32,9 +32,13 @@ async function waitFor(ok: () => boolean, ms = 5000) {
 /** the question about the waiting tasks, which the change just made asks: Only new tasks (it is asked once the change is
  *  through, so it is waited for), and it closes */
 async function answerOnlyNew(page: Page) {
-  const ask = askedWaiting(page)
-  await ask.getByRole('button', { name: 'Only new tasks', exact: true }).click()
-  await ask.waitFor({ state: 'detached' })
+  // one question per kind a change reached (the task agent's, a backup's); a backup's with nothing to apply says Done
+  for (let i = 0; i < 3 && (await askedWaiting(page).count()); i++) {
+    const ask = askedWaiting(page)
+    const leave = ask.getByRole('button', { name: 'Only new tasks', exact: true })
+    await ((await leave.count()) ? leave : ask.getByRole('button', { name: 'Done', exact: true })).click()
+    await page.waitForTimeout(200)
+  }
 }
 /** the store of this machine (vm-str) and its spaces' keys */
 const vm = () => world.stores['vm-str']
@@ -276,6 +280,8 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       // Everywhere has Backup 1 (Codex by default): its "+" is Backup 2, on Codex too
       await page.getByRole('button', { name: 'Add Backup 2 to Everywhere' }).click()
       await editor(page).getByRole('button', { name: 'Backup: Codex', exact: true }).waitFor()
+      // adding a backup is a change of the chain: its question (nothing of the waiting tasks to apply) says Done
+      await answerOnlyNew(page)
       expect(pick('task.fallback2').value).toBe('Codex')
       // its column is there now, and the "+" moves on to Backup 3
       expect(await page.getByRole('table', { name: 'Models by level', exact: true }).locator('thead th', { hasText: 'Backup 2' }).count()).toBe(1)
@@ -305,7 +311,7 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       expect(vm().pick('task.agent', { space: 'gtm' })).toEqual({ value: 'Codex', from: 'space' })
       expect(vm().pick('task.agent', { space: 'herdr-projects' })).toEqual({ value: 'Codex', from: 'space' })
       expect(pick('task.agent').from).toBe('default')
-      await askedWaiting(page).getByRole('button', { name: 'Only new tasks', exact: true }).click()
+      await answerOnlyNew(page)
       await askedWaiting(page).waitFor({ state: 'detached' })
 
       // again, Everywhere and reset: Pi for every space, the spaces' own values reset
@@ -320,7 +326,7 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       expect(pick('task.agent').value).toBe('pi')
       expect(vm().pick('task.agent', { space: 'gtm' }).from).not.toBe('space')
       expect(vm().pick('task.agent', { space: 'herdr-projects' }).from).not.toBe('space')
-      await askedWaiting(page).getByRole('button', { name: 'Only new tasks', exact: true }).click()
+      await answerOnlyNew(page)
     } finally {
       await reset()
       await page.close()
@@ -345,7 +351,7 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       await dlg.waitFor({ state: 'detached' })
       expect(vm().pick('task.agent', { space: 'herdr-projects' })).toEqual({ value: 'pi', from: 'space' })
       expect(vm().get('task.effort', 'herdr-projects')).toBe('low')
-      await askedWaiting(page).getByRole('button', { name: 'Only new tasks', exact: true }).click()
+      await answerOnlyNew(page)
     } finally {
       await reset()
       await page.close()

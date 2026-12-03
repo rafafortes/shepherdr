@@ -68,22 +68,7 @@ import { followCommand, isCommand } from './commands.ts'
 import { dictate as dictation } from './dictate.ts'
 import { DISMISSED, dismissKind, dismissWords } from './dismiss.ts'
 import { allBlocked, type Blocked, blockedOnly, type Run, waitWords } from './engine/choose.ts'
-import {
-  age,
-  askOf,
-  type BackupPlan,
-  backupHarness,
-  capWords,
-  checkTitle,
-  Engine,
-  ended,
-  type HeldWhy,
-  type Retune,
-  retuneLine,
-  reviewRetuneLine,
-  type StartLine,
-  type TaskRec,
-} from './engine/engine.ts'
+import { age, askOf, type BackupPlan, backupHarness, capWords, checkTitle, Engine, ended, type HeldWhy, type Retune, type StartLine, type TaskRec, waitingLine } from './engine/engine.ts'
 import { sh } from './engine/git.ts'
 import { type BackfillAgent, type BackfillGate, type BackfillTask, EvalLedger } from './eval-ledger.ts'
 import { cleanFlags, flagWords } from './flags.ts'
@@ -2194,7 +2179,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  question, without asking); in words, one line per kind and place */
   private profileRetune(changes: Change[]): string[] {
     const picks = waitingPicks(changes)
-    return [...new Set(picks.map(({ kind, change }) => (kind === 'reviewer' ? reviewRetuneLine : retuneLine)(this.applyWaiting(change.key, change.at))))]
+    return [...new Set(picks.map(({ kind, change }) => waitingLine(kind, this.applyWaiting(change.key, change.at))))]
   }
 
   /** a scheduled profile's line for the human: a card in the home space's chat, and an alert too when it was not applied,
@@ -2221,7 +2206,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  counts only */
   private applyWaiting(key: string, level: Level, dry = false): Retune {
     const scope = typeof level === 'object' ? { space: level.space } : { key }
-    const r = waitingKind(key) === 'reviewer' ? this.engine.retuneReviewers(scope, dry) : this.engine.retuneWaiting(scope, dry)
+    const kind = waitingKind(key)
+    const r = kind === 'reviewer' ? this.engine.retuneReviewers(scope, dry) : kind === 'backup' ? this.engine.retuneBackups(scope, dry) : this.engine.retuneWaiting(scope, dry)
     if (!dry && r.changed) this.emit('snapshot')
     return r
   }

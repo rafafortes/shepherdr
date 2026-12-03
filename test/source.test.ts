@@ -4,8 +4,8 @@ import { afterAll, describe, expect, test } from 'bun:test'
 import { execSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { tmp } from './tmp.ts'
 import { CODEX_WORDS, PI_WORDS, reviewerLineFor } from './reviewer-line.ts'
+import { tmp } from './tmp.ts'
 
 process.env.SHEPHERDR_HOME = tmp('source')
 process.env.HERDR_SOCKET_PATH = join(process.env.SHEPHERDR_HOME, 'no-herdr.sock')
@@ -547,7 +547,7 @@ describe('Settings changed: the waiting tasks take it, from the screen and the c
       expect(await src.act({ type: 'apply-to-waiting', key: 'task.agent', place, dry: true })).toMatchObject({ changed: 0, same: 2 })
       // the command twin: a line says what it did; the flag goes with a task agent key only
       expect((await src.cli(['set', 'space.maxTasks', '3', '--space', p.name, '--apply-waiting'], { chat: place })).out).toContain(
-        '--apply-waiting goes with shepherdr set task.agent, task.model, task.effort or a reviewer.* key',
+        '--apply-waiting goes with shepherdr set task.agent, task.model, task.effort, a reviewer.* or a backup key (task.fallback…)',
       )
       const cli = await src.cli(['set', 'task.agent', 'Claude Code', '--space', p.name, '--apply-waiting'], { chat: place })
       expect(cli.code).toBe(0)

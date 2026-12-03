@@ -1,9 +1,12 @@
-// After a change of a task's agent (task.agent, task.model, task.effort) or of its reviewer in Settings (reviewer.*):
-// "Apply to the tasks already created?". It asks only when a task would change (a dry run first, so nothing moves until
-// yes), and "Only new tasks" leaves them as they are. A new reviewer reaches the started tasks too (from their next review
-// round); running tasks keep their agent whichever answer. The advisor's keys never ask: they apply at once already.
+// After a change of a task's agent (task.agent, task.model, task.effort), of its reviewer (reviewer.*) or of its backups
+// (task.fallback…, backup.*) in Settings: "Apply to the tasks already created?". It asks when a waiting task is reached (a
+// dry run first, so nothing moves until yes), and "Only new tasks" leaves them as they are. A new reviewer reaches the
+// started tasks too (from their next review round); running tasks keep what they run on whichever answer. A backup
+// change reaches the waiting tasks that read Settings' backups at their turn, so its question can have nothing to apply:
+// then it only says so. The advisor's keys never ask: they apply at once already.
+
 import { useState, useSyncExternalStore } from 'react'
-import { waitingKind, type WaitingKind } from '@shared/apply-waiting.ts'
+import { backupDone, backupQuestion, waitingKind, type WaitingKind } from '@shared/apply-waiting.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
 import { Primary } from './ui.tsx'
@@ -66,15 +69,22 @@ export async function askWaitingMany(changes: { key: string; place?: string }[])
   }
   for (const [kind, list] of picks) {
     const replies = await Promise.all(list.map((p) => act({ type: 'apply-to-waiting', key: p.key, place: p.place, dry: true }).catch(() => null)))
-    const moves = (r: unknown): r is Waiting & { ok?: boolean } => !!(r as (Waiting & { ok?: boolean }) | null)?.ok && !!((r as Waiting).changed || (r as Waiting).started)
-    const hit = list.filter((_, i) => moves(replies[i]))
+    const hit = list.filter((_, i) => reached(replies[i], kind))
     if (!hit.length) continue
-    const waiting = sumWaiting(replies.filter(moves))
+    const waiting = sumWaiting(replies.filter((r): r is Waiting & { ok?: boolean } => reached(r, kind)))
     const ask: Ask = { kind, picks: hit, waiting }
     if (asking) queued.push(ask)
     else asking = ask
   }
   tell()
+}
+
+/** whether an answer reaches a waiting task, so that the question is asked: a change moves some (a reviewer's also the
+ *  started ones); a backup's reaches the waiting tasks too, those that read Settings' backups at their turn included */
+function reached(r: unknown, kind: WaitingKind): r is Waiting & { ok?: boolean } {
+  const x = r as (Waiting & { ok?: boolean }) | null
+  if (!x?.ok) return false
+  return kind === 'backup' ? !!(x.changed || x.follow) : !!(x.changed || x.started)
 }
 
 /** the counts of several answers, added up */
@@ -121,6 +131,7 @@ export function waitingWords(w: Waiting, kind: WaitingKind = 'agent') {
     : one
       ? `${startedTasks(m)} of ${w.spaces[0].name} (working, waiting on you, ready) ${m === 1 ? 'is' : 'are'} reviewed by ${w.spaces[0].words} from ${m === 1 ? 'its' : 'their'} next review round.`
       : `${startedTasks(m)} (working, waiting on you, ready) ${m === 1 ? 'is' : 'are'} reviewed by what Settings name for ${m === 1 ? 'its' : 'their'} space from ${m === 1 ? 'its' : 'their'} next review round${n ? '' : each}.`
+  if (kind === 'backup') return backupQuestion(w)
   return [
     start,
     reviewer ? started : 'Running tasks keep their agent.',
@@ -137,6 +148,7 @@ function doneWords(r: Partial<Waiting>, kind: WaitingKind) {
   const follow = r.follow ?? 0
   const reviewer = kind === 'reviewer'
   const changed = r.changed ?? 0
+  if (kind === 'backup') return backupDone(r)
   const followed = reviewer
     ? `${follow} ${follow === 1 ? 'takes' : 'take'} Settings' reviewer at ${follow === 1 ? 'its' : 'their'} turn anyway.`
     : `${follow} start${follow === 1 ? 's' : ''} on Settings at ${follow === 1 ? 'its' : 'their'} turn anyway.`
@@ -157,6 +169,7 @@ function Question({ ask }: { ask: Ask }) {
   // the tasks a yes changes: the waiting ones, and for a reviewer the started ones too
   const n = ask.waiting.changed + (ask.waiting.started ?? 0)
   const kind = ask.kind
+  // a question with nothing to apply (a backup change that only waiting tasks reading Settings reach) says so, with Done
   // the next question waiting behind this one, if any, takes its place
   const close = () => {
     asking = queued.shift() ?? null
@@ -176,10 +189,10 @@ function Question({ ask }: { ask: Ask }) {
   return (
     <Dialog
       title="Apply to the tasks already created?"
-      cancel={done ? 'Done' : 'Only new tasks'}
+      cancel={done || !n ? 'Done' : 'Only new tasks'}
       onCancel={close}
       buttons={
-        done ? null : (
+        done || !n ? null : (
           <Primary autoFocus disabled={busy} onClick={apply}>
             {busy ? 'Applying…' : `Apply to ${n} ${n === 1 ? 'task' : 'tasks'}`}
           </Primary>

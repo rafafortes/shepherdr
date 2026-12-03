@@ -15,14 +15,18 @@
   or dark), Light or Dark, set before the first paint, with the browser's bar and artifacts following it. A phone
   lists the sections in groups, as iOS's Settings does, and opens one over the list; a wider screen keeps the list
   down its side.
-- **The tasks already created** (`task.agent`, `task.model`, `task.effort`). A task's CLI, model and effort are fixed when
-  it is added, so a change here reaches the tasks added after it. Right after you save one, Settings asks **Apply to the
-  tasks already created?** when a waiting task would change, with what it would do: "2 waiting tasks of herdr-projects
-  (queued, To do, scheduled) start on pi (high) when their turn comes. Running tasks keep their agent." **Apply to 2 tasks**
-  sets each waiting task's worker the way Start with… does (for that task alone; it stays in line as it is, and one whose
-  agent already sits in its worktree is restarted on the new worker at its go). **Only new tasks** changes nothing. With no
-  waiting task that would change, nothing is asked. The result (how many changed, how many were already on it) stays in the
-  dialog until you press Done.
+- **The tasks already created** (`task.agent`, `task.model`, `task.effort`, and the backups `task.fallback…`, `backup.model`,
+  `backup.effort`, `task.fallback<n>…`). A task's CLI, model and effort are fixed when it is added, so a change here reaches
+  the tasks added after it. Right after you save one, Settings asks **Apply to the tasks already created?** when a waiting
+  task would change, with what it would do: "2 waiting tasks of herdr-projects (queued, To do, scheduled) start on pi (high)
+  when their turn comes. Running tasks keep their agent." **Apply to 2 tasks** sets each waiting task's worker the way Start
+  with… does (for that task alone; it stays in line as it is, and one whose agent already sits in its worktree is restarted
+  on the new worker at its go). **Only new tasks** changes nothing. With no waiting task that would change, nothing is asked.
+  The result (how many changed, how many were already on it) stays in the dialog until you press Done.
+  - **Backups.** A waiting task reads the task chain's backups from Settings when it starts or falls back, so a change of
+    one reaches every waiting task of its space at once. Only a task with backups of its own (`task add --set`) keeps them:
+    the question says how many, and **Apply** drops their own so they take Settings like the rest. When every waiting task
+    reads Settings already, the question says so and offers only **Done**.
   - **Which tasks.** Waiting means queued (after others, or held for room), To do and scheduled. Running, asking, ready,
     merging, done and archived tasks keep what they run on, and so does one already on the new worker. A scheduled task
     with no CLI of its own takes Settings when it starts, so it needs nothing; one the way back is starting again starts
@@ -601,7 +605,7 @@ machine does.
   preview says which. A half-applied profile would be a night with a day's CLI, so it is never written. Re-save the profile
   to fix it.
 - **A space added since the save** is left as it is; **a space removed** is skipped, and the preview names it.
-- **Waiting tasks.** When a task or reviewer setting changes, the question **Apply to the tasks already created?** follows
+- **Waiting tasks.** When a task, reviewer or backup setting changes, the question **Apply to the tasks already created?** follows
   once, for the spaces it reaches (as for a change in a table cell). On the command line, `--apply-waiting` answers it; without
   it the line says how many would change.
 - **Undo.** Before each apply, the values it changes are kept as an undo point (the last five). **Undo last apply** puts

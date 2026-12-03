@@ -70,13 +70,15 @@ async function box(loc: Locator) {
   return b
 }
 
-/** a task-agent change can ask about waiting tasks; leave them for their next start */
+/** a change can ask about waiting tasks, once per kind (the task agent's, a backup's): leave them for their next start, or
+ *  for a backup change with nothing to apply, say Done */
 async function onlyNew(page: Page) {
   await page.waitForTimeout(700)
   const ask = page.getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
-  if (await ask.count()) {
-    await ask.getByRole('button', { name: 'Only new tasks', exact: true }).click()
-    await ask.waitFor({ state: 'detached' })
+  for (let i = 0; i < 3 && (await ask.count()); i++) {
+    const leave = ask.getByRole('button', { name: 'Only new tasks', exact: true })
+    await ((await leave.count()) ? leave : ask.getByRole('button', { name: 'Done', exact: true })).click()
+    await page.waitForTimeout(300)
   }
 }
 
@@ -191,6 +193,77 @@ describe.skipIf(!browser)('reordering a model chain', () => {
       await reset()
     }
   }, 30_000)
+
+  test('desktop: a backup moved asks about the waiting tasks too, though only those with backups of their own take it', async () => {
+    if (!browser) return
+    await mixed()
+    const page = await browser.newPage({ viewport: { width: 1800, height: 900 } })
+    try {
+      await openModels(page)
+      await page.locator(`[data-chain="${ROW}|task.0"]`).waitFor()
+      // Backup 3 onto the place of Backup 2
+      const source = page.locator(`[data-chain="${ROW}|task.3"]`)
+      const target = page.locator(`[data-chain="${ROW}|task.2"]`)
+      await source.scrollIntoViewIfNeeded()
+      const from = await box(source)
+      const to = await box(target)
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+      await page.mouse.up()
+      const ask = page.getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
+      await ask.waitFor()
+      // the demo's waiting tasks of gtm read Settings' backups at their turn: there is nothing to apply, so the question says Done
+      expect(await ask.getByRole('button', { name: 'Done', exact: true }).count()).toBe(1)
+      expect(await ask.getByRole('button', { name: 'Only new tasks', exact: true }).count()).toBe(0)
+      expect((await ask.textContent()) ?? '').toContain("read Settings' backups at their turn anyway")
+      await ask.getByRole('button', { name: 'Done', exact: true }).click()
+      await ask.waitFor({ state: 'detached' })
+    } finally {
+      await page.close()
+      await reset()
+    }
+  })
+
+  test('desktop: a backup change asks the waiting task that keeps backups of its own, and Apply drops them', async () => {
+    if (!browser) return
+    const HP = 'p:vm-str:herdr-projects'
+    // the chain's five backups are on screen (as mixed() sets them), and HP-203 waits in herdr-projects with backups of
+    // its own (task add --set): a backup change reaches it
+    await mixed()
+    world.ownBackups.add('HP-203')
+    const page = await browser.newPage({ viewport: { width: 1800, height: 900 } })
+    try {
+      await openModels(page)
+      await page.locator(`[data-chain="${HP}|task.0"]`).waitFor()
+      const source = page.locator(`[data-chain="${HP}|task.3"]`)
+      const target = page.locator(`[data-chain="${HP}|task.2"]`)
+      await source.scrollIntoViewIfNeeded()
+      const from = await box(source)
+      const to = await box(target)
+      await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
+      await page.mouse.up()
+      const ask = page.getByRole('alertdialog', { name: 'Apply to the tasks already created?' })
+      // the drag writes the whole chain, so the task agent's question comes first: leave it, then the backup's one
+      await ask.waitFor()
+      await ask.getByRole('button', { name: 'Only new tasks', exact: true }).click()
+      await ask.filter({ hasText: 'has backups of its own from task add' }).waitFor()
+      expect((await ask.textContent()) ?? '').toContain('1 waiting task of herdr-projects (queued, To do, scheduled) has backups of its own from task add')
+      await ask.getByRole('button', { name: 'Apply to 1 task', exact: true }).click()
+      await ask.getByRole('button', { name: 'Done', exact: true }).waitFor()
+      expect((await ask.textContent()) ?? '').toContain('Backups applied to 1 waiting task.')
+      expect(world.ownBackups.has('HP-203')).toBe(false)
+      await ask.getByRole('button', { name: 'Done', exact: true }).click()
+      await ask.waitFor({ state: 'detached' })
+    } finally {
+      world.ownBackups.delete('HP-203')
+      for (const key of CHAIN_KEYS) vm().set(key, null, { space: 'herdr-projects' })
+      world.emit('snapshot')
+      await page.close()
+    }
+  })
 
   test('phone: the menu moves and inserts, and a held finger drags a whole entry up the list', async () => {
     if (!browser) return

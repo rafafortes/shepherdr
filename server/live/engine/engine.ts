@@ -33,6 +33,7 @@ import {
   type TaskStatus,
   type UpdateCard,
 } from '../../../shared/types.ts'
+import { BACKUP_KEYS, type WaitingKind } from '../../../shared/apply-waiting.ts'
 import { clockWords, startsLine } from '../../../shared/when.ts'
 import { Emitter } from '../../source.ts'
 import { spawn } from 'node:child_process'
@@ -450,6 +451,51 @@ export function askOf(text = ''): string | undefined {
 
 /** finished: merged, or closed with nothing to merge */
 export const ended = (t: TaskRec) => !!(t.merged || t.closed)
+
+/** a task's backup keys as it keeps them itself (task add --set, or a scheduled task's): none when it keeps none */
+export function ownBackups(t: TaskRec): Record<string, string> {
+  const set = t.scheduled ? { ...t.scheduled.set } : { ...t.set }
+  return Object.fromEntries(Object.entries(set).filter(([k]) => BACKUP_KEYS.includes(k)))
+}
+
+/** drops a task's own backup keys (its brief's and its other settings stay); a set left empty goes */
+export function dropOwnBackups(t: TaskRec) {
+  const strip = (set: Record<string, string> | undefined) => {
+    if (!set) return undefined
+    const rest = Object.fromEntries(Object.entries(set).filter(([k]) => !BACKUP_KEYS.includes(k)))
+    return Object.keys(rest).length ? rest : undefined
+  }
+  const set = strip(t.set)
+  if (set) t.set = set
+  else delete t.set
+  if (t.scheduled) {
+    const left = strip(t.scheduled.set)
+    if (left) t.scheduled.set = left
+    else delete t.scheduled.set
+  }
+}
+
+/** a waiting-task answer in words, by the kind of change it came from (the command line, a profile's line) */
+export function waitingLine(kind: WaitingKind | undefined, r: Retune) {
+  return kind === 'reviewer' ? reviewRetuneLine(r) : kind === 'backup' ? retuneBackupLine(r) : retuneLine(r)
+}
+
+/** a retuneBackups result in words, as the command line says it */
+export function retuneBackupLine(r: Retune) {
+  const n = (k: number, one: string) => `${k} ${k === 1 ? one : `${one}s`}`
+  const where = r.spaces.length === 1 ? `in ${r.spaces[0]!.name}` : `in ${r.spaces.length} spaces`
+  const bits = [
+    r.changed
+      ? `${n(r.changed, 'waiting task')} ${where} ${r.changed === 1 ? 'has' : 'have'} backups of ${r.changed === 1 ? 'its' : 'their'} own from task add and ${r.changed === 1 ? 'takes' : 'take'} what Settings name`
+      : r.follow
+        ? ''
+        : 'no waiting task changes',
+    r.follow ? `${n(r.follow, 'waiting task')} ${r.follow === 1 ? 'reads' : 'read'} Settings' backups at ${r.follow === 1 ? 'its' : 'their'} turn anyway` : '',
+    r.same ? `${r.same} already on Settings' backups` : '',
+    r.kept.length ? `${r.kept.join(', ')} ${r.kept.length === 1 ? 'keeps' : 'keep'} its own setting` : '',
+  ]
+  return `${bits.filter(Boolean).join('; ')}.`
+}
 
 /** a retuneWaiting result in words, as the command line says it */
 export function retuneLine(r: Retune) {
@@ -3310,6 +3356,64 @@ export class Engine extends Emitter<Events> {
     }
     if (!dry) for (const { t, on } of plan) this.setWorker(t.id, on)
     // the answer names each space as it shows; the scope and the settings keep the name it was added under
+    out.kept = out.kept.map((name) => this.places.shownName(name))
+    out.spaces = [...perSpace].map(([name, s]) => ({ name: this.places.shownName(name), ...s }))
+    return out
+  }
+
+  /**
+   * Settings' task backups changed (task.fallback…, backup.model, backup.effort, task.fallback<n>…): a waiting task reads
+   * Settings' backups when it starts or falls back, so only one with backups of its own (task add --set, or a scheduled
+   * one's) takes what Settings name now: its own backup keys go, and it follows Settings like the rest. Waiting tasks with
+   * none are `follow`, and a task already on the same backups is `same`. Running tasks keep what they run on. Scope as
+   * retuneWaiting: a space's own, or Everywhere's and this machine's with a space that sets the key keeping its own. `dry`:
+   * count only.
+   */
+  retuneBackups(scope: { space: string } | { key: string }, dry = false): Retune {
+    const out: Retune = { changed: 0, same: 0, follow: 0, pinned: 0, running: 0, started: 0, kept: [], spaces: [] }
+    const want = 'space' in scope ? this.addedNameOf(scope.space) : undefined
+    const plan: TaskRec[] = []
+    const perSpace = new Map<string, { on: Harness; changed: number }>()
+    for (const t of this.tasks) {
+      const space = this.nameOf(t)
+      if (t.archived || ended(t) || !space || ('space' in scope && space !== want)) continue
+      const waiting = WAITING.includes(this.statusOf(t))
+      if (!('space' in scope) && this.settings.pick(scope.key, { space }).from === 'space') {
+        if (waiting && !out.kept.includes(space)) out.kept.push(space)
+        continue
+      }
+      if (!waiting) {
+        out.running++
+        continue
+      }
+      const own = ownBackups(t)
+      if (!Object.keys(own).length) {
+        out.follow++
+        continue
+      }
+      if (!Object.entries(own).some(([k, v]) => this.settings.get(k, space) !== v)) {
+        out.same++
+        continue
+      }
+      out.changed++
+      out.pinned++
+      // the first backup a waiting task falls back on, or its primary when it has none: the words name a space's place
+      const primary = this.settings.harness('task', space)
+      const first = this.backupsFor('task', space)[0]?.to
+      const on = first ? backupHarness(first, primary) : primary
+      const s = perSpace.get(space) ?? { on, changed: 0 }
+      s.changed++
+      perSpace.set(space, s)
+      plan.push(t)
+    }
+    if (!dry)
+      for (const t of plan) {
+        dropOwnBackups(t)
+        const id = `backups:${t.id}:${Date.now()}`
+        this.chats.post(this.key(t), { id, card: { id, task: t.id, text: 'Backups take what Settings name now (its own from task add are dropped)' } })
+        this.saveNow()
+        this.settleOne(t)
+      }
     out.kept = out.kept.map((name) => this.places.shownName(name))
     out.spaces = [...perSpace].map(([name, s]) => ({ name: this.places.shownName(name), ...s }))
     return out

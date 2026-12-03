@@ -1643,9 +1643,10 @@ export type Action =
   | { type: 'space-order'; moves: { place: string; value: string | null }[] }
   /** Settings → Models: move a whole CLI/model/effort entry, or insert one on the row's CLI, at one scope in one write */
   | ({ type: 'model-chain'; role: MatrixRole; place?: string } & ({ op: 'move'; from: number; to: number } | { op: 'insert'; at: number; cli: string }))
-  /** a task agent Setting (task.agent, task.model, task.effort) changed at a level (place: a space, this machine, or none
-   *  for Everywhere): the waiting tasks it reaches take what Settings name for their space, as Start with… gives each
-   *  (engine retuneWaiting). dry: the counts only, for the question asked first. Running tasks keep their agent */
+  /** a task agent, reviewer or backup Setting changed at a level (place: a space, this machine, or none for Everywhere):
+   *  the waiting tasks it reaches take what Settings name for their space, as Start with… gives each (engine retuneWaiting;
+   *  a backup's: retuneBackups, for the tasks with backups of their own). dry: the counts only, for the question asked
+   *  first. Running tasks keep what they run on */
   | { type: 'apply-to-waiting'; key: string; place?: string; dry?: boolean }
   /** Settings → Models: every level's model settings as one table (read only; cells write setting, chain moves write model-chain) */
   | { type: 'models-matrix' }

@@ -414,13 +414,15 @@ export const TOPIC = {
                                                  Counts and limits take any number in their range.
                                                  models.maxAtOnce is a list, provider=N or model=N, comma-separated:
                                                  "pi.spark=4, claude/claude-opus-5-5=2" (this machine or Everywhere).
-                                                 --apply-waiting (task.agent, task.model, task.effort, or a reviewer.*
-                                                 key): the waiting tasks it reaches (of that space; else of each space
-                                                 of this machine that doesn't set it itself) start on what Settings
-                                                 name now, as Start with… gives each (a reviewer: their brief names
-                                                 it, and each one's agent hears it at its go; started tasks take a
-                                                 reviewer too, from their next round); running tasks keep their
-                                                 agent. advisor.* is refused: it applies at once already
+                                                 --apply-waiting (task.agent, task.model, task.effort, a reviewer.*
+                                                 or a backup key, task.fallback…): the waiting tasks it reaches (of
+                                                 that space; else of each space of this machine that doesn't set it
+                                                 itself) start on what Settings name now, as Start with… gives each
+                                                 (a reviewer: their brief names it, and each one's agent hears it at
+                                                 its go; started tasks take a reviewer too, from their next round; a
+                                                 backup: the waiting tasks with backups of their own take Settings'
+                                                 and the rest read them at their turn); running tasks keep what they
+                                                 run on. advisor.* is refused: it applies at once already
   shepherdr automation add "<name>" --task "<title>" [--brief "<brief>"] [--when "<time rule>"] [--on "<events>"]
                          [--agent CLI] [--model ID] [--effort LEVEL] [--space NAME] [--set KEY=VALUE …]
                                                  each run adds that task to the space, with a fresh agent; its title is

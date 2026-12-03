@@ -213,6 +213,8 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     for (const rec of demoEvalRecords(now)) ledger.recordTask(rec)
     return ledger
   })()
+  /** the demo tasks that keep backups of their own (task add --set): a backup change's question reaches them */
+  ownBackups = new Set<string>()
   tasks: Task[] = D.tasks().map((t) => ({
     base: 'main',
     ...(DEMO_PRS[t.id] ? { ...t, pr: DEMO_PRS[t.id] } : t),
@@ -1141,7 +1143,8 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       case 'apply-to-waiting': {
         // as the live one, for this machine's spaces: the waiting tasks of the place (or of each space that doesn't set
         // the key itself) take what its Settings name now. A task agent's key: the CLI, which a demo task has one of, so
-        // only that is compared. A reviewer's: the Reviewer line of its brief's Settings block is written again
+        // only that is compared. A reviewer's: the Reviewer line of its brief's Settings block is written again. A
+        // backup's: the waiting tasks with backups of their own (ownBackups) take Settings', the rest read them (follow)
         const kind = waitingKind(a.key)
         if (!kind) return { ok: false, error: a.key.startsWith('advisor.') ? ADVISOR_AT_ONCE : `${a.key} is not a task agent or reviewer setting.` }
         const bySpace = a.place?.startsWith('p:')
@@ -1178,6 +1181,13 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
                 else out.started++
                 if (!a.dry) t.desc = desc
               }
+            } else if (kind === 'backup') {
+              // a waiting task with backups of its own (ownBackups) takes Settings' now, and Apply drops its own; the rest
+              // read Settings' when they start or fall back
+              if (this.ownBackups.has(t.id)) {
+                changed++
+                if (!a.dry) this.ownBackups.delete(t.id)
+              } else out.follow++
             } else if (!t.agent) out.follow++
             else if (t.agent.cli === CLI_NAME[on.kind]) out.same++
             else {

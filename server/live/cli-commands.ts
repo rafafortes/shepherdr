@@ -31,7 +31,7 @@ import type { Chats } from './chats.ts'
 import { accountIds } from './cli-accounts.ts'
 import { HELD_NAMED, HOME_NO_PLACE, minutesOf, statusLine } from './cli-shared.ts'
 import { swallowedReport } from './debug.ts'
-import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type Retune, retuneLine, reviewRetuneLine, type TaskRec } from './engine/engine.ts'
+import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
 import { validateBase } from './engine/git.ts'
 import { clockOf, HOLD_DEFAULT, HOLD_MAX } from './engine/line-hold.ts'
 import type { LineView } from './engine/merge.ts'
@@ -897,7 +897,7 @@ export class CliCommands {
         if (EXECUTABLE_KEYS.has(a1) && !ctx.local) throw new Error('Set it in Settings: a command here can only be changed from the Settings page.')
         const waiting = p.flags.has('apply-waiting')
         if (waiting && a0 === 'set' && a1.startsWith('advisor.')) throw new Error(`${ADVISOR_AT_ONCE} Set it without --apply-waiting.`)
-        if (waiting && (a0 !== 'set' || !waitingKind(a1))) throw new Error('--apply-waiting goes with shepherdr set task.agent, task.model, task.effort or a reviewer.* key')
+        if (waiting && (a0 !== 'set' || !waitingKind(a1))) throw new Error('--apply-waiting goes with shepherdr set task.agent, task.model, task.effort, a reviewer.* or a backup key (task.fallback…)')
         // Everywhere unless it says --machine (this machine's own) or --space NAME (that space's own)
         const named = one(p, 'space')
         const pr = named ? (this.places.find(named)?.id === placeId.home() ? '~' : this.projectFor(p, ctx).name) : undefined
@@ -917,7 +917,7 @@ export class CliCommands {
         }
         this.settingChanged(a1)
         const applied = waiting ? this.applyWaiting(a1, level) : undefined
-        const appliedWords = applied ? (waitingKind(a1) === 'reviewer' ? reviewRetuneLine(applied) : retuneLine(applied)) : undefined
+        const appliedWords = applied ? waitingLine(waitingKind(a1), applied) : undefined
         // the space as it shows (its settings are keyed by the name it was added under, and --space may name it by that)
         const where = pr ? `${this.places.nameOf(pr === '~' ? placeId.home() : placeId.space(pr)) ?? named}'s` : level === 'machine' ? `${NAME}'s` : "Everywhere's"
         const now = this.settings.get(a1, pr)
