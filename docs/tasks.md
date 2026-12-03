@@ -235,6 +235,14 @@
     each one, short: `Waiting: pi · spark 1/1 · codex out` (its row's title, and its card and replies, say it in full: `Codex (default) (out until 17:00)`), ending
     `every model it may use is full or out`. A cut-off task's takeover skips the full backups the same way and, with none with
     room, waits (`Waiting: …`) until one frees. Its way back to the primary is in [settings](settings.md) (the caps and the chain).
+  - **Before a run-out, by the quota switch.** A backup takes over after an error, a cap or a run-out, and now also before the
+    quota is used up: where a space sets `quota.switchAt` (off by default), a new start skips an entry whose provider has a
+    usable reading with a window at or past it (`Started on Codex: claude is at its quota switch point (5 h window at 86%,
+    switch at 80%) until Today 14:00` in its chat). With no entry left it starts on the first one anyway, or, where
+    `quota.switchLast` says wait for the refill, is held (`Waiting: pi · opencode-go at 142% (Week, switch 80%)`, ending
+    `every model it may use is full, out or at its quota switch point`) until a window refills or a fresher reading is
+    under it. Running agents are never touched, and the way back never returns to a provider at its switch point.
+    [Quota switch](settings.md#quota-switch) has the readings that count and the rules.
 - A space may have a **merge gate** (Settings → How tasks work → Merge gate, `merge.gate`, off by default; a task's own
   `--set merge.gate=…` wins): a command run in the task's worktree after its rebase and before its change goes into its
   base — the merge made here and the merge of its pull request alike —, with `SHEPHERDR_TASK` and `SHEPHERDR_BASE` set.

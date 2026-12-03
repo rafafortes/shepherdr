@@ -74,6 +74,16 @@ A refused request gets a page with the exact command for the host it saw, and th
 published page keeps working once its name is set. `x-forwarded-host` is deliberately not trusted here: a browser can
 send that header itself.
 
+## The quota switch
+
+Two new settings, both at Everywhere, a machine or a space: `quota.switchAt` (a share, or off) and `quota.switchLast` (use it anyway,
+or wait for the refill). **`quota.switchAt` is off by default, so nothing changes when you update**: a backup takes over only
+after an error, a cap or a run-out, as before. Set it in Settings → Models → Limits & usage → Quota settings, or with `shepherdr set
+quota.switchAt 80%` (`--space NAME` for one space), and a new start leaves a provider whose quota window is at or past that
+share. The Quotas switches and the warning share moved into the same closed Quota settings line. How it works, which reading
+covers which model, and when a reading is ignored (a failed read, a stale figure after 25 minutes, an API-key login):
+[Quota switch](settings.md#quota-switch). Going back to an older release leaves the two keys in `settings.json`, unread.
+
 ## Lists of available models
 
 Every chat CLI has a list of the models it offers on a machine (`claude.models`, `codex.models`, `pi.models`,

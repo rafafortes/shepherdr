@@ -800,7 +800,11 @@ when it is shown again.
   Command Code's account read on its Command Code provider (it needs `COMMANDCODE_API_KEY` in Secrets, and says so, with a
   button to Secrets, until it is there) and OpenCode Go's estimate on its OpenCode Go provider, and its local servers have
   none; OpenCode has the same OpenCode Go estimate on its OpenCode Go provider, and Zen and the rest have none; Antigravity has
-  none. The [Quotas](#quotas) switches that turn a read on are above the table.
+  none. The [Quota settings](#quotas) line above the table holds the switches that turn a read on.
+  Each bar has a **mark at the quota switch point** (this machine's, and each space's own that differs, each titled with its
+  level), and where a window is at one the provider says what that level does now: `New starts go to backups until Thu 5:29 AM ·
+  5 h window at 86%` (an estimate says so, and with no refill time it says until a fresher reading is below it). See
+  [Quota switch](#quota-switch).
 - **Kept short.** The models with no limit of their own or covering them, no sub-limit in a space, nothing running or held on
   them and not out fold into one line per CLI (`14 models with no limit · Show`, then Hide). A **search box** finds a model
   or a provider by name or key, listing the quiet ones it finds without their fold. A model a cap, a slot, a run or usage
@@ -882,9 +886,11 @@ cap. Another machine's tasks are not in this machine's caps, and its numbers are
 
 ## Quotas
 
-Settings → Models → Limits & usage shows the **Quotas** section above its providers' table (it is not a page of its own): a
-switch for each quota read, and the share at which Shepherdr warns. Everywhere only. Each read runs on the main machine; a worker shows that it reads
-nothing here.
+Settings → Models → Limits & usage has one closed line above its providers' table, **Quota settings**, that says its state in
+words (`reads Claude Code, Command Code, OpenCode Go (estimate) · warn at 80% · switch off`; a space's own switch point is
+named). Opened, it holds the **Quotas** section (it is not a page of its own): a switch for each quota read, and the share
+at which Shepherdr warns, Everywhere only, and the [quota switch](#quota-switch) as a table. Each read runs on the main
+machine; a worker shows that it reads nothing here.
 
 - **Claude Code** (`quota.claude`, on by default): Claude Code's own `/usage`, in one short `claude -p /usage` run (every
   ten minutes, and at start). The run is **sealed by bubblewrap** (`bwrap`): the whole disk read-only, a throwaway `/tmp`, so
@@ -930,6 +936,51 @@ shepherdr set quota.commandcode off     # no Command Code read, even with the ke
 shepherdr set quota.opencodeGo off      # no OpenCode Go estimate
 shepherdr set quota.alertAt 80%         # warn at 80 %, the default
 shepherdr set quota.alertAt off         # only a run-out alerts
+```
+
+### Quota switch
+
+A backup used to take over only after a provider error, a cap or a run-out. The quota switch makes a **new start** leave a
+provider **before its quota is used up**: an entry of a chain whose provider has a usable reading with any window at or past the
+threshold is skipped for the next entry, until that window refills or a fresher reading is below it. It applies to a new start
+of every role (a task, a coordinator, a reviewer round, the advisor) and to a takeover after a cut-off. It is a table in the
+Quota settings line, with a row for Everywhere, this machine and each space, edited and reset like the other limits (a space inherits
+the machine, and the machine Everywhere), so a low-priority space can leave a provider at 60% while another goes on to 90%.
+
+- **Switch to backups at** (`quota.switchAt`, 10 to 99 %, or off; **off by default**, so nothing changes until it is set): the share
+  of a window at which a new start leaves its provider.
+- **If no entry can start** (`quota.switchLast`): when the threshold alone keeps every entry of a chain from starting.
+  **Use it anyway** (the default): the first entry held only by the threshold starts, so the threshold never stalls a task.
+  **Wait for the refill**: the task is held like a run-out (`Waiting: pi · opencode-go at 142% (Week, switch 80%)`, its title and
+  card say the window, the switch point and the refill) until a window refills or a fresher reading is below the threshold.
+
+Which reading covers which model is the one the Usage column shows: Claude Code's `/usage` for Claude Code models (the
+subscription login only: an API-key login shows no plan limits, so it is never skipped, and another login of
+`accounts.json` has its own reading), Command Code's account read for pi's `commandcode` models, and OpenCode Go's estimate for the
+`opencode-go` models of pi and of OpenCode (called an estimate wherever it is said). Codex, Antigravity, pi's local servers and
+OpenCode Zen have no reading, so they are never skipped. The reads run on the main machine: a worker machine has none and skips nothing.
+
+A reading **decides only when it is usable**, and anything doubtful leaves the start alone (it fails open): its switch is on, its
+last read neither failed nor gave a hint (no key, no bubblewrap), and it is **not stale**. The reads run every ten minutes, so a
+read figure older than **25 minutes** (two missed reads and a slow one) is ignored; an estimate is worked out at each look and is
+never stale. A window that refilled since its read says nothing of now.
+
+- A hard reason comes first: an entry that is also full, out or blocked is skipped for that, not as quota.
+- **Running agents are never touched.** A start by hand, a relaunch and the restart sheet ignore the threshold (the provider is
+  your choice there).
+- [When the primary is back](#when-the-primary-is-back) never sends work back to a primary at or past the threshold: the way
+  back waits for the reading to fall, whatever "If no entry can start" says.
+- When a read finishes (a figure, a failure or a hint), or any of these keys changes, the waiting tasks decide again.
+- A chain cell and the chain editor mark an entry at its level's switch point like a run-out (`quota 86% until Today 14:00`,
+  `quota 142% (estimate)`), and the Summary warns when a role's whole chain is at its space's switch point (a risk where the
+  space waits, a note where it uses the first entry anyway).
+
+```sh
+shepherdr set quota.switchAt 80%                      # every space leaves a provider at 80 %
+shepherdr set quota.switchAt 60% --space lyvora-app   # a low-priority space leaves it sooner
+shepherdr set quota.switchLast "wait for the refill" --space lyvora-app
+shepherdr unset quota.switchAt --space lyvora-app     # follows the machine, then Everywhere again
+shepherdr set quota.switchAt off                      # the default: only a run-out, a cap or an error moves a start
 ```
 
 ## Backup agents
