@@ -84,7 +84,7 @@ build, check and review the work is your own judgment.
    reviewer to use, and that round is counted only then. When every reviewer is blocked (0 allowed in Settings → Models → Limits & usage),
    nothing waits and no round is counted: the answer says `No reviewer may run under the limits: every reviewer <id> may use
    is blocked (0 allowed).` (or, for models off the available models list, `No reviewer may run: every reviewer <id> may use
-   is not on the available models list.`) Then run no review at all: say in your summary that this review did not run because
+   is not on the available models list.`, and for a CLI set to offer no model, `… is on a CLI that offers no model.`) Then run no review at all: say in your summary that this review did not run because
    of the limits, and report without it.
    If the answer says a pane could not open, the round is already counted: run the headless line it prints in the
    foreground, its stdin closed (`< /dev/null`) and under `timeout 900`, not 540. Raise your shell tool's timeout as far

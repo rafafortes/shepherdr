@@ -298,7 +298,7 @@ describe('Move blocked models here: the plan', () => {
     const plan = movePlan(input(blocked('claude/claude-fable-5-1=0, claude/claude-opus-5-5=0, claude/claude-haiku-5-5=0, agy/claude-opus-5-5=0')))
     expect(plan.skipped).toEqual([])
     expect(plan.clis.map((c) => [c.kind, c.text, c.entries]).sort()).toEqual([
-      ['agy', 'gemini-3.8-flash'],
+      ['agy', 'gemini-3.8-flash', 1],
       ['claude', 'none', 3],
     ])
     // the three models become unavailable, and the entries of every one go

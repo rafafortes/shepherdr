@@ -256,7 +256,7 @@ for (const kind of Object.keys(CASES) as Kind[]) {
         expect(chosen).toEqual({ harness: 'next', index: 1, skipped: [{ harness: 'mine', why: 'blocked', name: kind, unavailable: true, noModels: true }] })
       }
       // only it in the chain: nothing starts, and nothing can free up (blocked, not full): the held row says the CLI offers no model
-      const wait = must('wait' in choose({ ...input, options: [{ harness: 'mine', key: defaultKey(kind) }] }) ? choose({ ...input, options: [{ harness: 'mine', key: defaultKey(kind) }] }) : undefined)
+      const wait = choose({ ...input, options: [{ harness: 'mine', key: defaultKey(kind) }] })
       if (!('wait' in wait)) throw new Error('expected a wait')
       expect(blockedOnly(wait)).toBe(true)
       expect(allBlocked(wait.wait)).toBe(true)
