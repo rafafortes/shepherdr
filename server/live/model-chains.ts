@@ -55,6 +55,8 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
   const src = levels.find((l) => l.id === from)
   if (!src) return { error: 'No such level.' }
   if (src.kind === 'all') return { error: "This is Everywhere's chain already." }
+  // what a request names is the levels' ids or `all`: any other word is refused, never read as every level
+  if (reset !== undefined && reset !== 'all' && !Array.isArray(reset)) return { error: 'No such level.' }
   if (Array.isArray(reset) && reset.some((id) => !levels.some((l) => l.id === id && l.kind !== 'all'))) return { error: 'No such level.' }
   const entries = s.chainAt(role, src.level)
   const written = s.chainWrites(role, entries, 'all')

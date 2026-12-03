@@ -295,6 +295,8 @@ describe('Make this the default for the levels chosen: their own chain is remove
     expect(read(p, space('b'))?.from).toBe('machine')
     expect(chainDefault(site(s, SIX), 'task', space('a'), [space('nope')])).toEqual({ error: 'No such level.' })
     expect(chainDefault(site(s, SIX), 'task', space('a'), ['all'])).toEqual({ error: 'No such level.' })
+    // a word that is neither `all` nor a list of ids is refused: it is never read as every level
+    expect(chainDefault(site(s, SIX), 'task', space('a'), 'none' as never)).toEqual({ error: 'No such level.' })
   })
 
   test('a machine that sets only one key has it removed when chosen, and reads the rest from the new default either way', () => {
