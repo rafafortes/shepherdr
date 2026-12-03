@@ -155,6 +155,16 @@ describe('the controls of an entry and the writes a change makes', () => {
     expect(writesOf(m, gtm, t, 'task.agent', 'off')).toEqual([['task.agent', 'off']])
     // an effort alone is one write; a plain column's change is its one write
     expect(writesOf(m, gtm, t, 'task.effort', 'low')).toEqual([['task.effort', 'low']])
+    // a model change keeps the effort the new model takes and sends one it lacks back to default: GPT-6-Sol takes ultra,
+    // GPT-6-Luna does not, GPT-5.6-Sol does
+    const codex = table(fresh({ spaces: { gtm: { 'task.agent': 'Codex', 'task.model': 'GPT-6-Sol', 'task.effort': 'ultra' } } }))
+    const luna = rowOf(codex, 'p:box:gtm')
+    const first = { slot: slot(codex, 'task.0') }
+    expect(writesOf(codex, luna, first, 'task.model', 'GPT-6-Luna')).toEqual([
+      ['task.model', 'GPT-6-Luna'],
+      ['task.effort', 'default'],
+    ])
+    expect(writesOf(codex, luna, first, 'task.model', 'GPT-5.6-Sol')).toEqual([['task.model', 'GPT-5.6-Sol']])
     const plain = m.plain[0]
     if (!plain) throw new Error('no plain column')
     expect(writesOf(m, gtm, { plain }, 'space.maxTasks', '3')).toEqual([['space.maxTasks', '3']])
