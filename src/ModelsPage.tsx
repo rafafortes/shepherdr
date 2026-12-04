@@ -127,7 +127,7 @@ function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; p
   return (
     <Lazy>
       {tab === 'priority' ? (
-        <PriorityTab phone={phone} />
+        <PriorityTab phone={phone} warnings={summary?.warnings ?? []} />
       ) : tab === 'available' ? (
         <div className={phone ? 'px-4 pb-6' : 'px-6 pb-8'}>
           <AvailableModels phone={phone} />

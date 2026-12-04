@@ -93,10 +93,10 @@ describe('models.minPriority: every model of the chain kept, the task waits and 
 describe('models.minPriority: a model the human chose runs on it, with a warning', () => {
   test('Start with… a kept model for a normal task: it runs on it, and the warning says so', async () => {
     const w = fresh(KEPT)
-    const s = add(w, await w.places.add(repo(), 'kept-human'), 'K1', undefined, { kind: 'codex' })
+    const s = add(w, await w.places.add(repo(), 'kept-human'), 'K1', undefined, { kind: 'codex', model: 'default' })
     const warning = w.engine.keptChosen(s, { kind: 'pi', model: SPARK })
     expect(warning).toBe('pi · spark/qwen3.8-flash-next-mlx4-mtp-tensorfold is kept for high priority and above: this task runs on it anyway, as you chose.')
-    expect(w.engine.keptChosen(s, { kind: 'codex' })).toBeUndefined()
+    expect(w.engine.keptChosen(s, { kind: 'codex', model: 'default' })).toBeUndefined()
     expect(s.keptOk).toEqual([`pi.${SPARK}`])
     // Start with… picks it: the worker is set as the human chose it, and the task runs on it
     w.engine.setWorker(s.id, { kind: 'pi', model: SPARK })

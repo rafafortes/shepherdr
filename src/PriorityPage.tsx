@@ -7,9 +7,10 @@
 // none of these keys.
 import clsx from 'clsx'
 import { useState } from 'react'
-import type { MatrixRow, ModelsMatrix } from '@shared/types.ts'
+import type { MatrixRow, ModelsMatrix, SummaryWarning } from '@shared/types.ts'
 import { foldOf, kindWords } from './chain-view.ts'
 import { FoldLine } from './ModelChains.tsx'
+import { KeptModels } from './KeptModels.tsx'
 import { setModelsTab } from './settings-parts.tsx'
 import { Small } from './ui.tsx'
 import { useChains, useMatrix } from './useChains.tsx'
@@ -24,13 +25,13 @@ function Intro({ phone }: { phone: boolean }) {
   )
 }
 
-export default function PriorityPage({ phone }: { phone: boolean }) {
+export default function PriorityPage({ phone, warnings = [] }: { phone: boolean; warnings?: SummaryWarning[] }) {
   const { m, setM, failed } = useMatrix(undefined, true)
   if (!m) return <p className={clsx('pt-5 text-fg2', phone ? 'px-4' : 'px-6')}>{failed || 'Reading every level…'}</p>
-  return <Priority m={m} setM={setM} phone={phone} />
+  return <Priority m={m} setM={setM} phone={phone} warnings={warnings} />
 }
 
-function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix) => void; phone: boolean }) {
+function Priority({ m, setM, phone, warnings }: { m: ModelsMatrix; setM: (m: ModelsMatrix) => void; phone: boolean; warnings: SummaryWarning[] }) {
   const { open, setOpen, chainCell, chainError, dialogs } = useChains(m, setM, phone, true)
   // the spaces that set nothing are one line; opened, each is a row of its own
   const [unfolded, setUnfolded] = useState(false)
@@ -86,6 +87,7 @@ function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix)
     return (
       <div data-priority-page className="flex flex-col gap-5 px-4 pt-5 pb-6">
         <Intro phone />
+        <KeptModels m={m} setM={setM} phone warnings={warnings} />
         {errorLine}
         {shownRows.map(card)}
         {folded.length ? (
@@ -117,6 +119,7 @@ function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix)
   return (
     <div data-priority-page className="flex w-full flex-col gap-3 px-6 pt-5 pb-8">
       <Intro phone={false} />
+      <KeptModels m={m} setM={setM} phone={false} warnings={warnings} />
       {errorLine}
       {/* fixed columns: a chain's lines wrap inside its cell, so the table is never wider than its page */}
       <table aria-label="Models by priority" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
