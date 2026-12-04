@@ -809,7 +809,7 @@ export const CATALOG: Section[] = [
         key: MIN_PRIORITY_KEY,
         value: 'off',
         text: true,
-        hint: 'Keeps a model for the tasks at or above a priority: claude/claude-haiku-5-5=high keeps Haiku 5.5 for High and Critical tasks, pi.anthropic=critical keeps every pi Anthropic model for Critical ones. A provider (claude, pi.anthropic) or one model (claude/claude-haiku-5-5; its own entry wins over its provider\'s). A task below the level never starts, resumes or takes over on it: that model counts as blocked for that task alone, so its chain goes on to the next model, and a task whose every model is kept waits and says why. Agents already running on it keep running. Coordinators and the advisor are outside it. Off: no models kept.',
+        hint: "Keeps a model for the tasks at or above a priority: claude/claude-haiku-5-5=high keeps Haiku 5.5 for High and Critical tasks, pi.anthropic=critical keeps every pi Anthropic model for Critical ones. A provider (claude, pi.anthropic) or one model (claude/claude-haiku-5-5; its own entry wins over its provider's). A task below the level never starts, resumes or takes over on it: that model counts as blocked for that task alone, so its chain goes on to the next model, and a task whose every model is kept waits and says why. Agents already running on it keep running. Coordinators and the advisor are outside it. Off: no models kept.",
       },
     ],
   },
@@ -1333,8 +1333,7 @@ export class Settings {
       else if (key === MIN_PRIORITY_KEY) {
         const p = parseMinPriority(value)
         value = p.ok && p.entries.length ? formatMinPriority(p.entries) : 'off'
-      }
-      else if (key === 'models.maxAtOnce') {
+      } else if (key === 'models.maxAtOnce') {
         // old provider names are written in the harness form, and a model's own limit above its provider's is lowered to it:
         // the note says what was kept instead
         const fit = fitCaps(value)

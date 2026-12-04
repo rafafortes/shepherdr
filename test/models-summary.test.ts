@@ -739,7 +739,7 @@ describe('models.minPriority: a kept model in Normal’s chain is a warning, nam
     expect(kept.length).toBeGreaterThan(0)
     expect(kept[0]).toMatchObject({ level: 'risk', go: { slot: 'task.0' } })
     expect(kept[0]?.words).toContain('is kept for high priority and above')
-    expect(kept[0]?.words).toContain("in the Normal chain: Normal tasks skip it and take the next backup.")
+    expect(kept[0]?.words).toContain('in the Normal chain: Normal tasks skip it and take the next backup.')
   })
 
   test('kept for Critical: High follows Normal’s chain, so the warning says High too', () => {

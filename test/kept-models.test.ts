@@ -86,7 +86,15 @@ describe('the chooser: a model kept for a higher level is blocked for a task bel
 
   test('a normal task skips the kept primary to its backup, and says why when it waits', () => {
     const entries = [{ pattern: 'claude/claude-haiku-5-5', level: 'high' as const }]
-    const c = choose<string>({ space: 's', options: [opt('claude/claude-haiku-5-5', 'Claude Code · Haiku 5.5'), opt('codex/gpt-5-5')], runs: [], machine: [], own: [], level: 'normal', kept: kept(entries) })
+    const c = choose<string>({
+      space: 's',
+      options: [opt('claude/claude-haiku-5-5', 'Claude Code · Haiku 5.5'), opt('codex/gpt-5-5')],
+      runs: [],
+      machine: [],
+      own: [],
+      level: 'normal',
+      kept: kept(entries),
+    })
     expect('harness' in c && c.harness).toBe('codex/gpt-5-5')
     const only = choose<string>({ space: 's', options: [opt('claude/claude-haiku-5-5', 'Claude Code · Haiku 5.5')], runs: [], machine: [], own: [], level: 'normal', kept: kept(entries) })
     expect('wait' in only && only.wait[0]?.kept).toEqual({ level: 'high', pattern: 'claude/claude-haiku-5-5', label: 'Claude Code · Haiku 5.5' })

@@ -15,7 +15,7 @@
 import { BLOCKED, NO_MODELS, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
 import { type KeptEntry, keptLevelWords, mayRun } from '../../../shared/kept-models.ts'
-import { type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
+import type { PriorityLevel, RaisedLevel } from '../../../shared/priority.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 
 /** a role that runs an agent on this machine: a task's, a coordinator's, and the headless runs (leases) of the advisor and
@@ -154,8 +154,9 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       continue
     }
     // a model kept for a higher priority than the task's: blocked for this task alone, the chain goes on to its next model
-    const keep = o.allow || input.level === undefined ? undefined : input.kept?.(o.key)
-    if (keep && !mayRun(input.level!, keep)) {
+    const level = input.level
+    const keep = o.allow || level === undefined ? undefined : input.kept?.(o.key)
+    if (keep && level !== undefined && !mayRun(level, keep)) {
       skipped.push({ harness: o.harness, why: 'blocked', name: keep.pattern, kept: { level: keep.level, pattern: keep.pattern, label: o.label ?? patternWords(keep.pattern) } })
       continue
     }
@@ -245,7 +246,13 @@ export function blockedWords(wait: Blocked<unknown>[]): { is: string; fix: strin
   const zero = wait.some((b) => !b.unavailable && !b.kept)
   // a model kept for a higher priority than the task's: the words name the models (capWords), as the row of a task that
   // is kept from every model it may use says (`Haiku 5.5 is kept for high priority and above`)
-  if (wait.every((b) => b.kept)) return { is: 'kept for a higher priority', fix: 'raise the task, or change the models kept', at: ' in Settings → Models → Priority', row: wait.map((b) => capWords(b as Blocked<unknown>)).join('; ') }
+  if (wait.every((b) => b.kept))
+    return {
+      is: 'kept for a higher priority',
+      fix: 'raise the task, or change the models kept',
+      at: ' in Settings → Models → Priority',
+      row: wait.map((b) => capWords(b as Blocked<unknown>)).join('; '),
+    }
   if (wait.some((b) => b.kept)) {
     const parts = [zero ? '0 allowed' : '', gone ? 'unavailable' : '', 'kept for a higher priority'].filter(Boolean).join(', or ')
     return { is: `blocked (${parts})`, fix: 'change its agent, a limit, the models kept, or raise the task', at: ' in Settings', row: `Blocked: every model it may use is ${parts}` }

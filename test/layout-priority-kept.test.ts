@@ -54,7 +54,10 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
       await item.getByRole('button', { name: 'critical', exact: true }).click()
       await settled(page)
       expect(await kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).getAttribute('aria-pressed')).toBe('true')
-      await kept(page).getByRole('listitem').getByRole('button', { name: /^Remove / }).click()
+      await kept(page)
+        .getByRole('listitem')
+        .getByRole('button', { name: /^Remove / })
+        .click()
       await settled(page)
       expect(await kept(page).count()).toBe(0)
     } finally {

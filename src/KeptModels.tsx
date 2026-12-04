@@ -9,7 +9,7 @@ import { formatMinPriority, type KeptEntry, MIN_PRIORITY_KEY, parseMinPriority }
 import { patternWords } from '@shared/harness.ts'
 import type { MatrixRow, ModelsMatrix, SummaryWarning } from '@shared/types.ts'
 import { act } from './kernel.ts'
-import { Small } from './ui.tsx'
+import { Primary, Small } from './ui.tsx'
 import { Refused } from './settings-parts.tsx'
 
 /** the row a change is written at by default: Everywhere (the first row of the table) */
@@ -69,8 +69,8 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
       <div className="flex flex-col gap-1">
         <h3 className="font-medium">Kept for a priority</h3>
         <Small className="text-pretty">
-          A model kept for High or Critical runs only the tasks at or above that level. A lower task skips it to its next backup, and a task whose every model is kept waits
-          and says why. You can still start it by hand (Start with…), with a warning. Coordinators are outside this rule.
+          A model kept for High or Critical runs only the tasks at or above that level. A lower task skips it to its next backup, and a task whose every model is kept waits and says why. You can still
+          start it by hand (Start with…), with a warning. Coordinators are outside this rule.
         </Small>
       </div>
       <label className="flex flex-wrap items-center gap-2 text-[0.8125rem] text-fg2">
@@ -89,7 +89,7 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
           {entries.map((e) => (
             <li key={e.pattern} data-kept={e.pattern} className={clsx('flex flex-wrap items-center gap-2', phone ? 'text-[0.9375rem]' : 'text-[0.8125rem]')}>
               <span className="min-w-0 flex-1 truncate">{words(e.pattern)}</span>
-              <span role="group" aria-label={`Level of ${words(e.pattern)}`} className="flex gap-1">
+              <fieldset aria-label={`Level of ${words(e.pattern)}`} className="flex gap-1">
                 {(['high', 'critical'] as const).map((lv) => (
                   <button
                     key={lv}
@@ -97,13 +97,22 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
                     disabled={busy}
                     aria-pressed={e.level === lv}
                     onClick={() => setLevelOf(e.pattern, lv)}
-                    className={clsx('press-dim rounded-row px-2 py-0.5 capitalize', e.level === lv ? 'bg-accent text-accent-fg' : 'text-fg2 shadow-[inset_0_0_0_1px_var(--line)]')}
+                    className={clsx(
+                      'press-dim rounded-row px-2 py-0.5 capitalize',
+                      e.level === lv ? 'font-medium text-accent shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'text-fg2 shadow-[inset_0_0_0_1px_var(--line)]',
+                    )}
                   >
                     {lv}
                   </button>
                 ))}
-              </span>
-              <button type="button" disabled={busy} onClick={() => remove(e.pattern)} aria-label={`Remove ${words(e.pattern)}`} className="press-dim rounded-row px-2 py-0.5 text-fg2 hover:text-need-fg">
+              </fieldset>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => remove(e.pattern)}
+                aria-label={`Remove ${words(e.pattern)}`}
+                className="press-dim rounded-row px-2 py-0.5 text-fg2 hover:text-need-fg"
+              >
                 Remove
               </button>
             </li>
@@ -133,9 +142,9 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
           <option value="high">High and above</option>
           <option value="critical">Critical only</option>
         </select>
-        <button type="button" disabled={busy} onClick={add} className={clsx('press-dim rounded-row bg-accent px-3 py-1.5 text-accent-fg', phone && 'w-full')}>
+        <Primary disabled={busy} onClick={add} className={clsx(phone && 'w-full')}>
           Keep for this level
-        </button>
+        </Primary>
       </div>
       {error ? <Refused text={error} /> : null}
       {shown.map((w) => (

@@ -23,7 +23,6 @@ function fresh(kept = 'off') {
 
 const kindOf = (w: ReturnType<typeof world>, key: string) => ([...w.started].reverse().find((s) => s.key === key) as { kind?: string } | undefined)?.kind
 const startedOn = (w: ReturnType<typeof world>, id: string) => w.started.some((s) => s.key === `${id}/Agent`)
-const cards = (w: ReturnType<typeof world>, key: string) => w.posted.filter((x) => x.key === key && x.card).map((x) => x.card!.text)
 
 /** a task on pi's spark model (its primary, by default; Backup 1 is Codex), with the given priority */
 function add(w: ReturnType<typeof world>, p: { name: string }, title: string, level?: 'high' | 'critical', agent = { kind: 'pi', model: SPARK }) {

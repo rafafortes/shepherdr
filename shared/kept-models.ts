@@ -30,7 +30,13 @@ export function parseMinPriority(text: string): { ok: true; entries: KeptEntry[]
     if (!bit) return { ok: false, error: `An entry is empty. ${KEPT_HINT}` }
     const eq = bit.lastIndexOf('=')
     const pattern = eq < 0 ? '' : bit.slice(0, eq).trim().toLowerCase()
-    const level = eq < 0 ? '' : bit.slice(eq + 1).trim().toLowerCase()
+    const level =
+      eq < 0
+        ? ''
+        : bit
+            .slice(eq + 1)
+            .trim()
+            .toLowerCase()
     if (!MODEL_PATTERN.test(pattern)) return { ok: false, error: `${bit.slice(0, eq < 0 ? undefined : eq).trim() || bit} is no provider or model. ${KEPT_HINT}` }
     if (!(RAISED_LEVELS as readonly string[]).includes(level)) return { ok: false, error: `${pattern} needs a level, high or critical, not "${level || 'nothing'}". ${KEPT_HINT}` }
     if (entries.some((e) => e.pattern === pattern)) return { ok: false, error: `${pattern} is set twice. ${KEPT_HINT}` }

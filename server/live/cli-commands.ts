@@ -1747,7 +1747,8 @@ export class CliCommands {
       })
       if (kept.ok.length) this.engine.keepOk(t, kept.ok)
       // a task added at a level that is not normal says so at the end of its answer; a normal one's words stay as they were
-      const raised = (t.priorityLevel ? ` Its priority is ${t.priorityLevel}${t.priorityLevel === 'critical' ? ', which is first in line as well' : ''}.` : '') + kept.warnings.map((w) => ` ${w}`).join('')
+      const raised =
+        (t.priorityLevel ? ` Its priority is ${t.priorityLevel}${t.priorityLevel === 'critical' ? ', which is first in line as well' : ''}.` : '') + kept.warnings.map((w) => ` ${w}`).join('')
       // one added for a time has no agent yet: nothing of Settings is read until it starts
       if (t.scheduled) {
         const starts = startsWords(t.scheduled.at, Date.now(), this.settings.zone())

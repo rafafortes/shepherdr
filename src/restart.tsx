@@ -217,18 +217,18 @@ function Sheet({ chat, name, current, start }: Opening) {
             Done
           </Primary>
         ) : (
-        <>
-          {/* an explicit path: the same CLI's own switch keeps the turn, session, worktree and branch. Restart stays
+          <>
+            {/* an explicit path: the same CLI's own switch keeps the turn, session, worktree and branch. Restart stays
               the other button, and the only one where this CLI has no switch or the agent is busy. */}
-          {canLive ? (
-            <Primary autoFocus disabled={!info || busy || unavailable || held} onClick={() => go(true)}>
-              {busy ? 'Switching…' : 'Switch to'}
+            {canLive ? (
+              <Primary autoFocus disabled={!info || busy || unavailable || held} onClick={() => go(true)}>
+                {busy ? 'Switching…' : 'Switch to'}
+              </Primary>
+            ) : null}
+            <Primary autoFocus={!canLive} disabled={!info || busy || unavailable || held} onClick={() => go(false)}>
+              {start === 'later' ? (busy ? 'Saving…' : 'Save') : start ? (busy ? 'Starting…' : 'Start now') : busy ? 'Restarting…' : 'Restart'}
             </Primary>
-          ) : null}
-          <Primary autoFocus={!canLive} disabled={!info || busy || unavailable || held} onClick={() => go(false)}>
-            {start === 'later' ? (busy ? 'Saving…' : 'Save') : start ? (busy ? 'Starting…' : 'Start now') : busy ? 'Restarting…' : 'Restart'}
-          </Primary>
-        </>
+          </>
         )
       }
     >
