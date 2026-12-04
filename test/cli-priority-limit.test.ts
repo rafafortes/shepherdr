@@ -214,7 +214,7 @@ describe('shepherdr set and unset: the models of a priority and the limit are th
       for (const verb of ['set', 'unset'] as const) {
         const r = await s.cli(verb === 'set' ? ['set', key, 'default'] : ['unset', key], s.place)
         expect(r.code).toBe(1)
-        expect(r.out).toContain(`${key} is the human's: the models a priority runs on are set in Settings → Models by priority`)
+        expect(r.out).toContain(`${key} is the human's: the models a priority runs on are set in Settings → Models → Priority`)
       }
     }
     // with a scope flag as well

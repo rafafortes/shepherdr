@@ -1,6 +1,6 @@
-// Settings → Ranking on a desktop, on the screen: the filters above (period, space, role, preset, the two toggles), the
-// table sorted by any column and a row expanded, the human's own weights, the external benchmark's column when one is
-// read, and the empty state. The phone's cards and a finished task's rating are in layout-ranking-phone.test.ts.
+// Settings → Models → Ranking on a desktop, on the screen: the tab's own words, the filters above (period, space, role, preset, the
+// two toggles), the table sorted by any column and a row expanded, the human's own weights, the external benchmark's column when
+// one is read, and the empty state. The phone's cards and a finished task's rating are in layout-ranking-phone.test.ts.
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Browser, Locator, Page } from 'playwright-core'
 import type { Action } from '../shared/types.ts'
@@ -28,14 +28,15 @@ afterAll(() => {
   world.act = real as typeof world.act
 })
 
-/** the Settings page of Ranking on a desktop, opened from the sidebar */
+/** the Ranking tab of Settings → Models on a desktop, opened from the sidebar */
 async function openRanking(page: Page) {
   await page.goto(url())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
-  await settings.getByRole('button', { name: 'Ranking', exact: true }).click()
-  // the page is a lazy chunk and draws nothing of its own until its rows are read: its landmark is there before settled() is asked
-  // and before a test counts what it holds, or both answer for the screen before the page
+  await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Ranking', exact: true }).click()
+  // the tab is a lazy chunk and draws nothing of its own until its rows are read: its landmark is there before settled() is asked
+  // and before a test counts what it holds, or both answer for the screen before the tab
   const ranking = page.locator('[data-ranking]')
   await ranking.waitFor()
   await settled(page)
@@ -47,8 +48,8 @@ const sortBy = (table: Locator, name: string) => table.getByRole('button', { nam
 /** what the first row says */
 const first = (table: Locator) => rows(table).first().textContent()
 
-describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
-  test('it opens from the Summary of Settings → Models, from the button beside its heading', async () => {
+describe.skipIf(!browser)('Settings → Models → Ranking on a desktop', () => {
+  test('it opens from the Summary tab, from the button beside its heading, and is the Ranking tab of Models', async () => {
     const page = await newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await page.goto(url())
@@ -60,8 +61,10 @@ describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
       await page.locator('section[aria-label="Summary"]').getByRole('button', { name: 'View ranking', exact: true }).click()
       await settled(page)
       await page.locator('[data-ranking]').getByRole('table', { name: 'Model ranking' }).waitFor()
-      // the page's own words, not the Models one below it
-      expect(await settings.textContent()).toContain('Model evaluation and ranking from finished tasks')
+      expect(await page.getByRole('tab', { name: 'Ranking', exact: true }).getAttribute('aria-selected')).toBe('true')
+      // the tab's own words, in its panel
+      expect(await page.getByRole('tabpanel').textContent()).toContain('Model evaluation and ranking from finished tasks')
+      expect(await page.getByRole('tabpanel').textContent()).toContain('Click a header to sort, or expand a row for details.')
     } finally {
       await page.close()
     }
@@ -268,14 +271,16 @@ describe.skipIf(!browser)('Settings → Ranking on a desktop', () => {
       expect(await recent.count()).toBe(5)
       expect((await recent.allTextContents()).join(' | ')).toMatch(/DEMO-40Fix the webhook retrymerged · 2 rounds/)
       expect((await recent.allTextContents()).join(' | ')).toMatch(/rated up/)
-      // and its cell in Settings → Models, one click away
-      await s.getByRole('button', { name: 'Edit in Models', exact: true }).click()
+      // and its cell in Routing, one click away: the Routing tab shows, in the page it is already in
+      await s.getByRole('button', { name: 'Edit in Routing', exact: true }).click()
       await settled(page)
-      // Settings → Models is a lazy chunk, and settled() can answer before it is drawn: the table is waited for, since
+      // Routing comes with the page, but settled() can answer before it is drawn: the table is waited for, since
       // count() reads what is there (0 of 1, seen in a full run)
       const models = page.getByRole('region', { name: 'Settings' }).getByRole('table', { name: 'Models by level' })
       await models.waitFor()
       expect(await models.count()).toBe(1)
+      expect(await page.getByRole('tab', { name: 'Routing', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await page.locator('[data-ranking]').count()).toBe(0)
     } finally {
       await page.close()
     }

@@ -1,4 +1,4 @@
-// Settings → Ranking on a phone, and a finished task's rating in its panel: the same numbers as cards, nothing wider
+// Settings → Models → Ranking on a phone, and a finished task's rating in its panel: the same numbers as cards, nothing wider
 // than the screen, a card that expands, and Good or Bad with the tags a vote carries (layout.ts).
 import { describe, expect, test } from 'bun:test'
 import type { Browser, Locator, Page } from 'playwright-core'
@@ -9,15 +9,17 @@ const { browser, world, server, url } = await layout()
 const b = browser as Browser
 const newPage = (o: Parameters<Browser['newPage']>[0]) => b.newPage(o)
 
-describe.skipIf(!browser)('Settings → Ranking on a phone', () => {
+describe.skipIf(!browser)('Settings → Models → Ranking on a phone', () => {
   test('the same numbers as cards, nothing wider than the screen, and a card that expands', async () => {
     const page = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     try {
       await page.goto(url())
       await page.getByRole('button', { name: 'Spaces', exact: true }).click()
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
-      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Ranking', exact: true }).tap()
-      // the page draws nothing of its own until its rows are read: its landmark first, then what it holds is counted
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).tap()
+      // the seven tabs scroll inside their row on a phone: Ranking, the last, is brought into view by the tap that shows it
+      await page.getByRole('tab', { name: 'Ranking', exact: true }).tap()
+      // the tab draws nothing of its own until its rows are read: its landmark first, then what it holds is counted
       const s = page.locator('[data-ranking]')
       await s.waitFor()
       await settled(page)
@@ -31,9 +33,9 @@ describe.skipIf(!browser)('Settings → Ranking on a phone', () => {
       // nothing slides off the side of the phone
       const over = await s.evaluate((el) => el.scrollWidth - el.clientWidth)
       expect(over).toBeLessThanOrEqual(0)
-      // a card opens its details: the parts, the rounds, and the way to Models
+      // a card opens its details: the parts, the rounds, and the way to Routing
       await s.getByRole('button', { name: 'Details for Opus 5.5', exact: true }).tap()
-      await s.getByRole('button', { name: 'Edit in Models', exact: true }).waitFor()
+      await s.getByRole('button', { name: 'Edit in Routing', exact: true }).waitFor()
       expect(await s.getByLabel('Sub-scores').count()).toBe(1)
       expect(await s.getByRole('button', { name: 'Details for Opus 5.5', exact: true }).getAttribute('aria-expanded')).toBe('true')
       // and closes it again

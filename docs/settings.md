@@ -481,22 +481,32 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
 ## Models
 
 Settings → How Shepherdr runs → **Models** (after Agents) is the one place where the operator manages model switching and
-limits. It is a page of five tabs, a real tablist (the arrow keys, Home and End move along it; on a phone the five share the
-width, a long name on two lines and a count in the tab's corner): **Routing**, **Available models**, **Limits & usage**,
-**Queue** and **Summary**. The tab shown is kept with the page, so a reload the app makes itself and a step back in the browser
-land on it; each tab's code is brought in when it is opened (Routing comes with the page). **Limits** is no page of its own any
-more: it is a name for the Limits & usage tab, and anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`,
-an old note) lands there. What waits now was part of that tab and is the Queue tab: `Queue` and `Waiting` name it
-the same way (`openPage('Queue', level)`).
+limits. It is a page of seven tabs, a real tablist (the arrow keys, Home and End move along it; on a phone each tab keeps its
+name on one line and the row scrolls sideways inside itself, the tab shown brought into view, a count in the tab's corner):
+**Routing**, **Priority**, **Available models**, **Limits & usage**, **Queue**, **Summary** and **Ranking**. The tab shown is kept
+with the page, so a reload the app makes itself and a step back in the browser land on it; each tab's code is brought in when it
+is opened (Routing comes with the page). **Limits** is no page of its own any more: it is a name for the Limits & usage tab, and
+anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`, an old note) lands there. What waits now was part of
+that tab and is the Queue tab: `Queue` and `Waiting` name it the same way (`openPage('Queue', level)`). **Models by priority**
+and **Ranking** were pages of their own, right after Models in the list: they are the Priority and Ranking tabs now, and
+`openPage('Models by priority', level)` and `openPage('Ranking', level)` land on them.
 
 - **Routing** (the default, this section): the profiles bar, **Replace a model…**, the chain table, and **When the primary
   is back** at each level.
+- **Priority**: the models a `high` or `critical` task and its reviewer run on, at every level, [below](#models-by-priority).
 - **Available models**: which models each CLI offers, [below](#available-models).
 - **Limits & usage**: every limit of this machine with what each provider has used, [below](#limits) and
   [Quotas](#quotas).
 - **Queue**: every task that waits to start or to go on, and why, [below](#queue); its tab carries the number of tasks held for
   room, and no number when none is.
 - **Summary**: where the work runs and the warnings, [below](#summary); its tab carries the number of warnings it shows.
+- **Ranking**: how the models that ran finished tasks rank, weighed the way a preset says: what the tasks delivered (merged or
+  closed), the reviews and your ratings (`shepherdr task rate`), the merge gate, the models' reliability and what they used.
+  The period (7d, 30d, 90d or All), a space, a role (Tasks or Reviewers), a preset (Balanced, Quality, Reliability, Efficiency
+  or your own Custom weights, saved with **Save weights**) and the two toggles **Clean runs only** and **By effort** sit above
+  the table; a header sorts it and the same header again turns the order, a row's **Details** open its parts, rounds, spaces and
+  newest tasks, and **Edit in Routing** shows the Routing tab. A phone gets one card per model. Summary's **View ranking** opens
+  it, and `shepherdr models rank` prints the same rows.
 
 **Routing** shows every level's agent settings in one table, so a space's
 models can be seen and changed next to the others. Rows: **Everywhere**, this machine, and each of its spaces (the home
@@ -1136,9 +1146,9 @@ and its chain is whole again for the next time; every model of a role has run ou
 
 ## Models by priority
 
-A task's priority (`normal`, `high` or `critical`: [tasks](tasks.md)) can pick the models that run it. In the app this is its
-own page in Settings, **Models by priority** (under How Shepherdr runs, right after Models), described next; the keys under
-it are the same ones `shepherdr set` writes. For `high` and
+A task's priority (`normal`, `high` or `critical`: [tasks](tasks.md)) can pick the models that run it. In the app this is the
+**Priority** tab of Settings → Models (Settings → How Shepherdr runs → Models → Priority; it was a page of its own, **Models by
+priority**, until it became a tab), described next; the keys under it are the same ones `shepherdr set` writes. For `high` and
 `critical` this section holds a whole chain of its own for the tasks' agents and another for their reviewers: a primary and
 up to ten backups, each with its CLI, Model and Effort, the shape every role's chain has ([a chain of backups](#a-chain-of-backups)).
 `normal` has no keys here: its chain is the Tasks and Reviewer rows above, which every task follows that no priority names
@@ -1158,8 +1168,8 @@ a chain for. The keys, by role and priority:
 | Backup 9 | `task.high.fallback9`, `task.high.fallback9Model`, `task.high.fallback9Effort` | `task.critical.fallback9`, `task.critical.fallback9Model`, `task.critical.fallback9Effort` | `reviewer.high.fallback9`, `reviewer.high.fallback9Model`, `reviewer.high.fallback9Effort` | `reviewer.critical.fallback9`, `reviewer.critical.fallback9Model`, `reviewer.critical.fallback9Effort` |
 | Backup 10 | `task.high.fallback10`, `task.high.fallback10Model`, `task.high.fallback10Effort` | `task.critical.fallback10`, `task.critical.fallback10Model`, `task.critical.fallback10Effort` | `reviewer.high.fallback10`, `reviewer.high.fallback10Model`, `reviewer.high.fallback10Effort` | `reviewer.critical.fallback10`, `reviewer.critical.fallback10Model`, `reviewer.critical.fallback10Effort` |
 
-**The page.** It says in two lines what a priority is and where a task gets one (its coordinator may raise or lower it, and
-so can you from the task's ⋯ → **Priority…**; [tasks](tasks.md)), then holds one table. Its rows are the levels Routing
+**The tab.** It says in two lines what a priority is and where a task gets one (its coordinator may raise or lower it, and
+so can you from the task's ⋯ → **Priority…**; [tasks](tasks.md)), then holds one table, named *Models by priority*. Its rows are the levels Routing
 has (Everywhere, this machine and its spaces, the spaces that set nothing folded into one line, a card per level on a
 phone); its columns are the four chains above, **Tasks · High**, **Tasks · Critical**, **Reviewer · High** and **Reviewer ·
 Critical**. Each cell is drawn and edited by the same cell and editor as Routing's chains (the same steps, the same marks
@@ -1205,7 +1215,7 @@ the same goes for the limit on what a coordinator may raise, `coordinator.maxPri
 - The model lists (`<cli>.models`, `none` too), `models.maxAtOnce` and the quota switch apply to a priority's models as
   to any other, and the way back ([When the primary is back](#when-the-primary-is-back)) keeps an outage per chain: a task
   on a priority's chain goes back to *that* chain's primary. Models → Matrix, Summary and Profiles still show Normal's
-  rows and keys only; this section's are set on the Models by priority page or with `shepherdr set`.
+  rows and keys only; this section's are set on the Priority tab or with `shepherdr set`.
 
 ## When the primary is back
 

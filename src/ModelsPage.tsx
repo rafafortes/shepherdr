@@ -1,11 +1,13 @@
-// Settings → Models: one page, five tabs. Routing (the default: the profiles bar, Replace a model…, every level's chains in one
-// table, and When the primary is back), Available models, Limits & usage (every limit of this machine with what has been used),
-// the Queue (what waits now and why) and the Summary. The Summary's tab carries a count where it has warnings, the Queue's where
-// tasks are held for room. The tab shown is kept in the Settings screen (models-tabs.ts), so a reload and a step back land on it.
-// Routing comes with the page; each other tab's code is brought in when it is opened. A warning's Change… on a chain entry
-// shows the Routing tab, which opens that entry's chain.
+// Settings → Models: one page, seven tabs. Routing (the default: the profiles bar, Replace a model…, every level's chains in one
+// table, and When the primary is back), Priority (the chains a high or a critical task and its reviewer run on, at every level),
+// Available models, Limits & usage (every limit of this machine with what has been used), the Queue (what waits now and why), the
+// Summary and Ranking (how the models that ran finished tasks rank). The Summary's tab carries a count where it has warnings, the
+// Queue's where tasks are held for room. The tab shown is kept in the Settings screen (models-tabs.ts), so a reload and a step back
+// land on it. Routing comes with the page; each other tab's code is brought in when it is opened. A warning's Change… on a chain
+// entry shows the Routing tab, which opens that entry's chain. On a phone the tabs keep one line and a finger's height each and the
+// row scrolls sideways inside itself, the tab shown brought into view: seven do not share 390 px.
 import clsx from 'clsx'
-import { lazy, useEffect, useState, type KeyboardEvent } from 'react'
+import { lazy, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import type { ModelsSummary as Summary } from '@shared/types.ts'
 import { act, useSnap, useUI } from './kernel.ts'
 import { type ModelsTab, TABS, tabOf } from './models-tabs.ts'
@@ -13,10 +15,12 @@ import RoutingTab, { type Goto } from './RoutingTab.tsx'
 import { Lazy, setModelsTab } from './settings-parts.tsx'
 import { shownWarnings, useHidden } from './summary-warnings.ts'
 
+const PriorityTab = lazy(() => import('./PriorityPage.tsx'))
 const AvailableModels = lazy(() => import('./AvailableModels.tsx'))
 const LimitsTab = lazy(() => import('./LimitsPage.tsx'))
 const QueueTab = lazy(() => import('./QueuePage.tsx'))
 const SummaryTab = lazy(() => import('./SummaryTab.tsx'))
+const RankingTab = lazy(() => import('./RankingPage.tsx'))
 
 export default function ModelsPage({ phone }: { phone: boolean }) {
   const snap = useSnap()
@@ -25,6 +29,17 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
   const [summary, setSummary] = useState<Summary | null>(null)
   const [target, setTarget] = useState<Goto | null>(null)
   const hidden = useHidden()
+  // the tab shown stays in view where the row scrolls (a phone's): brought to the middle of the row when it is cut off, never
+  // moving the page itself
+  const row = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const box = row.current
+    const el = document.getElementById(`models-tab-${tab}`)
+    if (!box || !el) return
+    const b = box.getBoundingClientRect()
+    const t = el.getBoundingClientRect()
+    if (t.left < b.left || t.right > b.right) box.scrollLeft += t.left - b.left - (b.width - t.width) / 2
+  }, [tab])
   useEffect(() => {
     let live = true
     act({ type: 'models-summary' })
@@ -54,6 +69,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
   return (
     <div className="flex w-full flex-col">
       <div
+        ref={row}
         role="tablist"
         aria-label="Models"
         onKeyDown={key}
@@ -75,8 +91,8 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
               onClick={() => setModelsTab(t.id)}
               className={clsx(
                 'press-dim relative -mb-px flex items-center gap-1.5 border-b-2 focus-visible:rounded-row',
-                // a phone's five tabs share the width, a long name on two lines; a wider screen's keep their own
-                phone ? 'h-11 min-w-0 flex-1 justify-center px-1 text-center text-[0.75rem] leading-tight' : 'h-9 shrink-0 px-2.5 text-[0.8125rem] whitespace-nowrap coarse:h-11',
+                // every tab keeps its name on one line and its own width, so the row of seven scrolls inside itself on a phone, a finger's height each
+                phone ? 'h-11 shrink-0 justify-center px-3 text-[0.8125rem] whitespace-nowrap' : 'h-9 shrink-0 px-2.5 text-[0.8125rem] whitespace-nowrap coarse:h-11',
                 on ? 'border-fg font-medium text-fg' : 'border-transparent text-fg2 hover:text-fg',
               )}
             >
@@ -87,7 +103,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
                   className={clsx(
                     'rounded-full font-medium tabular-nums',
                     t.id === 'summary' ? 'bg-need text-white' : 'bg-line2 text-fg',
-                    // on a phone the count sits in the tab's corner: it takes no width from a label that is already on two lines
+                    // on a phone the count sits in the tab's corner: it takes no width from the label
                     phone ? 'absolute top-0.5 right-0.5 px-1 text-[0.625rem] leading-3' : 'px-1.5 text-[0.6875rem] leading-4',
                   )}
                 >
@@ -110,7 +126,9 @@ function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; p
   if (tab === 'routing') return <RoutingTab phone={phone} target={target} onTarget={() => setTarget(null)} />
   return (
     <Lazy>
-      {tab === 'available' ? (
+      {tab === 'priority' ? (
+        <PriorityTab phone={phone} />
+      ) : tab === 'available' ? (
         <div className={phone ? 'px-4 pb-6' : 'px-6 pb-8'}>
           <AvailableModels phone={phone} />
         </div>
@@ -118,6 +136,8 @@ function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; p
         <LimitsTab phone={phone} />
       ) : tab === 'queue' ? (
         <QueueTab phone={phone} />
+      ) : tab === 'ranking' ? (
+        <RankingTab phone={phone} />
       ) : (
         <SummaryTab
           s={summary}

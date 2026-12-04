@@ -63,6 +63,40 @@ describe.skipIf(!browser)('an iPhone', () => {
       await done(page)
     }, 30_000)
 
+  for (const phone of Object.keys(PHONES) as Phone[])
+    test(`Settings → Models: the seven tabs keep a finger's 44px and scroll inside their row, the tab shown in view and the page still (${phone})`, async () => {
+      const page = await open(phone, 'place=vm-str/gtm')
+      await page.getByRole('button', { name: 'Spaces', exact: true }).click()
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+      const list = page.getByRole('tablist', { name: 'Models', exact: true })
+      await list.waitFor()
+      await settled(page)
+      const look = () =>
+        list.evaluate((row) => {
+          const tabs = [...row.querySelectorAll<HTMLElement>('[role=tab]')]
+          const box = row.getBoundingClientRect()
+          const shown = (tabs.find((t) => t.getAttribute('aria-selected') === 'true') ?? row).getBoundingClientRect()
+          return {
+            count: tabs.length,
+            scrolls: row.scrollWidth > row.clientWidth,
+            tall: tabs.every((t) => Math.round(t.getBoundingClientRect().height) === 44),
+            whole: tabs.every((t) => t.scrollWidth <= t.clientWidth),
+            inView: shown.left >= box.left - 1 && shown.right <= box.right + 1,
+            still: document.documentElement.scrollWidth <= innerWidth,
+          }
+        })
+      expect(await look()).toEqual({ count: 7, scrolls: true, tall: true, whole: true, inView: true, still: true })
+      // the last tab is off the row's end until it is the one shown, and the row follows it there and back
+      await page.getByRole('tab', { name: 'Ranking', exact: true }).click()
+      await page.locator('[data-ranking]').waitFor()
+      expect(await look()).toEqual({ count: 7, scrolls: true, tall: true, whole: true, inView: true, still: true })
+      await page.getByRole('tab', { name: 'Routing', exact: true }).click()
+      await page.getByRole('table', { name: 'Models by level', exact: true }).or(page.locator('[data-cell]').first()).first().waitFor()
+      expect(await look()).toEqual({ count: 7, scrolls: true, tall: true, whole: true, inView: true, still: true })
+      await done(page)
+    }, 30_000)
+
   test('every box takes 16px type or more, so Safari never zooms the page in on a tap', async () => {
     const small: string[] = []
     const check = async (page: Page, where: string) => {

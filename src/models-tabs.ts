@@ -1,14 +1,17 @@
-// Settings → Models is one page of five tabs. The tab shown is kept in the Settings screen (ui.settings.tab, set by
-// setModelsTab in settings-parts.tsx), so a reload and a step back in the browser land on it, as they do on the page. Names that
-// were pages of their own stay names: "Limits" is the Limits & usage tab, at whatever level it is opened. What waits now was a part
-// of the Limits & usage tab and is the Queue tab: the names it was known by open it.
+// Settings → Models is one page of seven tabs. The tab shown is kept in the Settings screen (ui.settings.tab, set by setModelsTab in
+// settings-parts.tsx), so a reload and a step back in the browser land on it, as they do on the page. Names that were pages of their
+// own stay names: "Limits" is the Limits & usage tab, at whatever level it is opened. What waits now was a part of the Limits & usage
+// tab and is the Queue tab: the names it was known by open it. "Models by priority" is the Priority tab and "Ranking" the Ranking tab:
+// the two menu items of Settings that moved in, and the names anything that opened them still says.
 
 export const TABS = [
   { id: 'routing', name: 'Routing' },
+  { id: 'priority', name: 'Priority' },
   { id: 'available', name: 'Available models' },
   { id: 'limits', name: 'Limits & usage' },
   { id: 'queue', name: 'Queue' },
   { id: 'summary', name: 'Summary' },
+  { id: 'ranking', name: 'Ranking' },
 ] as const
 export type ModelsTab = (typeof TABS)[number]['id']
 
@@ -20,6 +23,8 @@ const MOVED: Record<string, { page: string; tab: ModelsTab }> = {
   Limits: { page: 'Models', tab: 'limits' },
   Queue: { page: 'Models', tab: 'queue' },
   Waiting: { page: 'Models', tab: 'queue' },
+  'Models by priority': { page: 'Models', tab: 'priority' },
+  Ranking: { page: 'Models', tab: 'ranking' },
 }
 
 /** the page a name opens, and the tab of it when the name stands for one: a name that moved is the new page's tab, any other

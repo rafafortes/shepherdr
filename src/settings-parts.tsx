@@ -77,10 +77,8 @@ export function Lazy({ children }: { children: ReactNode }) {
   )
 }
 
-/** the page bodies that are heavy, brought in only when their page is opened */
+/** the page body that is heavy, brought in only when its page is opened (the tabs of it are brought in when they are opened) */
 export const ModelsPage = lazy(() => import('./ModelsPage.tsx'))
-export const RankingPage = lazy(() => import('./RankingPage.tsx'))
-export const PriorityPage = lazy(() => import('./PriorityPage.tsx'))
 
 /** a setting's word as the screen says it: "Off", "On its own", "2 rounds"; a name like claude-haiku-5-5 as it is */
 export const shown = (v: string) => (v === 'xhigh' ? 'Extra high' : /^[a-z][a-z ,]*$/.test(v) ? v.charAt(0).toUpperCase() + v.slice(1) : v)
@@ -618,35 +616,17 @@ export const QUOTAS = 'Quotas'
 export const QUOTA_SWITCH = 'Quota switching'
 export const APPEARANCE: Page = { name: 'Appearance', device: true, about: 'How Shepherdr looks on this device. Your other devices keep their own.', rows: [] }
 
-/** Settings → Models: one page of four tabs (ModelsPage.tsx): Routing (every level's chains in one table), Available models,
- *  Limits & usage (every limit of this machine with what has been used) and the Summary. It reads all levels at once, so it has
- *  no level of its own. "Limits" is a name for its Limits & usage tab (openPage) */
+/** Settings → Models: one page of seven tabs (ModelsPage.tsx): Routing (every level's chains in one table), Priority (the chains a high
+ *  or a critical task runs on), Available models, Limits & usage (every limit of this machine with what has been used), the Queue, the
+ *  Summary and Ranking. It reads all levels at once, so it has no level of its own. "Limits", "Queue", "Models by priority" and "Ranking"
+ *  are names for its tabs (models-tabs.ts, openPage) */
 export const MODELS: Page = {
   name: 'Models',
-  about: 'Which agent runs each role at every level, which models each CLI offers, the limits on them with what has been used, and where the work goes. Each tab says what it holds.',
+  about:
+    'Which agent runs each role at every level, the models a high or critical task runs on, which models each CLI offers, the limits on them with what has been used, where the work goes and how the models rank. Each tab says what it holds.',
   rows: [],
   matrix: true,
   View: ModelsPage,
-}
-
-/** Settings → Models by priority: the chains a high or a critical task's agent and reviewer run on, at every level (PriorityPage.tsx),
- *  beside Models, whose Routing tab sets Normal's. It reads all levels at once, like Models, so it has no level of its own */
-export const PRIORITY: Page = {
-  name: 'Models by priority',
-  about:
-    "A task has a priority: normal, high or critical. Its coordinator may raise or lower it, and so can you (⋯ → Priority… on the task). Choose here the models a high or critical task and its reviewer run on; a priority that sets none runs on Normal's, set under Models.",
-  rows: [],
-  matrix: true,
-  View: PriorityPage,
-}
-
-/** Settings → Ranking: how the models that ran finished tasks rank (RankingPage.tsx), beside Models and Limits */
-export const RANKING: Page = {
-  name: 'Ranking',
-  about: 'Model evaluation and ranking from finished tasks, reviews, merge gates, reliability and usage. Click a header to sort, or expand a row for details.',
-  rows: [],
-  matrix: true,
-  View: RankingPage,
 }
 
 export const LOOKS: Record<Appearance, { label: string; hint?: string }> = {
@@ -673,8 +653,6 @@ export const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   Plugins: PluginIcon,
   Machines: MachineIcon,
   Models: ModelIcon,
-  'Models by priority': ModelIcon,
-  Ranking: ModelIcon,
   Secrets: KeyIcon,
 }
 
@@ -752,12 +730,11 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
           : x,
     )
   const own = registry.settingsPages.filter((x) => x.when(ui)).map(({ name, about, Icon, View }): Page => ({ name, about, Icon, View, device: true, rows: [] }))
-  // Models comes right after Agents, the settings it is the one place of (its Limits & usage tab holds the limits); Models by
-  // priority, which sets what Models leaves to Normal, and Ranking follow it
+  // Models comes right after Agents, the settings it is the one place of (its Limits & usage tab holds the limits, its Priority tab the
+  // models of a raised priority, its Ranking tab how the models rank)
   const running = scoped.filter((x) => !x.told)
   const agents = running.findIndex((x) => x.name === 'Agents')
-  const models = [MODELS, PRIORITY, RANKING]
-  const runs = agents < 0 ? [...running, ...models] : [...running.slice(0, agents + 1), ...models, ...running.slice(agents + 1)]
+  const runs = agents < 0 ? [...running, MODELS] : [...running.slice(0, agents + 1), MODELS, ...running.slice(agents + 1)]
   return [
     { name: 'What agents are told', pages: scoped.filter((x) => x.told) },
     // what is one for all (alerts and voice) runs Shepherdr too, whatever level is picked: its page says so
@@ -774,7 +751,7 @@ export function setModelsTab(tab: ModelsTab) {
 }
 
 /** opens a page of Settings at a level (Secrets at Everywhere, say) from elsewhere on the screen; `tab` opens a tab of the Models
- *  page, as the name Limits does (models-tabs.ts). A level change changes the list of pages, and Settings keeps the page it
+ *  page, as the names Limits, Queue, Models by priority and Ranking do (models-tabs.ts). A level change changes the list of pages, and Settings keeps the page it
  *  showed by name, so the level goes first and the page is set once the list has settled (the next frame) */
 export function openPage(name: string, level: string, tab?: ModelsTab) {
   const sections = getState().snap?.settings ?? []

@@ -165,7 +165,7 @@ describe('the backups of a task', () => {
     expect(w.settings.set(pair.model, 'spark/qwen', 'machine').ok).toBe(true)
     expect(w.settings.set(pair.cli, 'claude', 'machine').ok).toBe(true)
     expect(w.engine.backupsFor('task', p.name, undefined, 'critical')).toEqual([
-      { n: 1, why: "Claude Code has no model spark/qwen: Models by priority → Tasks · Critical → Backup model is set to one it doesn't have" },
+      { n: 1, why: "Claude Code has no model spark/qwen: Settings → Models → Priority → Tasks · Critical → Backup model is set to one it doesn't have" },
     ])
   })
 

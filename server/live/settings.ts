@@ -443,7 +443,7 @@ const BASE_QUOTA_ROWS: Row[] = [
   },
 ]
 
-/** the rows of one level's chain for a role (Models by priority): the primary's agent (Same as Normal until a CLI is picked),
+/** the rows of one level's chain for a role (Settings → Models → Priority): the primary's agent (Same as Normal until a CLI is picked),
  *  model and effort, then its backups (as many as every chain holds), each with its own model and effort. Nothing of it is read while the agent is
  *  Same as Normal: the level's tasks run on Normal's chain, backups included */
 const levelRows = (role: LevelRole, level: RaisedLevel, clis: readonly string[]): Row[] => {
@@ -690,7 +690,9 @@ export const CATALOG: Section[] = [
   {
     // which agent and which reviewer a task of a raised priority runs on (engine.ts: a task's chain, its reviewer's chain): per
     // level, a whole chain of its own or none (Same as Normal), never half of Normal's. Read through Settings.harness and
-    // the level's backups, so the caps, the model lists and the quota switch apply to these models like any other
+    // the level's backups, so the caps, the model lists and the quota switch apply to these models like any other. On the screen
+    // it is the Priority tab of Settings → Models; the name stays the feature's own ("Models by priority", as the docs call it):
+    // nothing reads it at run time (a matrix section is never carried in a snapshot, so no page or search hit names it)
     name: 'Models by priority',
     matrix: true,
     about:
@@ -1756,7 +1758,7 @@ export class Settings {
 
   /** the CLI, model and effort tasks or coordinators start with, or tasks are reviewed by, for a space (none: this
    *  machine); nothing for a CLI's own default. A task's or coordinator's harness also carries that CLI's extra flags.
-   *  `level`: the priority of the task it is for. A level that sets a chain of its own (Models by priority) names it for
+   *  `level`: the priority of the task it is for. A level that sets a chain of its own (Settings → Models → Priority) names it for
    *  the tasks and the reviewers of that priority; one that sets none (Same as Normal), normal, and the coordinator
    *  read the role's own keys, as they always did */
   harness(role: 'task' | 'coordinator' | 'reviewer', space?: string, level?: PriorityLevel): { kind: string; model?: string; effort?: string; flags?: string[] } {

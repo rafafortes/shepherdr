@@ -124,14 +124,44 @@ const SCREENS: Screen[] = [
     },
   },
   {
-    name: 'Settings: Models by priority',
+    name: 'Settings: Models → Priority',
     query: 'place=vm-str/home',
     viewport: { width: 1440, height: 900 },
     open: async (page) => {
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       const settings = page.getByRole('region', { name: 'Settings' })
-      await settings.getByRole('button', { name: 'Models by priority', exact: true }).click()
+      await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: 'Priority', exact: true }).click()
       await page.locator('[data-priority-page]').waitFor()
+      await settled(page)
+    },
+  },
+  {
+    name: 'Settings: Models → Ranking',
+    query: 'place=vm-str/home',
+    viewport: { width: 1440, height: 900 },
+    open: async (page) => {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: 'Ranking', exact: true }).click()
+      await page.locator('[data-ranking]').getByRole('table', { name: 'Model ranking' }).waitFor()
+      await settled(page)
+    },
+  },
+  {
+    name: 'Settings: Models tabs on a phone, Ranking',
+    query: 'place=vm-str/home',
+    viewport: { width: 390, height: 844 },
+    phone: true,
+    open: async (page) => {
+      await page.getByRole('button', { name: 'Spaces', exact: true }).click()
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      await settings.getByRole('button', { name: 'Models', exact: true }).click()
+      // the seven tabs scroll inside their row: the last is the one shown, scrolled into view
+      await page.getByRole('tab', { name: 'Ranking', exact: true }).click()
+      await page.locator('[data-ranking]').waitFor()
       await settled(page)
     },
   },

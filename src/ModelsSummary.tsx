@@ -24,7 +24,7 @@ import type {
   SummaryWarning,
 } from '@shared/types.ts'
 import { useClock } from './clock.ts'
-import { openPage } from './settings-parts.tsx'
+import { openPage, setModelsTab } from './settings-parts.tsx'
 import { hideWarning, shownWarnings, useHidden } from './summary-warnings.ts'
 import { ageWords, shareOf, tokens, windowWords } from '../shared/quota-words.ts'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
@@ -164,7 +164,7 @@ export default function ModelsSummary({
     <section aria-label="Summary" className="flex w-full flex-col gap-4 pt-2">
       <div className="flex items-center gap-2">
         <h2 className="font-medium">Summary</h2>
-        <Ghost onClick={() => openPage('Ranking', 'all')} className="text-accent">
+        <Ghost onClick={() => setModelsTab('ranking')} className="text-accent">
           View ranking
         </Ghost>
       </div>

@@ -1115,7 +1115,7 @@ export class CliCommands {
           throw new Error(
             a1 === MAX_PRIORITY_KEY
               ? `${a1} is the human's: it is the highest priority a coordinator may set by itself, so no coordinator changes its own limit. Ask the human, who sets it in Settings → Agents or in a terminal (shepherdr set ${a1} <critical|high|normal>).`
-              : `${a1} is the human's: the models a priority runs on are set in Settings → Models by priority, or by the human in a terminal (shepherdr ${a0} ${a1}…). A coordinator or a task's agent never changes them: tell the human what you would change and why.`,
+              : `${a1} is the human's: the models a priority runs on are set in Settings → Models → Priority, or by the human in a terminal (shepherdr ${a0} ${a1}…). A coordinator or a task's agent never changes them: tell the human what you would change and why.`,
           )
         // A browser page that got past same-site rules would send an Origin on its POST to /api/cli, so `local` is
         // false there. A shell running shepherdr (the operator, their alert installer) sends none and keeps working;
@@ -1677,7 +1677,7 @@ export class CliCommands {
       const within = one(p, 'in')
       const when = at !== undefined || within !== undefined ? whenFrom(at, within, this.settings.zone()) : undefined
       const after = p.opts.after ?? []
-      // a task added at a priority reads that priority's chain where Settings name one (Models by priority)
+      // a task added at a priority reads that priority's chain where Settings name one (Settings → Models → Priority)
       const reads: Reads = raisedLevelOf(level) ? { space: pr.name, level } : {}
       const agent = harnessOf(p, this.settings, reads)
       // --flags (or --set flags=) is checked against the CLI this task will actually run, once, here

@@ -1,15 +1,15 @@
-// Settings → Ranking: how the models that ran finished tasks rank, weighed the way the preset says. Three things feed a
+// Settings → Models → Ranking: how the models that ran finished tasks rank, weighed the way the preset says. Three things feed a
 // row: what the tasks delivered (merged or closed), the reviews and the human's ratings, the merge gate, the models'
-// reliability and what they used. The window, a space, a role and the two filters sit above; a desktop sorts by a column
-// and expands a row, a phone shows the same as cards. Nothing is stored here: the ranking is read again whenever a
-// filter, a saved preset or the snapshot changes.
+// reliability and what they used. It says what it holds, then the window, a space, a role and the two filters sit above; a
+// desktop sorts by a column and expands a row, a phone shows the same as cards. Nothing is stored here: the ranking is read again
+// whenever a filter, a saved preset or the snapshot changes.
 
 import type { ModelRanking, RankingPreset, RankingRole, RankingRow, RankingSignal, RankingWeights } from '@shared/types.ts'
 import clsx from 'clsx'
 import { Fragment, useEffect, useState } from 'react'
 import { tokens } from '../shared/quota-words.ts'
 import { act, useSnap } from './kernel.ts'
-import { openPage, Pick, shown } from './settings-parts.tsx'
+import { Pick, setModelsTab, shown } from './settings-parts.tsx'
 import { DownIcon, Empty, Ghost, ic, Primary, Small, Tab, Tabs } from './ui.tsx'
 
 /** the periods the filters offer, and the days each means (none: every task kept) */
@@ -167,8 +167,11 @@ export default function RankingPage({ phone }: { phone: boolean }) {
   ]
   const toggle = (key: string) => setOpen(open === key ? '' : key)
   return (
-    <div data-ranking className="flex w-full flex-col gap-3 pt-2">
-      <div className="flex flex-wrap items-center gap-2 px-1">
+    <div data-ranking className={clsx('flex w-full flex-col gap-3 pt-5', phone ? 'px-4 pb-6' : 'px-6 pb-8')}>
+      <p className={clsx('max-w-[720px] text-pretty text-fg2', phone ? 'text-[0.9375rem]' : 'text-[0.8125rem]')}>
+        Model evaluation and ranking from finished tasks, reviews, merge gates, reliability and usage. Click a header to sort, or expand a row for details.
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
         <Tabs label="Period">
           {PERIODS.map(([words, d]) => (
             <Tab key={words} on={days === d} onClick={() => setDays(d)}>
@@ -216,7 +219,7 @@ function Weights({ base, onSaved }: { base: RankingWeights; onSaved: () => void 
       .catch(() => undefined)
   }
   return (
-    <div className="mx-1 flex flex-wrap items-end gap-2 rounded-box bg-bg px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
+    <div className="flex flex-wrap items-end gap-2 rounded-box bg-bg px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
       {PARTS.map(([k, name]) => (
         <label key={k} className="flex flex-col gap-0.5 text-[0.75rem] text-fg3">
           {name}
@@ -343,7 +346,7 @@ function Table({
 /** a phone's cards: the same numbers, one card per model, its details under it when expanded */
 function Cards({ rows, role, bench, open, toggle }: { rows: RankingRow[]; role: RankingRole; bench: boolean; open: string; toggle: (key: string) => void }) {
   return (
-    <ul className="flex flex-col gap-2 px-1">
+    <ul className="flex flex-col gap-2">
       {rows.map((row) => (
         <li key={rowId(row)} className="flex flex-col gap-1.5 rounded-box bg-bg px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
           <div className="flex items-start gap-2">
@@ -449,7 +452,7 @@ function RowDetail({ row }: { row: RankingRow }) {
         </ul>
       ) : null}
       <div>
-        <Ghost onClick={() => openPage('Models', 'all')}>Edit in Models</Ghost>
+        <Ghost onClick={() => setModelsTab('routing')}>Edit in Routing</Ghost>
       </div>
     </div>
   )

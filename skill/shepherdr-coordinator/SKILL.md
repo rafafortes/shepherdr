@@ -74,7 +74,7 @@ How to do the work inside a task is its agent's judgment, not yours.
    unless you raise it to `high` or `critical`: `shepherdr task priority <id> <high|critical> --why "<the reason>"`, or
    `task add … --priority=high|critical --why "<the reason>"` (`--why` is required from you; the human reads it in the task
    and its log). A bare `--priority` stays first in line and nothing more; `critical` is first in line as well. The level
-   picks the task's models from Settings → Models by priority (a level the human gave no chain runs as `normal` does).
+   picks the task's models from Settings → Models → Priority (a level the human gave no chain runs as `normal` does).
    - **Raise** when much rides on it: its failure blocks others (a red main or merge gate, many tasks behind it: `shepherdr
      task show <id>` says `Blocks: N tasks wait for it`, and `shepherdr task list --json` gives `blocks`), it was cut off
      or went through review rounds again and again on the model it has, or the human said so. Most tasks stay `normal`;

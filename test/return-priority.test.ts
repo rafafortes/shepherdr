@@ -1,4 +1,4 @@
-// The way back after an outage, per chain: a task whose priority has a chain of its own (Settings → Models by priority) has
+// The way back after an outage, per chain: a task whose priority has a chain of its own (Settings → Models → Priority) has
 // a primary of its own, so its outage is its own (return.ts keeps one per role, space and priority), is asked about its own
 // primary, and takes back only the tasks of that priority; a priority that follows Normal reads Normal's outage. A real
 // LiveSource, its agents' starts stubbed at the one place they start (no herdr here), and the probe stubbed at the one

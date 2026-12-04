@@ -78,7 +78,7 @@ describe.skipIf(!browser)('Priority… in a task’s ⋯ menu', () => {
       expect(await d.getByRole('radio').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).checked))).toEqual([false, true, false])
       expect(await d.getByRole('radio').evaluateAll((els) => els.map((e) => e.closest('label')?.textContent))).toEqual([
         "NormalRuns on Settings' own models, in its place in the line.",
-        "HighRuns on the models Settings → Models by priority sets for High; where it sets none, on Normal's.",
+        "HighRuns on the models Settings → Models → Priority sets for High; where it sets none, on Normal's.",
         'CriticalThe same for Critical, and first in line as well.',
       ])
       // its level, what a raise left waiting, and its log: when, who, from and to, and why

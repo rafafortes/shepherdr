@@ -1,6 +1,7 @@
 // SHE-112: the Settings shell is in the first-load chunk, the page bodies come on demand. Opening Models goes through
 // Suspense: the section list is there before the chunk is asked for, a fallback frame shows while it is fetched, and
-// the table (a phone's cards) replaces it once it lands.
+// the table (a phone's cards) replaces it once it lands. The tabs of Models other than Routing (Priority and Ranking among them)
+// are chunks of their own, asked for when the tab is opened.
 import { describe, expect, test } from 'bun:test'
 import { layout, settled } from './layout.ts'
 
@@ -58,7 +59,7 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
     const asked: string[] = []
     try {
       page.on('request', (r) => {
-        const chunk = r.url().match(/\/(LimitsPage|QueuePage|SummaryTab|AvailableModels|ChainBlock)-[^/]*\.js$/)
+        const chunk = r.url().match(/\/(LimitsPage|QueuePage|SummaryTab|AvailableModels|PriorityPage|RankingPage|ChainBlock)-[^/]*\.js$/)
         if (chunk) asked.push(chunk[1] as string)
       })
       await page.goto(url())
@@ -81,6 +82,13 @@ describe.skipIf(!browser)('Settings loads its page bodies on demand', () => {
       await page.getByRole('tab', { name: /^Available models/ }).click()
       await page.getByRole('region', { name: 'Available models' }).waitFor()
       expect(asked).toEqual(['LimitsPage', 'QueuePage', 'SummaryTab', 'AvailableModels'])
+      // Priority and Ranking, which were pages of their own, are tabs that come the same way: a table and its words when opened, not with Routing
+      await page.getByRole('tab', { name: 'Priority', exact: true }).click()
+      await page.locator('[data-priority-page]').getByRole('table', { name: 'Models by priority' }).waitFor()
+      expect(asked).toEqual(['LimitsPage', 'QueuePage', 'SummaryTab', 'AvailableModels', 'PriorityPage'])
+      await page.getByRole('tab', { name: 'Ranking', exact: true }).click()
+      await page.locator('[data-ranking]').getByRole('table', { name: 'Model ranking' }).waitFor()
+      expect(asked).toEqual(['LimitsPage', 'QueuePage', 'SummaryTab', 'AvailableModels', 'PriorityPage', 'RankingPage'])
       // a page with chains of its own asks for their editor when it opens, not before
       await settings.getByRole('button', { name: 'Agents', exact: true }).click()
       await page.getByRole('heading', { name: 'Chain', exact: true }).first().waitFor()

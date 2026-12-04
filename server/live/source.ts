@@ -2936,7 +2936,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       .map((t) => `${t.id} ${t.title}`)
   }
 
-  /** the priority whose own chain a task's agent reads (Settings → Models by priority): none for Normal's chain, and for a
+  /** the priority whose own chain a task's agent reads (Settings → Models → Priority): none for Normal's chain, and for a
    *  priority that sets none and so follows it. The way back keeps an outage per chain: one task's primary is its priority's */
   private chainLevelOf(t: TaskRec): RaisedLevel | undefined {
     return raisedLevelOf(this.engine.chainLevel(t, 'task'))

@@ -3,7 +3,7 @@
 // task.effort) change the CLI a waiting task starts on; a reviewer's (reviewer.*, the backup reviewers' keys too) change
 // the reviewer its brief's Settings block names; a task's backups (task.fallback…, backup.*) are read from Settings when
 // a task starts or falls back, so a waiting task with backups of its own (task add --set) is the one that takes them.
-// A priority level's keys (Settings → Models by priority) reach the waiting tasks of that level alone, the same way: its task
+// A priority level's keys (Settings → Models → Priority) reach the waiting tasks of that level alone, the same way: its task
 // chain's agent keys the CLI a waiting task of that level starts on, its backups the backups it falls back on, its reviewer
 // chain the reviewer its brief names (shared/priority-keys.ts).
 // The advisor's applies at once: each question is advised with the advisor Settings name when it is asked, so no

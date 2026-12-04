@@ -797,7 +797,7 @@ export interface SettingSection {
  *  effort */
 export type MatrixRole = 'task' | 'coordinator' | 'reviewer' | 'advisor'
 /** a chain the table's editors work on: a role's own (the four above), or a priority level's chain for a role (`task.high`,
- *  `reviewer.critical`: Settings → Models by priority, read as its own matrix, `models-matrix` with `priority`) */
+ *  `reviewer.critical`: Settings → Models → Priority, read as its own matrix, `models-matrix` with `priority`) */
 export type ChainRole = MatrixRole | LevelChainRole
 export interface MatrixSlot {
   id: string
@@ -1876,7 +1876,7 @@ export type Action =
    *  first. Running tasks keep what they run on */
   | { type: 'apply-to-waiting'; key: string; place?: string; dry?: boolean }
   /** Settings → Models: every level's model settings as one table (read only; cells write setting, chain moves write model-chain).
-   *  `priority`: the table of Settings → Models by priority instead, whose slots are each priority level's chains for the tasks'
+   *  `priority`: the table of Settings → Models → Priority instead, whose slots are each priority level's chains for the tasks'
    *  agents and their reviewers (`task.high`…): read apart, so the Routing table's read carries none of their keys */
   | { type: 'models-matrix'; place?: string; priority?: boolean }
   /** Settings → Models → Summary: per provider and model, what they run, use and ran out of, and the warnings (read only) */

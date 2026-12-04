@@ -37,7 +37,7 @@ export interface Outage {
   role: ReturnRole
   /** the space it happened in, by the name it was added under ('~' for a home space); '' when there is none */
   space: string
-  /** the priority whose own chain this primary is (Settings → Models by priority): the tasks of that priority go back to it.
+  /** the priority whose own chain this primary is (Settings → Models → Priority): the tasks of that priority go back to it.
    *  None: Normal's chain, which every task whose priority sets none reads, and every record from before priorities has */
   level?: RaisedLevel
   /** the harness Settings named as the primary when the backup went in, and the one that took over */

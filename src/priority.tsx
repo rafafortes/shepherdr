@@ -18,7 +18,7 @@ const WORD: Record<PriorityLevel, string> = { normal: 'Normal', high: 'High', cr
 /** what each priority means for a task, under its choice */
 const MEANS: Record<PriorityLevel, string> = {
   normal: "Runs on Settings' own models, in its place in the line.",
-  high: "Runs on the models Settings → Models by priority sets for High; where it sets none, on Normal's.",
+  high: "Runs on the models Settings → Models → Priority sets for High; where it sets none, on Normal's.",
   critical: 'The same for Critical, and first in line as well.',
 }
 

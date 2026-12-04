@@ -1,4 +1,4 @@
-// The Settings keys that name the models of a priority level (Settings → Models by priority): for each level above
+// The Settings keys that name the models of a priority level (Settings → Models → Priority): for each level above
 // normal and each of the two roles a level has models for, the same chain every role has: a primary (`task.high.agent`,
 // `.model`, `.effort`) and as many backups as every role's chain holds (shared/chain-length.ts: `task.high.fallback`,
 // `.fallbackModel`, `.fallbackEffort`, then `fallback2` to `fallback10` with their `Model` and `Effort`). The server

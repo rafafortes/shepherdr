@@ -145,7 +145,7 @@ export const TOPIC = {
                                                  --priority=high or --priority=critical gives it that priority level
                                                  (normal otherwise; a coordinator only up to coordinator.maxPriority), and
                                                  --why says why: it shows in task show and in the
-                                                 brief's Settings block. Where Settings → Models by priority name models
+                                                 brief's Settings block. Where Settings → Models → Priority names models
                                                  for that level, its agent and reviewer run on them (--agent, --reviewer
                                                  and the like still win); a level that names none follows Normal.
                                                  --agent, --model and --effort pick the CLI (claude, codex, pi, …),
@@ -234,7 +234,7 @@ export const TOPIC = {
                                                  → Agents): a higher level is refused, and it is for the human to give or
                                                  to lift; lowering is always allowed, and the human is never limited.
                                                  Critical is first in line as well. The level
-                                                 picks the models: where Settings → Models by priority (task.high.agent,
+                                                 picks the models: where Settings → Models → Priority (task.high.agent,
                                                  reviewer.critical.model…) name a chain for it, a task that has not
                                                  started takes that agent and reviewer now (what task add or Start
                                                  with… chose stays). One that has started and is raised onto a chain of

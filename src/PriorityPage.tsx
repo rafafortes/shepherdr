@@ -1,17 +1,28 @@
-// Settings → Models by priority: the models a high or a critical task's agent and its reviewer run on. Rows are the same levels
-// as Routing's (Everywhere, this machine and its spaces; the spaces that set nothing fold into one line); columns are each
-// priority's chain for the Tasks and for the Reviewer, one cell each, drawn and edited by Routing's own cell and editor
-// (useChains.tsx, ModelChains.tsx). A chain is the whole of one priority's primary and backups, or it follows Normal: its Agent
-// is Same as Normal, it shows faint, and its tasks run on the chain Routing sets. Everything is written at the row's level.
-// The table is read apart from Routing's (`models-matrix` with `priority`), which carries none of these keys.
+// Settings → Models → Priority: the models a high or a critical task's agent and its reviewer run on. It says what a priority is and
+// where a task gets one, then one table: rows are the same levels as Routing's (Everywhere, this machine and its spaces; the spaces
+// that set nothing fold into one line); columns are each priority's chain for the Tasks and for the Reviewer, one cell each, drawn
+// and edited by Routing's own cell and editor (useChains.tsx, ModelChains.tsx). A chain is the whole of one priority's primary and
+// backups, or it follows Normal: its Agent is Same as Normal, it shows faint, and its tasks run on the chain the Routing tab sets.
+// Everything is written at the row's level. The table is read apart from Routing's (`models-matrix` with `priority`), which carries
+// none of these keys.
 import clsx from 'clsx'
 import { useState } from 'react'
 import type { MatrixRow, ModelsMatrix } from '@shared/types.ts'
 import { foldOf, kindWords } from './chain-view.ts'
 import { FoldLine } from './ModelChains.tsx'
-import { openPage } from './settings-parts.tsx'
+import { setModelsTab } from './settings-parts.tsx'
 import { Small } from './ui.tsx'
 import { useChains, useMatrix } from './useChains.tsx'
+
+/** what a priority is and where a task gets one, and where the models of a priority that sets none are set */
+function Intro({ phone }: { phone: boolean }) {
+  return (
+    <p className={clsx('max-w-[720px] text-pretty text-fg2', phone ? 'text-[0.9375rem]' : 'text-[0.8125rem]')}>
+      A task has a priority: normal, high or critical. Its coordinator may raise or lower it, and so can you (⋯ → Priority… on the task). Choose here the models a high or critical task and its
+      reviewer run on; a priority that sets none runs on Normal's, set on the Routing tab.
+    </p>
+  )
+}
 
 export default function PriorityPage({ phone }: { phone: boolean }) {
   const { m, setM, failed } = useMatrix(undefined, true)
@@ -50,7 +61,7 @@ function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix)
   const legend = (
     <Small className="text-pretty">
       Strong: set in that row. Faint: inherited. Same as Normal: the priority sets no chain, so its tasks run on the chain of{' '}
-      <button type="button" onClick={() => openPage('Models', 'all', 'routing')} className="press-dim rounded-row font-medium text-accent hover:underline">
+      <button type="button" onClick={() => setModelsTab('routing')} className="press-dim rounded-row font-medium text-accent hover:underline">
         Routing
       </button>
       , backups included. Open one and pick an Agent to give it a chain of its own; Reset takes the whole chain back. Replace a model… on Routing covers these chains too.
@@ -73,7 +84,8 @@ function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix)
       </section>
     )
     return (
-      <div data-priority-page className="flex flex-col gap-5 px-4 pb-6">
+      <div data-priority-page className="flex flex-col gap-5 px-4 pt-5 pb-6">
+        <Intro phone />
         {errorLine}
         {shownRows.map(card)}
         {folded.length ? (
@@ -103,7 +115,8 @@ function Priority({ m, setM, phone }: { m: ModelsMatrix; setM: (m: ModelsMatrix)
     </tr>
   )
   return (
-    <div data-priority-page className="flex w-full flex-col gap-3 px-6 pt-1 pb-8">
+    <div data-priority-page className="flex w-full flex-col gap-3 px-6 pt-5 pb-8">
+      <Intro phone={false} />
       {errorLine}
       {/* fixed columns: a chain's lines wrap inside its cell, so the table is never wider than its page */}
       <table aria-label="Models by priority" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">

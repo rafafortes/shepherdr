@@ -1,4 +1,4 @@
-// Settings → Models by priority: the models a high or a critical task's agent and its reviewer run on. One column per priority and
+// Settings → Models → Priority: the models a high or a critical task's agent and its reviewer run on. One column per priority and
 // role, drawn and edited by Routing's own cell and editor; a priority that sets no chain says Same as Normal, faint, with no Reset,
 // and one that sets its own shows its steps, strong where the row sets them, with one Reset for the whole chain. In a real browser
 // (layout.ts), on the demo world: vm-str sets High and Critical for the tasks' agents, everything else follows Normal.
@@ -26,13 +26,14 @@ async function boxOf(loc: Locator) {
   if (!b) throw new Error('not on the screen')
   return b
 }
-/** Settings → Models by priority; its page is a lazy chunk, so it is awaited by its own marker */
+/** Settings → Models → Priority; the tab is a lazy chunk, so it is awaited by its own marker */
 async function openPage(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const settings = page.getByRole('region', { name: 'Settings' })
-  await settings.getByRole('button', { name: 'Models by priority', exact: true }).click()
+  await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Priority', exact: true }).click()
   await page.locator('[data-priority-page]').waitFor()
   await settled(page)
   return settings
@@ -42,16 +43,20 @@ const words = async (page: Page, id: string) => (await page.locator(`[data-cell=
 const faint = (page: Page, id: string) => page.locator(`[data-cell="${id}"] [data-normal]`).evaluate((el) => el.className.includes('text-fg3'))
 const resets = (page: Page) => page.getByRole('button', { name: /^Reset / }).evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))
 
-describe.skipIf(!browser)('Settings → Models by priority', () => {
+describe.skipIf(!browser)('Settings → Models → Priority', () => {
   test('it says what a priority is, has a column for each priority and role, and draws a chain that follows Normal faint and a chain of its own strong', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       const settings = await openPage(page)
-      await settings.getByRole('heading', { name: 'Models by priority', exact: true }).waitFor()
-      // what a priority is and where a task gets one, in a line or two
-      const intro = await page.locator('[data-priority-page]').evaluate((el) => el.parentElement?.textContent ?? '')
+      // it is the Priority tab of Models: the page's own heading is Models', and the tab is the one selected
+      await settings.getByRole('heading', { name: 'Models', exact: true }).waitFor()
+      expect(await page.getByRole('tab', { name: 'Priority', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await page.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(await page.getByRole('tab', { name: 'Priority', exact: true }).getAttribute('id'))
+      // what a priority is and where a task gets one, in a line or two, in the tab itself
+      const intro = (await page.locator('[data-priority-page]').textContent()) ?? ''
       expect(intro).toContain('A task has a priority: normal, high or critical.')
       expect(intro).toContain('Its coordinator may raise or lower it, and so can you')
+      expect(intro).toContain("a priority that sets none runs on Normal's, set on the Routing tab.")
       const table = page.getByRole('table', { name: 'Models by priority', exact: true })
       expect(await table.getByRole('columnheader').allTextContents()).toEqual(['Level', 'Tasks · High', 'Tasks · Critical', 'Reviewer · High', 'Reviewer · Critical'])
       // Everywhere sets nothing: every cell follows Normal, faint, and has nothing to reset
@@ -74,10 +79,12 @@ describe.skipIf(!browser)('Settings → Models by priority', () => {
       expect(await page.locator('[data-cell="p:vm-str:gtm|task.high"] [data-step]').count()).toBe(2)
       expect(await words(page, 'p:vm-str:gtm|reviewer.critical')).toBe('Same as Normal')
       expect(await resets(page)).toHaveLength(2)
-      // Routing grows no column for any of it
-      await settings.getByRole('button', { name: 'Models', exact: true }).click()
-      await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
+      // the legend's Routing switches the tab, and Routing grows no column for any of it
+      await page.locator('[data-priority-page]').getByRole('button', { name: 'Routing', exact: true }).click()
+      await page.getByRole('table', { name: 'Models by level', exact: true }).waitFor()
       await settled(page)
+      expect(await page.getByRole('tab', { name: 'Routing', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await page.locator('[data-priority-page]').count()).toBe(0)
       expect((await page.getByRole('columnheader').allTextContents()).filter((t) => /High|Critical/.test(t))).toEqual([])
     } finally {
       await page.close()

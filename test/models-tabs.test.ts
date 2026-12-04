@@ -1,15 +1,17 @@
-// Settings → Models is four tabs of one page; the names that were pages of their own still open it: Limits is its Limits & usage
-// tab, at whatever level it is asked for.
+// Settings → Models is seven tabs of one page; the names that were pages of their own still open it: Limits is its Limits & usage
+// tab, at whatever level it is asked for, Queue and Waiting its Queue, Models by priority its Priority tab and Ranking its Ranking.
 import { describe, expect, test } from 'bun:test'
 import { pageFor, TABS, tabOf } from '../src/models-tabs.ts'
 
 describe('the tabs of the Models page', () => {
-  test('five, Routing first and the Queue between Limits & usage and the Summary; a stored name that is none of them is Routing', () => {
-    expect(TABS.map((t) => t.id)).toEqual(['routing', 'available', 'limits', 'queue', 'summary'])
-    expect(TABS.map((t) => t.name)).toEqual(['Routing', 'Available models', 'Limits & usage', 'Queue', 'Summary'])
+  test('seven, Routing first with Priority beside it, the Queue between Limits & usage and the Summary, Ranking last; a stored name that is none of them is Routing', () => {
+    expect(TABS.map((t) => t.id)).toEqual(['routing', 'priority', 'available', 'limits', 'queue', 'summary', 'ranking'])
+    expect(TABS.map((t) => t.name)).toEqual(['Routing', 'Priority', 'Available models', 'Limits & usage', 'Queue', 'Summary', 'Ranking'])
+    expect(tabOf('priority')).toBe('priority')
     expect(tabOf('limits')).toBe('limits')
     expect(tabOf('queue')).toBe('queue')
     expect(tabOf('summary')).toBe('summary')
+    expect(tabOf('ranking')).toBe('ranking')
     expect(tabOf(undefined)).toBe('routing')
     expect(tabOf('nonsense')).toBe('routing')
   })
@@ -22,7 +24,16 @@ describe('the tabs of the Models page', () => {
     // what waits now was part of the Limits & usage tab: the names it was known by open the Queue tab
     for (const name of ['Queue', 'Waiting']) expect(pageFor(name)).toEqual({ page: 'Models', tab: 'queue' })
     expect(pageFor('Queue', 'summary')).toEqual({ page: 'Models', tab: 'queue' })
-    expect(pageFor('Ranking')).toEqual({ page: 'Ranking' })
     expect(pageFor('Secrets')).toEqual({ page: 'Secrets' })
+  })
+
+  test('the two pages that became tabs of Models: Models by priority is its Priority tab and Ranking its Ranking tab, whatever tab is asked for with them', () => {
+    expect(pageFor('Models by priority')).toEqual({ page: 'Models', tab: 'priority' })
+    expect(pageFor('Ranking')).toEqual({ page: 'Models', tab: 'ranking' })
+    expect(pageFor('Models by priority', 'routing')).toEqual({ page: 'Models', tab: 'priority' })
+    expect(pageFor('Ranking', 'summary')).toEqual({ page: 'Models', tab: 'ranking' })
+    // the tabs' own names are not page names: Priority and Ranking's tab are asked for through Models
+    expect(pageFor('Models', 'priority')).toEqual({ page: 'Models', tab: 'priority' })
+    expect(pageFor('Models', 'ranking')).toEqual({ page: 'Models', tab: 'ranking' })
   })
 })

@@ -3109,7 +3109,7 @@ export class Engine extends Emitter<Events> {
   /** Settings' CLI, model and effort for tasks (or their reviewer), with what the coordinator chose for this one on
    *  top. Another CLI drops Settings' model, which names one of the first CLI's models; its effort goes in as the
    *  nearest level the other CLI takes (models.ts). `level`: the task's priority, whose chain Settings may name for it
-   *  (Models by priority); what the coordinator chose still wins over it. */
+   *  (Settings → Models → Priority); what the coordinator chose still wins over it. */
   private harness(chosen: Partial<Harness> = {}, role: 'task' | 'reviewer' = 'task', project?: string, level?: PriorityLevel): Harness {
     const h = this.settings.harness(role, project, level)
     const changed = !!chosen.kind && chosen.kind !== h.kind
@@ -3874,7 +3874,7 @@ export class Engine extends Emitter<Events> {
 
   /**
    * The priority whose own chain a task's agent (role task) or its reviewer reads at its space: its priority where that
-   * priority sets a chain for the role (Settings → Models by priority), else normal, whose chain is Settings' own. A
+   * priority sets a chain for the role (Settings → Models → Priority), else normal, whose chain is Settings' own. A
    * priority that sets none follows Normal, so such a task is a normal one wherever a chain is read.
    */
   chainLevel(t: TaskRec, role: LevelRole): PriorityLevel {
@@ -4446,7 +4446,7 @@ export class Engine extends Emitter<Events> {
           const them = CLI_NAME[to] ?? to
           if (!this.installed(to)) return [{ n, why: `${them} isn't installed on this machine` }]
           const model = get(p.model)
-          const row = `Models by priority → Tasks · ${raised === 'high' ? 'High' : 'Critical'} → ${n === 1 ? 'Backup' : `Backup ${n}`} model`
+          const row = `Settings → Models → Priority → Tasks · ${raised === 'high' ? 'High' : 'Critical'} → ${n === 1 ? 'Backup' : `Backup ${n}`} model`
           if (model.toLowerCase() !== 'default' && knowsModels(to) && !findModel(to, model)) return [{ n, why: `${them} has no model ${model}: ${row} is set to one it doesn't have` }]
           return [{ n, to: { kind: to, ...this.settings.pairModel(p, to, space, get) } }]
         })
