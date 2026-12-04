@@ -72,6 +72,15 @@ function promptScreen(lines: string[], first: number) {
   return lines.join('\n').trim()
 }
 
+/**
+ * Claude Code's screen for a folder added to a session that its config never trusted (`--add-dir`, since 2.1.336): "Adding a
+ * new directory: <dir> / This session hasn't worked here before. Is this a directory you created or one you trust?", then
+ * "No, start without it" (the default) and "Yes, add it"; its older wordings read "Now in a new directory" and "Moving to a
+ * new directory". A bare Enter on it picks No, so Shepherdr never presses Enter blind on it: the human answers it as a card,
+ * or a review round that Shepherdr started itself fails at once on it (review-pane.ts).
+ */
+export const NEW_DIRECTORY = /hasn't worked here before|adding a new directory|now in a new directory|moving to a new directory/i
+
 /** Unnumbered arrow menus and single-line confirmations, as used at startup. */
 function startupMenu(lines: string[]): ScreenMenu | null {
   const screen = lines.join('\n').trim()
@@ -105,7 +114,9 @@ function startupMenu(lines: string[]): ScreenMenu | null {
     if (last > first) {
       const choices = lines.slice(first, last + 1).map((l) => l.replace(/^\s*[❯›>▶→]?\s*/, '').trim())
       const context = lines.slice(0, first).map(clean).filter(Boolean)
-      const title = context.findLast((l) => /\?|MCP servers? found|trust|accessing workspace/i.test(l)) ?? context.at(-1) ?? 'Choose an option'
+      // the folder screen's own question (its text goes on about trust, which would be picked last), else the last line that asks
+      const asks = NEW_DIRECTORY.test(screen) ? context.findLast((l) => NEW_DIRECTORY.test(l)) : undefined
+      const title = asks ?? context.findLast((l) => /\?|MCP servers? found|trust|accessing workspace/i.test(l)) ?? context.at(-1) ?? 'Choose an option'
       return { title, choices, cursor: cursor - first, screen: promptScreen(lines, first) }
     }
   }

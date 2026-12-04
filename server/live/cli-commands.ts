@@ -77,9 +77,9 @@ import { FINDINGS_MAX, keepFindings, reviewerPromptFile, reviewerPromptPath } fr
 import { SECRET_NAME, type Vault } from './secrets.ts'
 import { CATALOG, CLI_NAME, CLIS, EXECUTABLE_KEYS, kindOf, type Level, refuse, type Settings, setForTask } from './settings.ts'
 import type { StallWatch } from './stall.ts'
-import { taskTmpDir } from './task-tmp.ts'
+import { ensureTaskTmp, taskTmpDir } from './task-tmp.ts'
 import { eventRules, eventsText, eventWords, nextWords, runWords, timeRule, timeWords, triggerWords } from './trigger.ts'
-import { trustWorktree } from './trust.ts'
+import { trustAddedDir, trustWorktree } from './trust.ts'
 
 /** the narrow face of LiveSource the verbs use: its existing objects, and the methods the verbs still reach on it.
  *  Each is bound to that LiveSource so a moved body's `this.engine`, `this.emit` … behave exactly as before. */
@@ -715,6 +715,11 @@ export class CliCommands {
       env,
       onStep: step,
       trust: trustWorktree,
+      trustDir: (dir, kind, trustEnv) => {
+        // the task's own temp folder is made when its agent first starts; the folder that holds it is what is trusted
+        ensureTaskTmp(t.id)
+        trustAddedDir(dir, kind, trustEnv)
+      },
       prepare: async (kind, _chat, rev) => {
         if (kind === 'opencode') return { session: await createSession({ cwd: t.worktree!, title: `${t.id} reviewer ${round}`, model: rev.model, effort: rev.effort, deny: ['edit'], read }) }
         if (kind === 'codex')
@@ -735,7 +740,7 @@ export class CliCommands {
     // replace the "running in a pane" card with how the round ended, so the chat never shows a stale running line
     const cardId = `review-pane:${t.id}:${round}`
     const cardText = got.failed
-      ? `Review round ${round} fell back to headless: its pane could not open.`
+      ? `Review round ${round} fell back to headless: its pane could not open (${got.failed}).`
       : got.error
         ? `Review round ${round} ended early: its reviewer gave an error.`
         : `Review round ${round} finished in its reviewer pane.`

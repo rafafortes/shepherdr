@@ -316,11 +316,34 @@ describe('a round that reviewed nothing is given back, not counted', () => {
     expect(t.reviewed).toHaveLength(1)
   })
 
+  test("the folder a Claude Code reviewer is added is trusted in the config the round runs with: the one that holds every task's own", async () => {
+    const { setTaskTmpBase, taskTmpBase } = await import('../server/live/task-tmp.ts')
+    const was = taskTmpBase()
+    const root = tmp('runcli-tmp-root')
+    const config = tmp('runcli-claude-config')
+    setTaskTmpBase(() => root)
+    try {
+      const t = task()
+      await run(t, '--run')
+      const trustDir = calls.opts?.trustDir as (dir: string, kind: string, env: Record<string, string>) => void
+      expect(typeof trustDir).toBe('function')
+      trustDir(root, 'claude', { CLAUDE_CONFIG_DIR: config })
+      expect(JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8')).projects[root]).toEqual({ hasTrustDialogAccepted: true })
+      // the task's own folder exists to be read, under that root
+      expect(existsSync(join(root, t.id))).toBe(true)
+    } finally {
+      setTaskTmpBase(() => was)
+    }
+  })
+
   test('a pane that could not open is no round given back: the round stays counted for its headless review', async () => {
     const t = task()
     next = { findings: '', failed: 'no herdr space for the task' }
     const r = await run(t, '--run')
     expect(r.out).toContain('fell back to headless')
+    // the task's chat says why at once, in the card that replaces the running one
+    const cards = src.chats.chat(`${t.id}/Agent`).messages.flatMap((m) => (m.card ? [m.card.text] : []))
+    expect(cards).toContain('Review round 1 fell back to headless: its pane could not open (no herdr space for the task).')
     expect(r.out).not.toContain('reviewed nothing')
     expect(t.lostReviews).toBeUndefined()
     expect(src.engine.normalReviews(t)).toBe(1)

@@ -5,7 +5,7 @@
 // screen), and closes the pane. A pane that cannot open, or a CLI that will not start, is the one reason to fall back to
 // the headless line (prompts.ts reviewRunLine) — the pane is not a silent replacement for a review.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { home } from '../store.ts'
 import { applyAccountEnv, baseKind, claudeConfigDirFor, isClaude } from './cli-accounts.ts'
 import { herdr } from './herdr.ts'
@@ -15,6 +15,7 @@ import { REVIEW_RUN_TIMEOUT, type Reviewer, reviewerPaneArgs } from './prompts.t
 import { claudeLogPath, findLog, piSessionDir } from './readers/find.ts'
 import { LogTail, readerFor } from './readers/index.ts'
 import type { LogEvent } from './readers/types.ts'
+import { NEW_DIRECTORY } from './screen.ts'
 import { taskTmpDir } from './task-tmp.ts'
 
 /** the herdr calls the pane round makes; the real `herdr` is the default, tests pass a fake with the same shape */
@@ -81,12 +82,43 @@ const paneName = (id: string) => `shep-${id.toLowerCase().replace(/[^a-z0-9_-]/g
 /** the startup screens Shepherdr answers itself, as it does for its own launches (SHE-134): never left waiting */
 const DIALOG = /trust this folder|do you trust|trust the authors|allow external imports|external (claude|md) import|yes,? i trust/i
 
-async function answerStartup(h: PaneHerdr, pane: string, sleep: (ms: number) => Promise<void>) {
+/** what a round says when its Claude Code reviewer stops on the "new directory" screen: Shepherdr trusts the folder it adds
+ *  before it starts (trustAddedDir), so the screen means that trust did not take, and a bare Enter on it picks No */
+const newDirectoryWords = (dir: string) =>
+  `Claude Code stopped at its "Adding a new directory" screen for ${dir}: the trust Shepherdr writes for it did not cover it, and Shepherdr never answers that screen for a folder it did not trust`
+
+async function answerStartup(h: PaneHerdr, pane: string, sleep: (ms: number) => Promise<void>, dir: string) {
   for (let i = 0; i < 8; i++) {
     const screen = await h.visible(pane).catch(() => '')
+    // never a bare Enter on it: that is No. A round that cannot go on says so at once instead of waiting 15 minutes
+    if (NEW_DIRECTORY.test(screen)) throw new Error(newDirectoryWords(dir))
     if (!DIALOG.test(screen)) return
     await h.paneKeys(pane, ['enter']).catch(() => undefined)
     await sleep(400)
+  }
+}
+
+/** how many looks a prompt that went in gets to show it was taken, a poll apart: about ten seconds at the real poll */
+const TAKEN_LOOKS = 10
+
+/** the start of a prompt as a screen shows it (blanks squeezed out: a screen wraps lines where it likes) */
+const squeezed = (t: string) => t.replace(/\s+/g, '')
+const SEEN_START = 24
+
+/**
+ * The prompt was taken: its reviewer works (herdr says so, or its own log shows work), not left in its input box. A reviewer
+ * stopped on the "new directory" screen the prompt was typed into, or one whose input still shows the start of the prompt
+ * after the looks, fails the round at once: waiting out the 15 minutes would only end in nothing (WEB-225)
+ */
+async function promptTaken(h: PaneHerdr, o: { name: string; pane: string; prompt: string; dir: string; sleep: (ms: number) => Promise<void>; poll: number; begun: () => Promise<boolean> }) {
+  const start = squeezed(o.prompt).slice(0, SEEN_START)
+  for (let i = 0; i < TAKEN_LOOKS; i++) {
+    const screen = await h.visible(o.pane).catch(() => '')
+    if (NEW_DIRECTORY.test(screen)) throw new Error(newDirectoryWords(o.dir))
+    const status = ((await h.agent(o.name).catch(() => undefined)) as { agent_status?: string } | undefined)?.agent_status
+    if (status === 'working' || (await o.begun())) return
+    if (i === TAKEN_LOOKS - 1 && start.length >= SEEN_START && squeezed(screen).includes(start)) throw new Error("its prompt stayed in the reviewer's input box: the CLI did not take it")
+    await o.sleep(o.poll)
   }
 }
 
@@ -171,6 +203,9 @@ export async function runReviewInPane(
     prompt: string
     env: Record<string, string>
     trust?: (cwd: string, kind: string, env: Record<string, string>) => void
+    /** trust a folder this round adds to a Claude Code reviewer (trust.ts trustAddedDir); the reviewer's account env says
+     *  which config it is written in. Unset: nothing is written */
+    trustDir?: (dir: string, kind: string, env: Record<string, string>) => void
     prepare?: (kind: string, chat: string, reviewer: Reviewer) => Promise<{ session?: string; sessionId?: string; extra?: string[] }>
   } & RoundDeps,
 ): Promise<RoundResult> {
@@ -206,20 +241,37 @@ export async function runReviewInPane(
     pane = (await h.createTab(ws.workspace_id, `${o.id} reviewer`, o.cwd, env)).root_pane.pane_id
     name = paneName(o.id)
     o.trust?.(o.cwd, kind, env)
+    // the folder the reviewer is told to read the earlier round's findings in (--add-dir, Claude Code only): its screen for a
+    // folder the config never trusted is answered before it can come up, by trusting the one folder that holds every
+    // task's own, in the account's config
+    const readDir = taskTmpDir(o.id)
+    if (isClaude(kind)) o.trustDir?.(dirname(readDir), kind, env)
     const prepared = (await o.prepare?.(kind, chat, o.reviewer)) ?? {}
     const session = prepared.sessionId ?? prepared.session
     const read = o.findings ?? readFindings
     // the log already there is the task agent's: a round run in the same worktree must never read its last message as
     // the reviewer's. codex and agy name their sessions themselves, so this is how those two are told apart.
     const before = await read(kind, o.cwd, 0)
-    const args = [...reviewerPaneArgs(o.reviewer, { ...prepared, cwd: o.cwd, readDir: taskTmpDir(o.id) }), ...(prepared.extra ?? [])]
+    const args = [...reviewerPaneArgs(o.reviewer, { ...prepared, cwd: o.cwd, readDir }), ...(prepared.extra ?? [])]
     step(`Review round ${o.round} is opening ${o.id}'s reviewer pane (${kind}).`)
     // the same start a task's agent uses: a tab's shell may not be ready on the first call, herdr may drop a launch,
     // and it may leave the name pending until it is asked for. Only then is the pane one herdr will take a prompt for.
     await startPaneAgent(h, name, baseKind(kind), pane, args, { sleep, now, onTry: heartbeat, forMs: 180_000 })
     await completeLaunch(h, name)
-    await answerStartup(h, pane, sleep)
+    await answerStartup(h, pane, sleep, readDir)
     await sendWhenReady(h, name, o.prompt, { sleep, poll: o.poll, now, onTry: heartbeat, onWait: heartbeat, forMs: 60_000 })
+    await promptTaken(h, {
+      name,
+      pane,
+      prompt: o.prompt,
+      dir: readDir,
+      sleep,
+      poll,
+      begun: async () => {
+        const got = await read(kind, o.cwd, start - 2000, session, before.file)
+        return !!(got.file || got.text || got.done)
+      },
+    })
     // said only once the pane really runs the reviewer: a round that fell back must never say "running in a pane"
     step(`Review round ${o.round} running in a pane: ${o.id} reviewer (${kind}).`)
 

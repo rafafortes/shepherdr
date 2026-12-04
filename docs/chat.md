@@ -24,6 +24,9 @@ Every agent, coordinator or task agent, gets the same chat.
 - Startup trust and MCP approval prompts appear as choice cards, even before the first message. The card keeps the
   CLI's screen text and offers Open terminal if it cannot read the choices. Answers are checked before messages go
   in. Only task worktrees Shepherdr creates are pre-trusted in Claude Code, Codex and pi; a space you picked still asks.
+  Claude Code's "Adding a new directory" screen (a folder added to the session that its config never trusted) is a card
+  too, whose default is No, so its Yes is reached by moving to it, never by a bare Enter; the one folder Shepherdr itself
+  adds, the task's temp folder for a pane reviewer, is trusted before the start ([tasks](tasks.md)).
 - Every question, permission and plan card has Dismiss in its header, and Esc once you pressed the card (a press on
   one of its choices or its box keeps the keys there). It closes without an answer and the agent hears the person
   declined it, so it carries on with its own judgment and says what it assumed; a dismissed permission is never a yes,

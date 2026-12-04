@@ -97,6 +97,15 @@
   nothing of the reviewer's own work (a new turn, its words, a step) follows it within 45 s: a CLI retries a failed request
   by itself (agy's longest wait between tries was 22 s), and each new error starts the 45 s again. A failed tool call is
   never an error.
+  A Claude Code reviewer in a pane is given the task's temp folder to read the earlier round's findings in (`--add-dir`),
+  and since Claude Code 2.1.336 a folder its config never trusted stops the start at a screen of its own ("Adding a new
+  directory … Is this a directory you created or one you trust?") whose default answer is No. Shepherdr trusts the one
+  folder that holds every task's own (`/tmp/shepherdr-task`) in the config that reviewer runs with (the account's own for
+  `claude-ceo` and `claude-thamara`) before it starts, once per config; a folder you add through Settings flags stays
+  yours to trust. Shepherdr never presses Enter on that screen, since Enter is No: if it comes anyway, the round says so
+  in the task's chat at once and is given back. The prompt goes in only once the reviewer's input is ready, and a prompt
+  still sitting in its input box after about ten seconds fails the round the same way, instead of waiting out the lease.
+  Codex, pi, OpenCode and Antigravity get no such folder and have no such screen.
 - Want something noted but not started? Ask for it "for later": the coordinator adds it with `--later`, and its agent
   starts all the same, with "don't start yet, wait for a go" in its brief. It says in one line that it has it and the task shows To do (`shepherdr todo`).
   Tap it and you are in its chat, like any other: say go when you are ready, or say what to change. The agent decides

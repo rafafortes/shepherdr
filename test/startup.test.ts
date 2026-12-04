@@ -1,10 +1,10 @@
 // Captured CLI screens: startup trust, MCP consent and approvals must work before a session log exists.
 import { describe, expect, spyOn, test } from 'bun:test'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { menuId, menuKeys, parseMenu } from '../server/live/chats.ts'
-import { menuFooter } from '../server/live/screen.ts'
-import { codexTrust, trustWorktree } from '../server/live/trust.ts'
+import { menuFooter, NEW_DIRECTORY } from '../server/live/screen.ts'
+import { codexTrust, trustAddedDir, trustWorktree } from '../server/live/trust.ts'
 import { tmp } from './tmp.ts'
 const screen = (name: string) => readFileSync(join(import.meta.dir, 'fixtures/startup', name + '.txt'), 'utf8')
 
@@ -112,5 +112,70 @@ describe('trust only the task folder, preserving settings', () => {
     }
     expect(readFileSync(file, 'utf8')).toBe(before)
     expect(warned.join('\n')).toContain('could not trust task worktree')
+  })
+})
+
+describe('a folder Shepherdr adds to a Claude Code session (trustAddedDir)', () => {
+  /** the screen Claude Code 2.1.336 stops a start at for a folder its config never trusted (WEB-225) */
+  const NEW_DIR = screen('claude-new-directory')
+
+  test('the folder is trusted in the config the CLI runs with, atomically, keeping what the config holds', () => {
+    const config = tmp('startup-added')
+    const root = tmp('startup-added-root')
+    writeFileSync(join(config, '.claude.json'), JSON.stringify({ preference: true, projects: { '/other': { hasTrustDialogAccepted: false } } }))
+    trustAddedDir(root, 'claude', { CLAUDE_CONFIG_DIR: config })
+    const after = JSON.parse(readFileSync(join(config, '.claude.json'), 'utf8'))
+    expect(after.preference).toBe(true)
+    expect(after.projects[root]).toEqual({ hasTrustDialogAccepted: true })
+    expect(after.projects['/other'].hasTrustDialogAccepted).toBe(false)
+    expect(readdirSync(config).filter((f) => f.includes('.shepherdr-'))).toEqual([])
+  })
+
+  test("an account's folder is trusted in that account's own config and never in another one", () => {
+    const work = tmp('startup-added-work')
+    const main = tmp('startup-added-main')
+    const root = tmp('startup-added-root-two')
+    writeFileSync(join(main, '.claude.json'), '{"preference":true}\n')
+    trustAddedDir(root, 'claude', { CLAUDE_CONFIG_DIR: work })
+    expect(JSON.parse(readFileSync(join(work, '.claude.json'), 'utf8')).projects[root].hasTrustDialogAccepted).toBe(true)
+    expect(readFileSync(join(main, '.claude.json'), 'utf8')).toBe('{"preference":true}\n')
+  })
+
+  for (const kind of ['codex', 'pi', 'opencode', 'agy']) {
+    test(`${kind}: has no such screen and is given no folder: nothing is written`, () => {
+      const config = tmp(`startup-added-${kind}`)
+      const root = tmp(`startup-added-root-${kind}`)
+      trustAddedDir(root, kind, { CLAUDE_CONFIG_DIR: config, CODEX_HOME: config })
+      expect(readdirSync(config)).toEqual([])
+    })
+  }
+
+  test('a folder it cannot resolve leaves the config alone and says why', () => {
+    const config = tmp('startup-added-missing')
+    writeFileSync(join(config, '.claude.json'), '{"preference":true}\n')
+    const warned: string[] = []
+    const warn = spyOn(console, 'warn').mockImplementation((...words: unknown[]) => void warned.push(words.map(String).join(' ')))
+    try {
+      trustAddedDir(join(config, 'gone'), 'claude', { CLAUDE_CONFIG_DIR: config })
+    } finally {
+      warn.mockRestore()
+    }
+    expect(readFileSync(join(config, '.claude.json'), 'utf8')).toBe('{"preference":true}\n')
+    expect(warned.join('\n')).toContain('could not trust added folder')
+  })
+
+  test('its screen is read as a menu of its own: titled for the folder question, No first, Yes reached by its keys', () => {
+    const m = parseMenu(NEW_DIR)
+    if (!m) throw new Error('the new-directory screen is no menu')
+    expect(m.choices).toEqual(['No, start without it', 'Yes, add it'])
+    expect(m.cursor).toBe(0)
+    expect(m.title).toContain('Is this a directory you created or one you trust?')
+    // never a bare Enter: the card answers by moving to Yes first
+    expect(menuKeys(m, 1)).toEqual(['down', 'enter'])
+  })
+
+  test('the screen is told by every wording Claude Code has had for it', () => {
+    for (const words of ["This session hasn't worked here before", 'Adding a new directory: /x', 'Now in a new directory', 'Moving to a new directory']) expect(NEW_DIRECTORY.test(words)).toBe(true)
+    expect(NEW_DIRECTORY.test('Trust this folder? Yes, I trust this folder')).toBe(false)
   })
 })

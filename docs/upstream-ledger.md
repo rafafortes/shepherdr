@@ -1488,3 +1488,24 @@ Esc it needs and throwing past it, and OpenCode stopping on its first Esc. What 
 binary: Claude Code 2.1.336 (`esc to interrupt`; `esc again to clear` with text typed), Codex (its source: first Esc primes backtrack,
 the next opens its overlay), pi 1.7.0 (`app.interrupt` is `escape`; a second Esc within 500 ms on an empty editor opens `/tree`),
 Antigravity 1.5.23 (`Press esc to interrupt generation`), OpenCode 2.3.2 (`session.interrupt` counts two presses within 5 s).
+
+## A reviewer's `--add-dir` folder: Claude Code's "Adding a new directory" screen (upstream #1640, #1712)
+
+Checked on 2026-12-03 against `upstream/main` and `upstream/v2.0`, read only, after a fresh fetch. Searched: `git grep -i` for
+`add-dir`, `hasn't worked here` and `new directory` on both lines; `git log -i --grep` for `add-dir`, `new directory` and `trust` on
+`main`; the public issues and pull requests (`gh issue list` and `gh pr list` with `add-dir trust directory`). `v2.0` has nothing
+for it. `main` (3.x) passes `--add-dir=<herdr-core templates dir>` to its Claude reviewer (`75a8cc34`, #1516) and meets the same
+screen: the open issues #1640 and #1712 (both unfixed) say the reviewer froze at turn 0 or ended after a confirmed "Yes, add it", and
+suggest pre-trusting the folder or pasting the template into the prompt instead of passing a folder. Its card for a CLI's folder-trust
+screen (`6a8a5e76`, #1525) is already weighed above ("Trust this folder and start").
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **Pre-trust the folder the reviewer is added** (the suggestion of #1640 and #1712, not merged) | The folder Shepherdr adds is trusted before the start, or the text goes in the prompt | **taken, as the first of the two** | Ours is the same screen on 2.1.336 (WEB-225: a review round sat 15 minutes with its prompt unsent, since a bare Enter picked No). `trustAddedDir` (`server/live/trust.ts`) writes persisted trust for the one folder that holds every task's temp folder, once per config directory, in the account's own (`claude`, `claude-ceo`, `claude-thamara`); Settings flags' folders are never trusted. The other suggestion (inline the findings) would give up the file the reviewer reads from | None: it writes only the trust of `/tmp/shepherdr-task`, like `trustWorktree` for a worktree, and a failed write only warns | S |
+| **Say it at once when the screen comes anyway** (#1640's "detect the trust screen at start and surface it right away") | A frozen reviewer is ended after 5 minutes | **taken, our own** | `answerStartup` and `promptTaken` (`server/live/review-pane.ts`) end the round at once on the screen's wordings (`NEW_DIRECTORY` in `server/live/screen.ts`), say so in the task's chat, and never press Enter on it; a prompt left in the input box fails the round the same way. The round is given back, so it does not count | A round that stops here would have sat out the lease, so none | S |
+
+Per CLI (AGENTS.md's "Every harness"): Claude Code is the only CLI given a folder (`reviewerPaneArgs` adds `--add-dir` for Claude alone;
+Codex, pi, OpenCode and Antigravity read the findings file in their own cwd or have no such flag) and the only one with the screen:
+`test/review-pane.test.ts` runs each of the five CLIs through a round (trust written for Claude only, the screen at the start, the
+screen after the prompt, a prompt left in the input box), `test/startup.test.ts` the trust write per CLI (nothing written for the other
+four) and the screen's menu, `test/review-run-cli.test.ts` the wiring and the failed round's card.

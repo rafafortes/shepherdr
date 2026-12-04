@@ -457,6 +457,95 @@ describe('a round in a pane', () => {
     })
   }
 
+  // Claude Code 2.1.336 stops a start that adds a folder its config never trusted, at a screen whose default answer is No
+  // (WEB-225): the folder is trusted before the start, and the screen, if it comes anyway, ends the round at once
+  const NEW_DIR_SCREEN = [
+    'Adding a new directory: /tmp/shepherdr-task/SHE-9',
+    '',
+    "This session hasn't worked here before. Is this a directory you created or one you trust?",
+    '',
+    '❯ No, start without it',
+    '  Yes, add it',
+    '',
+    'Enter to confirm · Esc to exit',
+  ].join('\n')
+  const root = dirname(taskTmpDir('SHE-9'))
+
+  for (const kind of KINDS) {
+    test(`${kind}: the folder it is given is trusted only for a Claude Code reviewer, in the config it runs with`, async () => {
+      const { h } = fake()
+      const trusted: [string, string, Record<string, string>][] = []
+      await runReviewInPane({
+        ...base,
+        h,
+        reviewer: { kind },
+        trustDir: (dir, k, env) => void trusted.push([dir, k, env]),
+        findings: async () => ({ text: 'no findings', done: true }),
+      })
+      // the one folder that holds every task's own, never a folder of the human's; none for a CLI that is given no folder
+      expect(trusted).toEqual(kind === 'claude' ? [[root, 'claude', expect.objectContaining({ SHEPHERDR_CHAT: 'SHE-9/Reviewer' })]] : [])
+    })
+
+    test(`${kind}: the new-directory screen at the start ends the round at once: no Enter, no prompt, the pane closed`, async () => {
+      const { h, calls } = fake()
+      calls.visible.push(NEW_DIR_SCREEN)
+      const got = await runReviewInPane({ ...base, h, reviewer: { kind }, findings: async () => ({ text: 'never read', done: true }) })
+      expect(got.failed).toContain('Adding a new directory')
+      expect(got.failed).toContain(taskTmpDir('SHE-9'))
+      expect(got.findings).toBe('')
+      // a bare Enter on it is No: nothing is pressed, and the prompt was never typed into it
+      expect(calls.keys).toEqual([])
+      expect(calls.prompt).toBeUndefined()
+      expect(calls.closed).toEqual(['w1:p9'])
+    })
+
+    test(`${kind}: the screen that comes up after the prompt was typed ends the round at once, with no Enter`, async () => {
+      const { h, calls } = fake()
+      // the start looked clear, the screen came when the prompt had gone in
+      calls.visible.push('', NEW_DIR_SCREEN)
+      const got = await runReviewInPane({ ...base, h, reviewer: { kind }, findings: async () => ({ text: '', done: false }) })
+      expect(got.failed).toContain('Adding a new directory')
+      expect(calls.prompt).toEqual(['shep-she-9-review', base.prompt])
+      expect(calls.keys).toEqual([])
+      expect(calls.closed).toEqual(['w1:p9'])
+    })
+
+    test(`${kind}: a prompt left in the input box fails the round at once, not after 15 minutes`, async () => {
+      const { h, calls } = fake()
+      const screen = `some banner\n❯ ${base.prompt.slice(0, 40)}\n  ${base.prompt.slice(40)}\n`
+      h.visible = async () => screen
+      const got = await runReviewInPane({ ...base, h, reviewer: { kind }, findings: async () => ({ text: '', done: false }) })
+      expect(got.failed).toContain("stayed in the reviewer's input box")
+      expect(calls.prompt).toEqual(['shep-she-9-review', base.prompt])
+      expect(calls.closed).toEqual(['w1:p9'])
+    })
+  }
+
+  test('a prompt its reviewer took is no failure, whatever the screen echoes of it: herdr says it works', async () => {
+    const { h } = fake()
+    h.visible = async () => `❯ ${base.prompt}\n`
+    const asked = h.agent
+    h.agent = async (target) => ({ ...((await asked(target)) as object), agent_status: 'working' })
+    const got = await runReviewInPane({ ...base, h, reviewer: { kind: 'claude' }, findings: async () => ({ text: 'no findings', done: true }) })
+    expect(got.failed).toBeUndefined()
+    expect(got.findings).toBe('no findings')
+  })
+
+  test('a prompt its reviewer took shows in its own log: a quick turn that is over already is no failure', async () => {
+    const { h } = fake()
+    h.visible = async () => `❯ ${base.prompt}\n`
+    let reads = 0
+    const got = await runReviewInPane({
+      ...base,
+      h,
+      reviewer: { kind: 'claude' },
+      // nothing at the first look, its own work in the log by the next: done
+      findings: async () => (++reads < 3 ? { text: '', done: false } : { file: '/log.jsonl', text: 'no findings', done: true }),
+    })
+    expect(got.failed).toBeUndefined()
+    expect(got.findings).toBe('no findings')
+  })
+
   test('a startup dialog is answered by Shepherdr, never left waiting', async () => {
     const { h, calls } = fake()
     calls.visible.push('Trust this folder?', '')
