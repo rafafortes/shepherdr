@@ -21,7 +21,7 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
   const [loaded, setLoaded] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [jump, setJump] = useState(false)
-  const held = useRef({ first: 0, lines: [] as string[] })
+  const held = useRef({ first: 0, lines: [] as string[], log: null as string | null })
   const follow = useRef(true)
   const box = useRef<HTMLDivElement>(null)
   const comp = useRef<{ h: number; top: number } | null>(null)
@@ -40,22 +40,23 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
   /* fold a fresh tail into the held window: following, the fresh tail replaces it; scrolled up, only the lines past
    * the end we already hold are new */
   const foldTail = useCallback((b: GateLogView) => {
-    if (!b.log) {
-      held.current = { first: 0, lines: [] }
-      setLines([])
-      setTotal(0)
-      setFirst(0)
-      setGone(true)
-      return
-    }
-    setGone(false)
+    // the file is never stale here: the name rides on the view, and a new run replaces the held window entirely
     setLive(b.live)
     setKind(b.kind)
     setFile(b.log)
     setTotal(b.total)
+    setGone(!b.log)
+    if (!b.log) {
+      held.current = { first: 0, lines: [], log: null }
+      setLines([])
+      setFirst(0)
+      return
+    }
     const held0 = held.current
-    if (follow.current) {
-      held.current = { first: b.from, lines: b.lines }
+    if (follow.current || held0.log !== b.log || b.from > held0.first + held0.lines.length) {
+      // following, or the held window no longer overlaps the fresh tail (a new run, or a burst that outruns the
+      // window): the fresh tail replaces what is held — never a gap between the held lines and the new ones
+      held.current = { first: b.from, lines: b.lines, log: b.log }
       setLines(b.lines)
       setFirst(b.from)
       return
@@ -65,7 +66,7 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
     const append = b.lines.slice(start)
     if (append.length) {
       const nextLines = [...held0.lines, ...append]
-      held.current = { first: held0.first, lines: nextLines }
+      held.current = { first: held0.first, lines: nextLines, log: b.log }
       setLines(nextLines)
       setFirst(held0.first)
     }
@@ -120,7 +121,7 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
       const toAdd = Math.max(0, Math.min(b.lines.length, held0.first - b.from))
       const add = b.lines.slice(0, toAdd)
       const nextLines = [...add, ...held0.lines]
-      held.current = { first: b.from, lines: nextLines }
+      held.current = { first: b.from, lines: nextLines, log: b.log }
       setLines(nextLines)
       setFirst(b.from)
       if (b.total) setTotal(b.total)

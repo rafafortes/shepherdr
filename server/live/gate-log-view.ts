@@ -2,7 +2,7 @@
 // read-only, cut to the window asked for. The name — never a path — is what the caller gives; the folder it is read
 // from is Shepherdr's own gates folder, so a log outside it can never be read, whatever the name says. Names this
 // code writes are what are read at all: anything else is refused, and a missing or gone file is said to be gone.
-import { existsSync, readdirSync, realpathSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseGateLogName } from './engine/gate-log.ts'
 import type { GateLogView } from '../../shared/types.ts'
@@ -70,6 +70,31 @@ export function findGateLog(dir: string, task: string): { name: string; pre: boo
   return newest ? { name: newest.name, pre: newest.pre, start: newest.start } : undefined
 }
 
+/** one file's text, kept per (name, mtime and size): a poll of an unchanged log is a stat, not a re-read */
+const text = new Map<string, { mtime: number; size: number; raw: string }>()
+
+/** a file's text, read at most once per change */
+function textOf(file: string): string | null {
+  let st
+  try {
+    st = statSync(file)
+  } catch {
+    return null // gone: the reader reports it as a log with nothing in it
+  }
+  const hit = text.get(file)
+  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.raw
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+  // the cache is bounded: a run of new files must not grow it without end
+  if (text.size > 64) text.clear()
+  text.set(file, { mtime: st.mtimeMs, size: st.size, raw })
+  return raw
+}
+
 /**
  * One window of a gate log, plain text, cut to at most `GATE_LINES` lines and `GATE_BYTES` bytes. `from` (a line index)
  * puts the window at that line; without it, the window is the last `GATE_LINES` (the tail). `live` and `kind` come from
@@ -85,13 +110,8 @@ export function readGateLog(dir: string, name: string, opts: { from?: number; li
   // a bare file name for a log inside the gates folder: a refusal propagates to the caller, never a swallow
   const file = resolveGateLogName(dir, name)
   if (!file) return gone()
-  let raw: string
-  try {
-    raw = readFileSync(file, 'utf8')
-  } catch {
-    // an unreadable or gone file is a log with nothing in it, never an error the caller can't show
-    return gone()
-  }
+  const raw = textOf(file)
+  if (raw === null) return gone()
   const parts = stripAnsi(raw).split('\n')
   // a trailing newline leaves an empty last element: it is not a line
   const body = parts.at(-1) === '' ? parts.slice(0, -1) : parts
