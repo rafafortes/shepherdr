@@ -1,3 +1,8 @@
+// Settings → Models → Priority: the models kept for a priority (models.minPriority), the section above the table. It reads the
+// setting of each row (Everywhere, this machine and each space: the row picks where a change is written), lists what is kept
+// with its level, and lets it be changed, added to and removed, on a phone too. It warns where a kept model sits in a chain a
+// lower level follows (the Summary's warnings with the `kept:` id), naming the chain and the slot. The text is written with the
+// same parser the server reads it with (shared/kept-models.ts).
 import { patternWords } from '@shared/harness.ts'
 import { buildKeptPicker, formatMinPriority, type KeptEntry, MIN_PRIORITY_KEY, parseMinPriority } from '@shared/kept-models.ts'
 import type { MatrixRow, ModelsMatrix, SummaryWarning } from '@shared/types.ts'
@@ -44,10 +49,11 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
     if (r?.ok) {
       const fresh = (await act({ type: 'models-matrix', priority: true }).catch(() => undefined)) as ModelsMatrix | undefined
       if (fresh) setM(fresh)
-      setCli('')
-      setProvider('')
       setModel('')
-    } else setError(r?.error ?? "That didn't go through.")
+    } else {
+      setError(r?.error ?? "That didn't go through.")
+      setModel('')
+    }
     setBusy(false)
   }
 

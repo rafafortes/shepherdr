@@ -15,7 +15,23 @@ const chrome = () => {
 // the demo's own answers, in place of a refusal the demo never gives
 let refuse: ((a: Action) => unknown) | undefined
 const act = world.act.bind(world)
-world.act = async (a: Action) => refuse?.(a) ?? act(a)
+world.act = async (a: Action) => {
+  const r = await (refuse?.(a) ?? act(a))
+  // the demo world in tests has no pi/opencode in keepable: add a synthetic pi provider so the provider-pick UI is exercised
+  if (a.type === 'models-matrix' && (a as { priority?: boolean }).priority && r && typeof r === 'object') {
+    const m = r as { keepable?: { pattern: string; words: string }[] }
+    if (m.keepable && !m.keepable.some((k) => k.pattern.startsWith('pi.'))) {
+      m.keepable = [
+        ...m.keepable,
+        { pattern: 'pi.anthropic', words: 'pi · Anthropic API' },
+        { pattern: 'pi.anthropic/claude-haiku-5-5', words: 'pi · Anthropic API · Haiku 5.5' },
+        { pattern: 'pi.anthropic/claude-opus-5-5', words: 'pi · Anthropic API · Opus 5.5' },
+        { pattern: 'pi.anthropic/claude-sonnet-5-5', words: 'pi · Anthropic API · Sonnet 5.5' },
+      ]
+    }
+  }
+  return r
+}
 
 /** Settings → Models → Priority, as the priority-page tests open it */
 async function openPage(page: Page, phone = false) {
@@ -40,7 +56,9 @@ const values = (page: Page, name: string) =>
     .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))
 /** pick a native select value and let the save settle */
 const pick = async (page: Page, name: string, value: string) => {
-  await section(page).getByRole('combobox', { name }).selectOption(value)
+  const sel = section(page).getByRole('combobox', { name })
+  await sel.locator(`option[value="${value}"]`).waitFor({ state: 'attached' })
+  await sel.selectOption(value)
   await settled(page)
 }
 
@@ -89,30 +107,39 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
     }
   })
 
-  test('a whole CLI can be picked, and an already-kept one is not offered twice', async () => {
+  test('a multi-provider CLI picks provider then model, and a whole provider can be kept', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openPage(page)
-      // Codex is a single-account CLI: pick it, then keep the whole CLI at once
-      await pick(page, 'CLI to keep', 'codex')
-      await pick(page, 'Model to keep', 'codex')
+      // pi is a multi-provider CLI: pick its provider, then a model of it — added at once
+      await pick(page, 'CLI to keep', 'pi')
+      expect((await values(page, 'Provider to keep')).includes('pi.anthropic')).toBe(true)
+      await pick(page, 'Provider to keep', 'pi.anthropic')
+      await pick(page, 'Model to keep', 'pi.anthropic/claude-haiku-5-5')
       await until(
-        () => kept(page).locator('[data-kept="codex"]').count(),
+        () => kept(page).locator('[data-kept="pi.anthropic/claude-haiku-5-5"]').count(),
         (n) => n === 1,
       )
-      expect(await kept(page).locator('[data-kept="codex"]').count()).toBe(1)
-      // kept already: the whole-CLI option is not offered again
-      await pick(page, 'CLI to keep', 'codex')
-      expect((await values(page, 'Model to keep')).includes('codex')).toBe(false)
-      // the demo world is shared by the tests of this file: the entry this one keeps is taken out again
-      await kept(page)
-        .locator('[data-kept="codex"]')
-        .getByRole('button', { name: /^Remove / })
-        .click()
+      expect(await kept(page).locator('[data-kept="pi.anthropic/claude-haiku-5-5"]').getAttribute('data-kept')).toBe('pi.anthropic/claude-haiku-5-5')
+      // the model is no longer offered (cli/provider stay picked after the save)
+      expect((await values(page, 'Model to keep')).includes('pi.anthropic/claude-haiku-5-5')).toBe(false)
+      // keep the whole provider too
+      await pick(page, 'Model to keep', 'pi.anthropic')
       await until(
-        () => kept(page).count(),
-        (n) => n === 0,
+        () => kept(page).locator('[data-kept="pi.anthropic"]').count(),
+        (n) => n === 1,
       )
+      // clean up
+      for (const p of ['pi.anthropic/claude-haiku-5-5', 'pi.anthropic']) {
+        await kept(page)
+          .locator(`[data-kept="${p}"]`)
+          .getByRole('button', { name: /^Remove / })
+          .click()
+        await until(
+          () => kept(page).locator(`[data-kept="${p}"]`).count(),
+          (n) => n === 0,
+        )
+      }
     } finally {
       await page.close()
     }
