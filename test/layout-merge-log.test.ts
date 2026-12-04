@@ -3,7 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 import { layout, until } from './layout.ts'
 
-const { browser, server } = await layout()
+const { browser, world, server } = await layout()
 const at = (q: string) => `http://127.0.0.1:${server?.port}/${q}`
 
 describe.skipIf(!browser)('the merge log in a phone', () => {
@@ -59,29 +59,39 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
     await page.close()
   }, 30_000)
 
-  test('scrolled up, new lines append below what is held', async () => {
+  test('scrolled up, a growing small log keeps growing below what is held', async () => {
     const b = browser
-    if (!b) return
+    if (!b || !world) return
+    // a log that is smaller than the window, growing a line a call: the tail grows below what is held, never a
+    // gap between the held lines and the lines appended to them
+    const original = world.gateLog.bind(world)
+    let calls = 0
+    world.gateLog = async () => {
+      calls++
+      const total = 10 + calls
+      return { log: 'gtm.GTM-18-1733000000000-a1b2c3d4.log', live: false, total, from: 0, lines: Array.from({ length: total }, (_, i) => `line ${i + 1}`) }
+    }
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
-    await page.goto(at('?place=vm-str/home&tab=tasks'))
-    const line = page.getByRole('button', { name: 'Open the merge log for GTM-18' })
-    await line.waitFor()
-    await line.click()
-    const sheet = page.getByRole('dialog', { name: 'Merge log · GTM-18' })
-    await sheet.waitFor()
-    const log = sheet.getByRole('log', { name: 'Merge log' })
-    await log.waitFor()
-    // scroll the log box to the top: the tail stops following
-    await page.evaluate(() => {
-      const el = document.querySelector('[role=log]')?.parentElement as HTMLElement | null
-      if (el) el.scrollTop = 0
-    })
-    await page.waitForTimeout(300)
-    const text = () => log.textContent().then((t) => t ?? '')
-    const first = await text()
-    // the run’s line grows on its own: more lines appear below what is held
-    await until(text, (t) => t !== first && t.length > first.length, 10_000)
-    await page.close()
+    try {
+      await page.goto(at('?place=vm-str/home&tab=tasks'))
+      const line = page.getByRole('button', { name: 'Open the merge log for GTM-18' })
+      await line.waitFor()
+      await line.click()
+      const sheet = page.getByRole('dialog', { name: 'Merge log · GTM-18' })
+      await sheet.waitFor()
+      const log = sheet.getByRole('log', { name: 'Merge log' })
+      await log.waitFor()
+      // scroll the log box to the top: the tail stops following
+      await page.evaluate(() => {
+        const el = document.querySelector('[role=log]')?.parentElement as HTMLElement | null
+        if (el) el.scrollTop = 0
+      })
+      // the run grows: the fresh line appears below what is held — well past the lines already on screen
+      await until(() => log.textContent().then((t) => t ?? ''), (t) => t.includes('line 13'), 15_000)
+    } finally {
+      world.gateLog = original
+      await page.close()
+    }
   }, 40_000)
 
   test('a failed read shows the error, and Retry reads it again', async () => {
