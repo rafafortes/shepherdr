@@ -320,6 +320,16 @@ export function holdFrom(e: unknown): Hold | undefined {
 /** what an agent's hooks said is read again at most this often */
 const SAID_MS = 250
 
+/**
+ * How many Esc presses stop a working turn on each CLI (what its own screen says, checked in each one's code or binary):
+ * Claude Code ("esc to interrupt"), Codex ("esc to interrupt"), pi ("esc to interrupt") and Antigravity ("Press esc to
+ * interrupt generation") stop on the first, and a second would find an idle prompt and do something else there: clear what
+ * is typed ("esc again to clear"), open the rewind, backtrack or tree view. OpenCode's first only arms it ("esc again to
+ * interrupt") and the second, within 5 seconds, sends it. A CLI not named here is asked once.
+ */
+export const INTERRUPT_PRESSES: Record<string, number> = { opencode: 2 }
+export const interruptPresses = (kind: string | undefined) => INTERRUPT_PRESSES[baseKind(kind ?? '')] ?? 1
+
 /** one calm line for a chat whose agent runs but whose log can't be read (a symlinked space with no log under either
  *  cwd, a folder gone, a CLI that did not write): the truth, without blaming the send */
 const UNREADABLE_LOG = "This chat's log can't be read right now, so messages here may not show."
@@ -2239,8 +2249,23 @@ export class Agents extends Emitter<Events> {
     await new Promise((r) => setTimeout(r, 500))
   }
 
+  /** how long after an Esc the next one of a CLI that needs two goes in (OpenCode arms its interrupt within 5 s) */
+  interruptGap = 300
+
+  /**
+   * Stop the turn that is working, as Esc does for the human: the keys its CLI needs (interruptPresses), the next only
+   * while the agent still works, so a CLI that stopped on the first never gets one that would act on an idle prompt
+   */
   async interrupt(key: string) {
     const a = this.info(key)
-    if (a) await herdr.sendKeys(this.records[key].name, ['esc']).catch(() => undefined)
+    if (!a) return
+    const name = this.records[key].name
+    await herdr.sendKeys(name, ['esc']).catch(() => undefined)
+    for (let n = 1; n < interruptPresses(this.records[key]?.kind); n++) {
+      await new Promise((r) => setTimeout(r, this.interruptGap))
+      await this.refresh()
+      if (this.status(key) !== 'working') return
+      await herdr.sendKeys(name, ['esc']).catch(() => undefined)
+    }
   }
 }

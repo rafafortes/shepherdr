@@ -17,7 +17,8 @@ process.env.CLAUDE_CONFIG_DIR = tmp('cover-agents-claude')
 process.env.CODEX_HOME = tmp('cover-agents-codex')
 process.env.PI_CODING_AGENT_DIR = tmp('cover-agents-pi')
 
-const { Agents, HOOKS_DIR, ROUTING_FAILURE } = await import('../server/live/agents.ts')
+const agentsModule = await import('../server/live/agents.ts')
+const { Agents, HOOKS_DIR, ROUTING_FAILURE } = agentsModule
 const { herdr, HerdrError } = await import('../server/live/herdr.ts')
 const { writeJson } = await import('../server/store.ts')
 const { record } = await import('../server/live/readers/hooks.ts')
@@ -642,6 +643,94 @@ describe('starting again and stopping', () => {
     s.sendKeys.mockResolvedValue({})
     await looked(a, info(name, { agent: 'pi', agent_status: 'working' }))
     await expect(a.stopTurn(key, 0)).rejects.toThrow('It is still working after an interrupt')
+  })
+})
+
+describe('stopping a working turn: the keys each CLI needs', () => {
+  const { interruptPresses } = agentsModule
+  /** each CLI and how many Esc presses its working turn takes to stop (agents.ts INTERRUPT_PRESSES): OpenCode's first only
+   *  arms the interrupt ("esc again to interrupt"); on the others a second would act on an idle prompt (clear the input,
+   *  open the rewind, backtrack or tree view) */
+  const CLIS = [
+    { kind: 'claude', presses: 1 },
+    { kind: 'codex', presses: 1 },
+    { kind: 'pi', presses: 1 },
+    { kind: 'opencode', presses: 2 },
+    { kind: 'agy', presses: 1 },
+  ]
+
+  test('the table: OpenCode two, every other CLI and any unnamed one a single Esc', () => {
+    for (const { kind, presses } of CLIS) expect(interruptPresses(kind)).toBe(presses)
+    expect(interruptPresses('some-new-cli')).toBe(1)
+    expect(interruptPresses(undefined)).toBe(1)
+  })
+
+  for (const { kind, presses } of CLIS) {
+    const key = `INT-${kind}/Agent`
+    const name = Agents.nameFor(key)
+    /** herdr sees it idle once this many presses went in */
+    const stopsAfter = (n: number) => {
+      let sent = 0
+      s.sendKeys.mockImplementation(async () => {
+        if (++sent >= n) listing[0] = { ...listing[0], agent_status: 'idle' }
+        return {}
+      })
+    }
+
+    test(`${kind}: a working turn that never stops gets the ${presses === 1 ? 'one Esc' : `${presses} Esc`} it needs, and no more`, async () => {
+      const a = agentsWith(rec(key, { kind }))
+      a.interruptGap = 5
+      await looked(a, info(name, { agent: kind, agent_status: 'working' }))
+      await a.interrupt(key)
+      expect(s.sendKeys.mock.calls).toEqual(Array(presses).fill([name, ['esc']]))
+    })
+
+    test(`${kind}: an agent that is not working gets one Esc, never the second`, async () => {
+      const a = agentsWith(rec(key, { kind }))
+      a.interruptGap = 5
+      await looked(a, info(name, { agent: kind, agent_status: 'idle' }))
+      await a.interrupt(key)
+      expect(s.sendKeys.mock.calls).toEqual([[name, ['esc']]])
+    })
+
+    test(`${kind}: stopTurn ends once it stops on the Esc it needs`, async () => {
+      const a = agentsWith(rec(key, { kind }))
+      a.interruptGap = 5
+      await looked(a, info(name, { agent: kind, agent_status: 'working' }))
+      stopsAfter(presses)
+      await a.stopTurn(key)
+      expect(s.sendKeys.mock.calls).toHaveLength(presses)
+      expect(a.status(key)).toBe('idle')
+    })
+
+    test(`${kind}: stopTurn still throws when it goes on working after the keys it needs`, async () => {
+      const a = agentsWith(rec(key, { kind }))
+      a.interruptGap = 5
+      await looked(a, info(name, { agent: kind, agent_status: 'working' }))
+      await expect(a.stopTurn(key, 0)).rejects.toThrow('It is still working after an interrupt')
+      expect(s.sendKeys.mock.calls).toHaveLength(presses)
+    })
+  }
+
+  test('OpenCode stops on its first Esc: the second is never sent', async () => {
+    const key = 'INT-opencode-first/Agent'
+    const name = Agents.nameFor(key)
+    const a = agentsWith(rec(key, { kind: 'opencode' }))
+    a.interruptGap = 5
+    await looked(a, info(name, { agent: 'opencode', agent_status: 'working' }))
+    s.sendKeys.mockImplementation(async () => {
+      listing[0] = { ...listing[0], agent_status: 'idle' }
+      return {}
+    })
+    await a.stopTurn(key)
+    expect(s.sendKeys.mock.calls).toEqual([[name, ['esc']]])
+  })
+
+  test('an agent herdr no longer lists gets no key', async () => {
+    const key = 'INT-gone/Agent'
+    const a = agentsWith(rec(key, { kind: 'opencode' }))
+    await a.interrupt(key)
+    expect(s.sendKeys).not.toHaveBeenCalled()
   })
 })
 

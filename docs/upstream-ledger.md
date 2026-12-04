@@ -1469,3 +1469,22 @@ blocked, a stated wait. The in-turn loop is tested for Claude Code, pi, OpenCode
 `retryAfterMs` is read from OpenCode's log only. Codex's passing cut is its capacity error (its rate limits are allowance errors), and
 Antigravity's overload ending is hand-made in the shape of its recorded quota ending. `test/handover-hold.test.ts` holds the source's
 side for a task and a coordinator.
+
+## Stopping a working turn: each CLI's own keys
+
+Checked on 2026-12-03 against `upstream/main` (`e727b5d9`) and `upstream/v2.0` (`ebb17d58`), read only, after a fresh fetch.
+Searched: `git grep -i` on `v2.0` for `'esc'`, `esc again` and `esc to interrupt` in `server/` and `src/`; on `main` for
+`interrupt` in `mods/`, `core/` and `service/`; `git log -i --grep interrupt` on `v2.0`; the public issues (`gh issue list` with
+`opencode interrupt esc`, read only). `v2.0` has the same one Esc for every CLI (`agents.ts` `interrupt`). 3.x stops an agent with
+herdr-core's `hc interrupt` (`mods/tasks/bin/shepherdr_task/commands.py`, `service/actions.ts`), which belongs to the core we do not run.
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **`hc interrupt`: stop an agent through herdr-core** (`mods/tasks/bin/shepherdr_task/commands.py` "The person's Stop", `service/actions.ts`) | The core's own interrupt of a terminal agent, called by the Stop and pause actions | **not taken** (herdr-core and its Python `herdr-task`, as AGENTS.md says of 3.x) | Our plugin talks to the herdr terminal app, which has no such call: keys are all there is. The need is the same, and the answer is per CLI: OpenCode's first Esc only arms its interrupt ("esc again to interrupt"), so one Esc never stopped a working OpenCode agent (`shepherdr restart` failed three times on POL-1097). Ours: `interrupt` presses what each CLI needs (`INTERRUPT_PRESSES` in `server/live/agents.ts`), the second only while the agent still works | None: every other CLI keeps its one Esc, since a second would act on an idle prompt (clear the input, open the rewind, backtrack or tree view) | S |
+
+Per CLI (AGENTS.md's "Every harness"): `test/cover-agents.test.ts` ("stopping a working turn: the keys each CLI needs") runs each of
+Claude Code, Codex, pi, OpenCode and Antigravity: the keys sent to a turn that never stops, to an idle agent, `stopTurn` ending on the
+Esc it needs and throwing past it, and OpenCode stopping on its first Esc. What each CLI's own screen says was checked in its code or
+binary: Claude Code 2.1.336 (`esc to interrupt`; `esc again to clear` with text typed), Codex (its source: first Esc primes backtrack,
+the next opens its overlay), pi 1.7.0 (`app.interrupt` is `escape`; a second Esc within 500 ms on an empty editor opens `/tree`),
+Antigravity 1.5.23 (`Press esc to interrupt generation`), OpenCode 2.3.2 (`session.interrupt` counts two presses within 5 s).
