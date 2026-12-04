@@ -472,6 +472,27 @@ function SideList({ snap }: { snap: Snapshot }) {
   )
 }
 
+/** a task's priority in its header line, after its id: "Critical priority"; nothing for a normal task */
+function PriorityWords({ task }: { task: Task }) {
+  const level = task.priorityLevel
+  if (!level) return null
+  return (
+    <span data-priority={level} className={clsx('shrink-0', level === 'critical' && 'font-medium text-need-fg')}>
+      {level === 'critical' ? 'Critical' : 'High'} priority
+    </span>
+  )
+}
+
+/** what follows a task's id in its header line: " · High priority", nothing for a normal task */
+function PriorityAfterId({ task }: { task: Task }) {
+  return task.priorityLevel ? (
+    <>
+      {' '}
+      · <PriorityWords task={task} />
+    </>
+  ) : null
+}
+
 /** An open task is its one agent's chat; until its agent starts there is no chat yet. In the middle (the lists pinned),
  *  it has what the place's chat there has to bring places back. */
 function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?: number }) {
@@ -530,7 +551,12 @@ function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?:
           p={task.report?.progress}
           name={task.name}
           expandName
-          kind={g ? `${task.id} · ${g.cli}` : task.id}
+          kind={
+            <>
+              {g ? `${task.id} · ${g.cli}` : task.id}
+              <PriorityAfterId task={task} />
+            </>
+          }
           right={
             g ? (
               <>
@@ -566,10 +592,17 @@ function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?:
             kind={
               task.report ? (
                 <span className="flex min-w-0 gap-1">
-                  {task.id} ·<ReportLine w={task.report} head />
+                  {task.id}
+                  <PriorityAfterId task={task} />
+                  {' ·'}
+                  <ReportLine w={task.report} head />
                 </span>
               ) : (
-                `${task.id} · ${coordinator}`
+                <>
+                  {task.id}
+                  <PriorityAfterId task={task} />
+                  {` · ${coordinator}`}
+                </>
               )
             }
           />
@@ -607,10 +640,17 @@ function TaskPage({ task, middle, pane }: { task: Task; middle?: boolean; pane?:
           kind={
             task.report ? (
               <span className="flex min-w-0 gap-1">
-                {task.id} ·<ReportLine w={task.report} head />
+                {task.id}
+                <PriorityAfterId task={task} />
+                {' ·'}
+                <ReportLine w={task.report} head />
               </span>
             ) : (
-              `${task.id} · ${g ? `${g.cli} · ${coordinator}` : coordinator}`
+              <>
+                {task.id}
+                <PriorityAfterId task={task} />
+                {` · ${g ? `${g.cli} · ${coordinator}` : coordinator}`}
+              </>
             )
           }
         />

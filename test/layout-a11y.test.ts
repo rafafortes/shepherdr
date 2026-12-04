@@ -124,6 +124,35 @@ const SCREENS: Screen[] = [
     },
   },
   {
+    name: 'Settings: Models by priority',
+    query: 'place=vm-str/home',
+    viewport: { width: 1440, height: 900 },
+    open: async (page) => {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      const settings = page.getByRole('region', { name: 'Settings' })
+      await settings.getByRole('button', { name: 'Models by priority', exact: true }).click()
+      await page.locator('[data-priority-page]').waitFor()
+      await settled(page)
+    },
+  },
+  {
+    name: 'Priority dialog',
+    query: 'place=p%3Avm-str%3Aherdr-projects',
+    viewport: { width: 1440, height: 900 },
+    open: async (page) => {
+      const row = page.locator('li[data-flip="HP-202"]')
+      await row.hover()
+      await row.getByRole('button', { name: 'More for this task' }).click()
+      await page.getByRole('menuitem', { name: 'Priority…', exact: true }).click()
+      const dialog = page.getByRole('alertdialog', { name: 'Priority of HP-202', exact: true })
+      await dialog.locator('[data-priority-dialog]').waitFor()
+      // a raise that moves its agent: the switch and its cost are on screen too
+      await dialog.getByRole('radio', { name: /^Critical/ }).check()
+      await dialog.locator('[data-priority-move]').waitFor()
+      await settled(page)
+    },
+  },
+  {
     name: 'artifact viewer',
     query: 'place=vm-str/home&artifact=a1',
     viewport: { width: 1440, height: 900 },

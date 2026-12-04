@@ -72,6 +72,7 @@ import {
   MoreIcon,
   NextIcon,
   PinTaskIcon,
+  PriorityBadge,
   Primary,
   RoundButton,
   Row,
@@ -89,6 +90,7 @@ import {
 import type { Automation, Place, Snapshot, Task } from '@shared/types.ts'
 import { useFlip } from '@client/motion.ts'
 import { and, Dialog, RowMenu, RowMenuButton, useRowMenu, type RowMenuState } from '@client/rowmenu.tsx'
+import { PriorityItem, PrioritySheet } from '@client/priority.tsx'
 import { RestartItem, StartNowItems } from '@client/restart.tsx'
 
 /**
@@ -147,6 +149,8 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
         <RowText sub={sub} more={run}>
           <span className="text-fg3">{t.id}</span> {t.name}
         </RowText>
+        {/* a priority above normal is marked at the row's end, so a long title never cuts it off; a normal task's row is as it was */}
+        {t.priorityLevel ? <PriorityBadge level={t.priorityLevel} className={sub || run ? 'mt-0.5' : undefined} /> : null}
         <Meta className={shy}>{t.age}</Meta>
       </button>
       <RowMenuButton menu={menu} always label="More for this task" className={clsx('absolute right-1 z-1 phone:right-1.5', sub || run ? 'top-1.5 phone:top-2.5' : 'top-1/2 -translate-y-1/2')} />
@@ -164,7 +168,8 @@ async function markDone(t: Task) {
 
 /**
  * A task's own actions, the same ones in its row's ⋯ and in its chat's: Pin or Unpin (not an archived task), Restart
- * agent (an open one), then the three ways to end it — Stop (an open one whose agent may still run: it closes the agent
+ * agent and Priority… (an open one: its priority and, for a started task, where a change would move its agent), then the
+ * three ways to end it — Stop (an open one whose agent may still run: it closes the agent
  * and puts the task in To do, its work kept), Done (one not done yet; it asks first when work would stay unmerged), and
  * Delete (which always asks first) — with Archive or Unarchive beside them (an archived one is brought back here).
  */
@@ -186,6 +191,7 @@ export function TaskActions({ task: t, close }: { task: Task; close: () => void 
       )}
       {['queued', 'todo', 'scheduled'].includes(t.status) && !t.archived ? <StartNowItems chat={t.agent?.chat ?? `${t.id}/Agent`} name={t.id} onPick={close} /> : null}
       {t.status !== 'done' && !t.archived ? <RestartItem chat={t.agent?.chat ?? `${t.id}/Agent`} name={t.id} onPick={close} /> : null}
+      {t.status !== 'done' && !t.archived ? <PriorityItem chat={t.agent?.chat ?? `${t.id}/Agent`} name={t.id} onPick={close} /> : null}
       {t.status !== 'done' && !t.archived && (t.status !== 'todo' || t.agent?.running) ? (
         <MenuItem icon={<StopIcon className={ic} />} onClick={then(() => setConfirm({ t, kind: 'stop' }))}>
           Stop…
@@ -997,7 +1003,7 @@ export default definePlugin({
     reg.views.tasksMenu = TasksMenu
     reg.views.taskActions = TaskActions
     reg.tasksFooter.push(Automations, ArchivedLink)
-    reg.overlays.push(ConfirmTask)
+    reg.overlays.push(ConfirmTask, PrioritySheet)
     reg.agentHeader.push({ order: 40, View: PrLink })
   },
 })

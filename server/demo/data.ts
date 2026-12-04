@@ -10,11 +10,14 @@ import {
   type MachineHealth,
   type Message,
   type Place,
+  type PriorityMove,
   type QueueTask,
   type SettingSection,
   type Task,
   type TaskAgent,
+  type TaskStatus,
 } from '../../shared/types.ts'
+import type { PriorityChange, RaisedLevel } from '../../shared/priority.ts'
 import { startsLine } from '../../shared/when.ts'
 import { firstChecklist } from '../live/heartbeat.ts'
 import { nextWords, timeRule, timeWords } from '../live/trigger.ts'
@@ -185,6 +188,8 @@ export function tasks(): Task[] {
       sub: 'Keep Pinned as a filter, or a tab?',
       age: '2m',
       branch: 'work/201-pinned-count',
+      // critical: HP-205 and HP-206 wait behind it, so its coordinator raised it (the log below says why)
+      priorityLevel: 'critical',
       agent: agent('HP-201', 'Claude Code', 'need', '2m', 'Keep Pinned as a filter, or a tab?'),
       desc: 'The Pinned count says 3 with only 2 pinned projects.',
       said: 'A pinned project was counted once per task. Fixed; one choice left for you.',
@@ -199,6 +204,9 @@ export function tasks(): Task[] {
       place: HP,
       sub: 'Reading the call helper',
       age: '8m',
+      // high, raised after it started: its agent is on Codex, and High's chain starts on Claude Code, so it moves once it is idle
+      priorityLevel: 'high',
+      priorityMove: demoMoveWords('work', 'high'),
       agent: agent('HP-202', 'Codex', 'work', '8m', 'Reading the call helper', on('codex', 'Codex', 'gpt-6-sol', 'high')),
       report: { msg: 'Tracing why mute ends the call', progress: 40, eta: 12 },
     },
@@ -644,7 +652,8 @@ export function queueFor(tasks: Task[], s: Settings): LimitsQueue {
   const zone = s.get('time.zone') || DEMO_ZONE
   const queued: QueueTask[] = [
     { id: 'HP-203', space: 'herdr-projects', spaceName: 'herdr-projects', words: 'After HP-202' },
-    { id: 'HP-205', space: 'herdr-projects', spaceName: 'herdr-projects', words: 'After HP-201', need: { id: 'HP-201', words: 'waits for your reply' } },
+    // High: its coordinator raised it too, as it waits behind the critical HP-201 (no task of the list: a fixture, like the rest)
+    { id: 'HP-205', space: 'herdr-projects', spaceName: 'herdr-projects', words: 'After HP-201', level: 'high', need: { id: 'HP-201', words: 'waits for your reply' } },
     { id: 'HP-206', space: 'herdr-projects', spaceName: 'herdr-projects', words: 'After HP-205', need: { id: 'HP-201', words: 'waits for your reply' } },
   ]
   const at = now + 2 * 3_600_000
@@ -653,7 +662,14 @@ export function queueFor(tasks: Task[], s: Settings): LimitsQueue {
     // HP-204 is held here, and GTM-17 is the space-held task: neither is a To do task in this section
     ...tasks
       .filter((t) => t.status === 'todo' && !['HP-204', 'GTM-17'].includes(t.id))
-      .map((t) => ({ id: t.id, space: t.place.split(':')[2] ?? '~', spaceName: t.place.split(':')[2] ?? 'home', words: `Added ${t.age} ago`, since: now })),
+      .map((t) => ({
+        id: t.id,
+        space: t.place.split(':')[2] ?? '~',
+        spaceName: t.place.split(':')[2] ?? 'home',
+        words: `Added ${t.age} ago`,
+        ...(t.priorityLevel ? { level: t.priorityLevel } : {}),
+        since: now,
+      })),
     { id: 'GTM-22', space: 'gtm', spaceName: 'gtm', words: 'Added 2h ago', since: now },
   ]
   const merges: QueueTask[] = [{ id: 'GTM-19', space: 'gtm', spaceName: 'gtm', words: "Waiting for GTM-18's merge", since: now - 10 * 60_000 }]
@@ -671,11 +687,78 @@ export const REPLIES: Record<string, string> = {
   f7: 'Going with that. Building it now.',
 }
 
+/** the chains vm-str sets for the priorities of the tasks' agents: High starts on Claude Code (Opus 5.5, high) with Codex behind
+ *  it, Critical on Claude Code (Opus 5.5, xhigh); no priority of the reviewer sets one, so those follow Normal */
+const DEMO_LEVEL_CHAINS = {
+  'task.high.agent': 'Claude Code',
+  'task.high.model': 'Opus 5.5',
+  'task.high.effort': 'high',
+  'task.high.fallback': 'Codex',
+  'task.high.fallbackModel': 'GPT-6-Sol',
+  'task.high.fallbackEffort': 'high',
+  'task.critical.agent': 'Claude Code',
+  'task.critical.model': 'Opus 5.5',
+  'task.critical.effort': 'xhigh',
+}
+
+/** the primary of each priority's chain on vm-str, as the harness words say it (server/live/restart.ts harnessWords) */
+const DEMO_LEVEL_TARGET: Record<RaisedLevel, { cli: string; words: string }> = {
+  high: { cli: 'Claude Code', words: 'Claude Code (Opus 5.5, high)' },
+  critical: { cli: 'Claude Code', words: 'Claude Code (Opus 5.5, xhigh)' },
+}
+
+/** what a started task's move waits for, by its status: a turn, an answer, or a review round (levelMoveWait's words) */
+const DEMO_MOVE_WAIT: Partial<Record<TaskStatus, string>> = {
+  work: 'once it is idle: its turn is running',
+  need: 'once you have answered: it asks you something',
+  ready: 'once that is over: a review round, or its way into main, is under way',
+  merging: 'once that is over: a review round, or its way into main, is under way',
+}
+
+/** a started task's pending move in the words its row says (the engine's levelMoveWords) */
+export function demoMoveWords(status: TaskStatus, level: RaisedLevel): string {
+  return `Moves to ${DEMO_LEVEL_TARGET[level].words}, its ${level} priority's models, ${DEMO_MOVE_WAIT[status] ?? 'within seconds: it is idle'}.`
+}
+
+/** where a raise of this task to `level` would move its agent, as the Priority… dialog reads it: none for a task that has not
+ *  started, and none where it runs on that chain's primary already (a Claude Code agent below Critical is taken to run High's) */
+export function demoPriorityMove(t: Task, level: RaisedLevel): PriorityMove | undefined {
+  const waits = DEMO_MOVE_WAIT[t.status]
+  if (!waits || t.archived) return undefined
+  const target = DEMO_LEVEL_TARGET[level]
+  const cross = t.agent?.cli !== target.cli
+  if (!cross && level === 'high') return undefined
+  const working = t.status === 'work'
+  return {
+    to: target.words,
+    cross,
+    cost: [
+      working ? 'its working turn is cut short' : 'it is between turns, so no turn is cut',
+      cross ? `it starts a fresh session on ${target.cli}, with the brief, the commits and the recent chat` : 'its session resumes on the new model and effort',
+    ],
+    waits,
+  }
+}
+
+/** the changes of priority the demo's tasks went through (a task's log, newest last) */
+export function demoPriorityLogs(): Record<string, PriorityChange[]> {
+  const now = Date.now()
+  return {
+    'HP-201': [{ at: now - 25 * 60_000, by: 'herdr-projects coordinator', from: 'normal', to: 'critical', why: 'Blocks HP-205 and HP-206, which wait for it' }],
+    'HP-202': [{ at: now - 6 * 60_000, by: 'the human', from: 'normal', to: 'high', why: 'The voice call fix gates the release' }],
+  }
+}
+
 /** each demo machine's defaults: a few set (high effort on vm-str, gtm's tasks on Codex, mac's max 3 tasks); the main
  *  one's Everywhere is the other's too */
 export function settingStores() {
   return {
-    'vm-str': new Settings({ everywhere: { 'time.zone': DEMO_ZONE }, machine: { 'task.effort': 'high' }, spaces: { gtm: { 'task.agent': 'Codex', 'space.maxTasks': '2' } } }),
+    // vm-str sets the chains of two priorities for the tasks' agents (Models by priority): the rest follow Normal
+    'vm-str': new Settings({
+      everywhere: { 'time.zone': DEMO_ZONE },
+      machine: { 'task.effort': 'high', ...DEMO_LEVEL_CHAINS },
+      spaces: { gtm: { 'task.agent': 'Codex', 'space.maxTasks': '2' } },
+    }),
     mac: new Settings({ everywhere: { 'time.zone': DEMO_ZONE }, machine: { 'machine.maxTasks': '3' }, spaces: {} }),
   }
 }

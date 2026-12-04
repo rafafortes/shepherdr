@@ -2710,7 +2710,15 @@ export class Engine extends Emitter<Events> {
   queueWaiters(now = Date.now()): LimitsQueue {
     const of = (t: TaskRec): QueueTask => {
       const space = this.nameOf(t) ?? '~'
-      return { id: t.id, space, spaceName: this.places.shownName(space), words: '', ...(t.scheduled ? { since: t.scheduled.at } : t.landing ? { since: t.landing.at } : {}) }
+      const level = raisedLevelOf(t.priorityLevel)
+      return {
+        id: t.id,
+        space,
+        spaceName: this.places.shownName(space),
+        words: '',
+        ...(level ? { level } : {}),
+        ...(t.scheduled ? { since: t.scheduled.at } : t.landing ? { since: t.landing.at } : {}),
+      }
     }
     // walk a queued task's wait chain to the root the human can act on: a task that waits on you, went wrong, was stopped
     // or is gone. A root simply at work needs no mark. `seen` keeps a cycle from looping; `memo` keeps a long chain of

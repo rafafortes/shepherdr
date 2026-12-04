@@ -232,3 +232,54 @@ describe('a reviewer changed in Settings, and the demo tasks waiting for it', ()
     expect(await w.act({ type: 'apply-to-waiting', key: 'reviewer.model', place: 'p:vm-str:herdr-projects', dry: true })).toMatchObject({ changed: 1 })
   })
 })
+
+describe('priority-level, as the live source answers it', () => {
+  const task = (w: DemoWorld, id: string) => {
+    const t = w.tasks.find((x) => x.id === id)
+    if (!t) throw new Error(`no task ${id}`)
+    return t
+  }
+
+  test('a level that is none of the three is refused in words and changes nothing: the action is JSON nobody has checked', async () => {
+    const w = new DemoWorld()
+    // HP-202 is high, with a log of its own
+    const log = structuredClone(w.priorityLogs['HP-202'] ?? [])
+    for (const level of ['urgent', 'HIGH', '', 2, null, undefined]) {
+      expect(await w.act({ type: 'priority-level', chat: 'HP-202/Agent', level: level as never, why: 'it blocks three tasks' })).toEqual({
+        ok: false,
+        error: 'A priority is normal, high or critical.',
+      })
+    }
+    expect(task(w, 'HP-202').priorityLevel).toBe('high')
+    expect(w.priorityLogs['HP-202'] ?? []).toEqual(log)
+    // refused before the task is looked up, as the live source does
+    expect(await w.act({ type: 'priority-level', chat: 'NOPE-1/Agent', level: 'urgent' as never })).toEqual({ ok: false, error: 'A priority is normal, high or critical.' })
+  })
+
+  test('a reason that is not text is no reason: the level is set, nothing throws and the log keeps none', async () => {
+    const w = new DemoWorld()
+    expect(task(w, 'GTM-14').priorityLevel).toBeUndefined()
+    const before = (w.priorityLogs['GTM-14'] ?? []).length
+    for (const [level, why] of [
+      ['high', 42],
+      ['critical', { text: 'blocks' }],
+      ['normal', ['blocks']],
+    ] as const) {
+      expect(await w.act({ type: 'priority-level', chat: 'GTM-14/Agent', level, why: why as never })).toMatchObject({ ok: true, said: expect.stringContaining(`priority is ${level} now`) })
+    }
+    expect(task(w, 'GTM-14').priorityLevel).toBeUndefined()
+    const added = (w.priorityLogs['GTM-14'] ?? []).slice(before)
+    expect(added.map((c) => [c.from, c.to])).toEqual([
+      ['normal', 'high'],
+      ['high', 'critical'],
+      ['critical', 'normal'],
+    ])
+    for (const c of added) expect(c).not.toHaveProperty('why')
+  })
+
+  test('a reason that is text is kept with its spaces squeezed', async () => {
+    const w = new DemoWorld()
+    await w.act({ type: 'priority-level', chat: 'GTM-14/Agent', level: 'high', why: '  it   blocks\n three tasks ' })
+    expect(w.priorityLogs['GTM-14']?.at(-1)).toMatchObject({ by: 'the human', from: 'normal', to: 'high', why: 'it blocks three tasks' })
+  })
+})

@@ -118,7 +118,14 @@ describe.skipIf(!browser)('activity', () => {
     const row = page.locator('section[aria-label="Tasks"] li', { hasText: 'Voice call drops on mute' })
     await row.waitFor()
     expect(await row.locator('[data-jobs]').count()).toBe(0)
-    expect(await row.innerText()).not.toMatch(/agent|shell|running/)
+    // (the row says where a raise of its priority moves its agent, in a line of its own: its words, "its turn is running", are no background work)
+    const words = await row.evaluate((el) => {
+      const copy = el.cloneNode(true) as HTMLElement
+      copy.querySelector('[data-priority-move]')?.remove()
+      return copy.textContent ?? ''
+    })
+    expect(words).not.toMatch(/agent|shell|running/)
+    expect(await row.locator('[data-priority-move]').count()).toBe(1)
     await page.close()
   }, 30_000)
 })

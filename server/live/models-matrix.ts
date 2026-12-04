@@ -4,22 +4,30 @@
 // Nothing is stored here: a cell's value is the setting Settings reads at that row's level, and a write goes through the
 // same setting action at the row's place. The summary phase reads the same matrix (rows × keys with where each value
 // comes from).
-import type { MatrixCatalog, MatrixCell, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
+import type { ChainRole, MatrixCatalog, MatrixCell, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
+import { LEVEL_CHAIN_ROLES, levelChainOf, levelChainTitle } from '../../shared/priority-keys.ts'
 import { covers } from './engine/choose.ts'
 import { fitHarness } from './restart.ts'
-import { agentRow, Chain, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
+import { agentRow, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
 import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
 import { keyOf } from './models-summary.ts'
 import { placeId } from './places.ts'
 import type { QuotaHold } from './quota-switch.ts'
 
 /** the roles the table's column groups are, in order */
-const ROLES: { role: MatrixRole; title: string; chain: Chain }[] = [
+const ROLES: { role: ChainRole; title: string; chain: ChainRole }[] = [
   { role: 'task', title: 'Tasks', chain: 'task' },
   { role: 'coordinator', title: 'Coordinators', chain: 'coordinator' },
   { role: 'reviewer', title: 'Reviewer', chain: 'reviewer' },
   { role: 'advisor', title: 'Advisor', chain: 'advisor' },
 ]
+
+/** the groups of Models by priority's table: each level's chain for the tasks' agents and for their reviewers, titled as the
+ *  Settings group of its keys (Tasks · High). Apart from ROLES: nothing that reads the table of the roles reads these */
+const LEVEL_ROLES_TABLE: { role: ChainRole; title: string; chain: ChainRole }[] = LEVEL_CHAIN_ROLES.flatMap((role) => {
+  const level = levelChainOf(role)
+  return level ? [{ role, title: levelChainTitle(level), chain: role }] : []
+})
 
 /** the plain keys after the roles: one key each, its title on screen. The first two are columns of the table; `aside` is read
  *  with the rest and drawn under it ("When the primary is back", at each level) */
@@ -32,9 +40,9 @@ export const PLAIN_COLUMNS: ModelsMatrix['plain'] = [
 /** the home space's key: its settings are the `~` level (places.ts placeId.home) */
 const HOME = '~'
 
-/** every role's slots, the primary first and then its backups in turn: the columns of the table, in order */
-export function matrixSlots(): MatrixSlot[] {
-  return ROLES.flatMap(({ role, title, chain }) =>
+/** the slots of some roles, the primary first and then its backups in turn: the columns of a table, in order */
+const slotsOf = (roles: typeof ROLES): MatrixSlot[] =>
+  roles.flatMap(({ role, title, chain }) =>
     rolePairs(chain).map((p, n) => ({
       id: `${role}.${n}`,
       role,
@@ -47,7 +55,14 @@ export function matrixSlots(): MatrixSlot[] {
       clis: optionsOf(p.cli) ?? [],
     })),
   )
-}
+
+/** every role's slots, the primary first and then its backups in turn: the columns of the table, in order */
+export const matrixSlots = (): MatrixSlot[] => slotsOf(ROLES)
+
+/** every priority level's slots, for the tasks' agents and their reviewers (Models by priority): a level's primary has Same as
+ *  Normal among its choices, where a backup has off. Never part of matrixSlots(): profiles, the summary and the Routing table
+ *  read that list, and a level's chain is not one of theirs */
+export const prioritySlots = (): MatrixSlot[] => slotsOf(LEVEL_ROLES_TABLE)
 
 /** a key's value as its level reads it, where it comes from, and whether it is set at that level itself */
 function valueAt(s: Settings, key: string, l: Level, kind: LevelKind): MatrixValue {
@@ -92,10 +107,19 @@ export interface MatrixLevel {
   level: Level
 }
 
+/** the keys of a table's slots, and the plain ones: what a level sets of the table, for the home space's row to be there */
+const keysOfSlots = (slots: MatrixSlot[], plain: { key: string }[] = []) => [...new Set([...slots.flatMap((x) => [x.cli, x.model, x.effort]), ...plain.map((p) => p.key)])]
+
 /** the levels of this machine's table, in its order: Everywhere, this machine, then each space (the home space only when it
- *  sets one of the table's keys itself: its settings are the operator's to find in Settings) */
-export function matrixLevels(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[], include?: string): MatrixLevel[] {
-  const keys = [...new Set([...matrixSlots().flatMap((x) => [x.cli, x.model, x.effort]), ...PLAIN_COLUMNS.map((p) => p.key)])]
+ *  sets one of the table's keys itself: its settings are the operator's to find in Settings). `keys`: the table's keys, those of
+ *  the roles' table when none are given (the priority table's are its own: `prioritySlots`) */
+export function matrixLevels(
+  s: Settings,
+  machine: { host: string; name: string },
+  spaces: { key: string; name: string }[],
+  include?: string,
+  keys: string[] = keysOfSlots(matrixSlots(), PLAIN_COLUMNS),
+): MatrixLevel[] {
   const home = spaces.find((sp) => sp.key === HOME)
   // the home space too where it sets one of them, or where a screen asks for its row (a Settings page that edits it)
   const homeSets = !!home && (include === placeId.space(HOME, machine.host) || keys.some((k) => s.pick(k, { space: HOME }).from === 'space'))
@@ -114,10 +138,13 @@ export interface MatrixOpts {
   quota?: (key: string, level: Level) => QuotaHold | undefined
   /** a level whose row the screen needs though it sets nothing (the home space a Settings page edits), as a place id */
   include?: string
+  /** the table of Models by priority: the slots are each priority level's chains for the tasks' agents and their reviewers
+   *  (prioritySlots), and it has no plain columns. Read apart from the table of the roles, which carries none of their keys */
+  priority?: boolean
 }
 
 /** whether the chain a level sets for a role is the very one it would read from the level above (it sets something) */
-function sameChain(s: Settings, role: Chain, level: Level): boolean {
+function sameChain(s: Settings, role: ChainRole, level: Level): boolean {
   if (level === 'all') return false
   const here = (key: string) => s.pick(key, level).from === (typeof level === 'string' ? level : 'space')
   if (!roleKeys(role).some(here)) return false
@@ -126,13 +153,16 @@ function sameChain(s: Settings, role: Chain, level: Level): boolean {
 
 /**
  * The whole table for this machine: its Everywhere, machine and space rows, as a screen or a summary reads them. `spaces`:
- * this machine's spaces, each with its key (its folder's name, or ~ for home) and the name it shows.
+ * this machine's spaces, each with its key (its folder's name, or ~ for home) and the name it shows. `opts.priority` reads the
+ * table of Models by priority instead, built the same way from the slots of each priority level's chains.
  */
 export function modelsMatrix(s: Settings, machine: { host: string; name: string }, spaces: { key: string; name: string }[], opts: MatrixOpts = {}): ModelsMatrix {
-  const slots = matrixSlots()
-  const plain = PLAIN_COLUMNS
-  const keys = [...new Set([...slots.flatMap((x) => [x.cli, x.model, x.effort]), ...plain.map((p) => p.key)])]
-  const levels = matrixLevels(s, machine, spaces, opts.include)
+  const priority = !!opts.priority
+  const slots = priority ? prioritySlots() : matrixSlots()
+  const roles = priority ? LEVEL_ROLES_TABLE : ROLES
+  const plain = priority ? [] : PLAIN_COLUMNS
+  const keys = keysOfSlots(slots, plain)
+  const levels = matrixLevels(s, machine, spaces, opts.include, keys)
   const rows: MatrixRow[] = levels.map(({ id, name, kind, level }) => {
     const values = Object.fromEntries(keys.map((k) => [k, valueAt(s, k, level, kind)]))
     // a model shows its label, a CLI its name: what the screen's words and the options speak
@@ -157,9 +187,12 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
     const val = (key: string): MatrixValue => values[key] ?? { value: 'default', from: 'default', set: false }
     const zero = [...s.maxAtOnce(), ...(typeof level === 'object' ? s.maxAtOnce(level.space) : [])].filter((e) => e.max === 0)
     const chains = Object.fromEntries(
-      ROLES.map(({ role }): [MatrixRole, MatrixChain] => {
+      roles.map(({ role }): [ChainRole, MatrixChain] => {
         const steps: MatrixStep[] = []
-        for (const x of slots.filter((y) => y.role === role)) {
+        // a priority level whose agent is not a CLI (Same as Normal) sets no chain: its backups are ignored, as the engine reads it
+        const primary = slots.find((y) => y.role === role && y.n === 0)
+        const follows = priority && !!primary && !kindOf(val(primary.cli).value)
+        for (const x of follows ? [] : slots.filter((y) => y.role === role)) {
           const cli = val(x.cli)
           const kind = kindOf(cli.value)
           if (!kind) continue
@@ -199,9 +232,9 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
           .filter((k) => !val(k).set)
         const first = inherited[0]
         const from = first ? val(first).from : kind
-        return [role, { steps, from, ...(sameChain(s, role as Chain, level) ? { same: true as const } : {}) }]
+        return [role, { steps, from, ...(follows ? { normal: true as const } : sameChain(s, role, level) ? { same: true as const } : {}) }]
       }),
-    ) as Record<MatrixRole, MatrixChain>
+    ) as MatrixRow['chains']
     return { id, name, kind, values, cells, chains }
   })
   const catalog: Record<string, MatrixCatalog> = {}

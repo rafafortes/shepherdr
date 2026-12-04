@@ -28,6 +28,22 @@ export const levelPairs = (role: LevelRole, level: RaisedLevel) => Array.from({ 
 /** every key of a level's chain for a role, primary first: each place's CLI, model and effort */
 export const levelChainKeys = (role: LevelRole, level: RaisedLevel): string[] => levelPairs(role, level).flatMap((p) => [p.cli, p.model, p.effort])
 
+/** a level's chain of one role as the Models matrix names it (`task.high`, `reviewer.critical`): the role a chain edit or a
+ *  matrix slot carries for it, as `task` names Normal's tasks chain */
+export type LevelChainRole = `${LevelRole}.${RaisedLevel}`
+
+/** every level's chain, in the order of the Settings page: each role's levels */
+export const LEVEL_CHAIN_ROLES: LevelChainRole[] = LEVEL_ROLES.flatMap((role) => RAISED_LEVELS.map((level): LevelChainRole => `${role}.${level}`))
+
+/** the role and level a chain name stands for (`task.high`), nothing for any other word (`task`, `coordinator`, `task.normal`) */
+export const levelChainOf = (name: string): { role: LevelRole; level: RaisedLevel } | undefined => {
+  const [role, level, ...rest] = name.split('.')
+  return !rest.length && (role === 'task' || role === 'reviewer') && (level === 'high' || level === 'critical') ? { role, level } : undefined
+}
+
+/** a level's chain in words, as its Settings group and the table's heading say it: "Tasks · High", "Reviewer · Critical" */
+export const levelChainTitle = (c: { role: LevelRole; level: RaisedLevel }): string => `${c.role === 'task' ? 'Tasks' : 'Reviewer'} · ${c.level.charAt(0).toUpperCase()}${c.level.slice(1)}`
+
 /** what a level key is: its role and level, its place in the chain (0 the primary) and which of the three it is */
 export interface LevelKey {
   role: LevelRole

@@ -193,6 +193,21 @@
   --json` gives `priorityLevel` for the tasks that are not `normal` (and `priorityMove` for one whose agent's move waits),
   and the brief's Settings block says it in one line, with who set it and why. A `normal` task stores
   nothing, so a task from before reads as normal, and so does a level this release does not know.
+  - **On the screen.** A task above normal has a small mark on its row, **High** or **Critical** (the word is on it, so
+    colour never says it alone; a normal task's row is as it was), and its header line says it after the task's id
+    (`HP-201 · Critical priority`), in the chat's header, in a split pane and on a phone. Where its agent has not moved
+    onto the new priority's models yet, the row says where it moves and what that waits for, in the words above. The
+    Queue (Settings → Models → Queue) marks the same level on every kind of row it lists: held for room, queued after
+    other tasks, scheduled, waiting for a go and merges waiting.
+  - **Priority… in the task's ⋯** (its row's and its chat's, for a task that is not Done) opens a dialog that says the
+    priority it has now, what a raise left waiting and the log of its changes (when, who, from and to, why: the last
+    five), then offers Normal, High and Critical, each with what it means, and a reason, which is optional for you and
+    goes in the log and the brief. Where the choice would move an agent that has started onto the models of the
+    priority, it says where to, what the move waits for and, under **Move it now**, what moving it at once costs (a
+    working turn cut short, a fresh session on another CLI, background work stopped): the switch is **off** by default,
+    and the same priority again is offered only to take a move that waits. **Set priority** is the command with you as
+    its author, never held to `coordinator.maxPriority`, and answers in the command's own words; a move the caps, a
+    blocked CLI or a missing install refuse is said as the command says it, with nothing changed, and the dialog stays.
 - **Models by priority.** A priority picks the models: Settings → Models by priority ([settings](settings.md)) name, for
   `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to ten
   backups each), or say **Same as Normal**, which is every level's default and changes nothing: a task of that priority
@@ -667,7 +682,7 @@
   row) and its chat's ⋯ have the same ones. It ends a task three ways: Stop, Done and Delete. Stop closes its agent and
   its space and puts it in To do, its work kept (a worktree with unsaved or unmerged work stays, one with none goes with
   its branch), and writing to it opens it again and resumes it; Stop asks first. Done asks first only when work would
-  stay unmerged. Delete always asks first. The menu also holds Pin and Restart agent, and Archive (a working task asks
+  stay unmerged. Delete always asks first. The menu also holds Pin, Restart agent and Priority…, and Archive (a working task asks
   first: its agent stops) or Unarchive.
 - A task with nothing to merge (an answer, research, or work no longer wanted) is Done: Done in its menu, or `shepherdr
   task close <id> [--summary "..."]`, or just ask its coordinator. Its agent stops, its space closes, its worktree and branch go when

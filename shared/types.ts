@@ -1,6 +1,8 @@
 // The view model every source (live herdr, demo) fills and the screen draws.
 // Plain JSON both ways: the server sends a Snapshot and chat contents; the client sends Actions.
 import type { BrowserNote } from './browser.ts'
+import type { PriorityChange, PriorityLevel, RaisedLevel } from './priority.ts'
+import type { LevelChainRole } from './priority-keys.ts'
 import type { Task, TaskStatus } from './types/task.ts'
 
 /** Status marks: red needs you, green ready, green turning ring merging, amber working, grey ring idle or to do, grey
@@ -794,10 +796,13 @@ export interface SettingSection {
  *  primary, or one of its backups (n: 0 is the primary, 1 is Backup 1), with the three keys that set its CLI, model and
  *  effort */
 export type MatrixRole = 'task' | 'coordinator' | 'reviewer' | 'advisor'
+/** a chain the table's editors work on: a role's own (the four above), or a priority level's chain for a role (`task.high`,
+ *  `reviewer.critical`: Settings → Models by priority, read as its own matrix, `models-matrix` with `priority`) */
+export type ChainRole = MatrixRole | LevelChainRole
 export interface MatrixSlot {
   id: string
-  role: MatrixRole
-  /** the role's group heading: Tasks, Coordinators, Reviewer, Advisor */
+  role: ChainRole
+  /** the role's group heading: Tasks, Coordinators, Reviewer, Advisor (a level's chain: Tasks · High) */
   title: string
   /** Primary, Backup 1 … Backup 10 */
   name: string
@@ -844,6 +849,9 @@ export interface MatrixChain {
   steps: MatrixStep[]
   from: MatrixValue['from']
   same?: true
+  /** a priority level's chain that sets none: its agent is Same as Normal there, so it has no steps and its tasks run on Normal's
+   *  chain, backups included (only in the priority matrix) */
+  normal?: true
 }
 export interface MatrixRow {
   /** the level's place id: all, m:<machine>, p:<machine>:<space> (the setting action's place) */
@@ -853,8 +861,8 @@ export interface MatrixRow {
   /** every key the row reads (the slots' three keys, and the plain columns') */
   values: Record<string, MatrixValue>
   cells: Record<string, MatrixCell>
-  /** each role's chain as this row reads it */
-  chains: Record<MatrixRole, MatrixChain>
+  /** each role's chain as this row reads it (the priority matrix's rows: each level's chain of a role, by `task.high`…) */
+  chains: Record<MatrixRole, MatrixChain> & Partial<Record<LevelChainRole, MatrixChain>>
 }
 /** what one CLI takes: its models in the order the picks put them first, with the efforts each model takes */
 export interface MatrixCatalog {
@@ -877,7 +885,7 @@ export type ChainOp = { op: 'move'; from: number; to: number } | { op: 'insert';
  *  the default would change it. The preview names who follows, who keeps its own chain, who already followed Everywhere and
  *  so reads the new chain too, and, for every level, what it runs now and where its chain comes from afterwards */
 export interface ChainDefaultPlan {
-  role: MatrixRole
+  role: ChainRole
   /** the role in words (Tasks) and the level the chain comes from */
   title: string
   from: string
@@ -917,7 +925,7 @@ export interface ModelReplaceNamed {
 export interface ModelReplaceSlot {
   place: string
   level: string
-  role: MatrixRole
+  role: ChainRole
   title: string
   position: string
   was: string
@@ -949,6 +957,30 @@ export interface ModelsMatrix {
   rows: MatrixRow[]
   /** by the CLI's name (Codex, Claude Code, pi): what each one takes */
   catalog: Record<string, MatrixCatalog>
+}
+
+/** where a change of a task's priority would move its agent, once it has started (the Priority… dialog): the target as its row
+ *  says it, whether another CLI takes over, what moving it at once costs, and what it waits for otherwise */
+export interface PriorityMove {
+  /** the priority's primary the agent moves to, as a row says a harness: "Claude Code (Opus 5.5, high)" */
+  to: string
+  /** another CLI takes over with a fresh session (the brief, the commits and the recent chat); the same CLI resumes its session */
+  cross: boolean
+  /** what moving it now costs, one clause each: the turn it cuts, the background work it stops, the session it starts */
+  cost: string[]
+  /** why moving it now is refused, in the command's words (its target is full, blocked or not installed): nothing is changed then */
+  refused?: string
+  /** where it waits otherwise, in the row's words: "once it is idle: its turn is running" */
+  waits: string
+}
+/** what the Priority… dialog of a task reads (priority-info): its priority, the log of its changes (newest last), and for each
+ *  level that would move a started agent where it goes. A level whose move waits already is there for the task's own level too */
+export interface PriorityInfo {
+  level: PriorityLevel
+  log: PriorityChange[]
+  moves: Partial<Record<RaisedLevel, PriorityMove>>
+  /** a move that waits now, in the words its row says it */
+  waiting?: string
 }
 
 /** one window of a provider's quota, as a read of its own gives it (4b): used as a share or a count, against a cap, and
@@ -1261,6 +1293,8 @@ export interface WaitingTask {
   id: string
   space: string
   words: string
+  /** its priority when it is not normal: the Queue tab marks the row */
+  level?: RaisedLevel
   /** the task's place in the line held tasks start in (the engine's own order, 0 based): the screen numbers them */
   order?: number
   /** a queued task whose wait chain ends at a task you can act on: that task's id and what it waits for */
@@ -1280,6 +1314,8 @@ export interface QueueTask {
   space: string
   spaceName: string
   words: string
+  /** its priority when it is not normal */
+  level?: RaisedLevel
   need?: { id: string; words: string }
   /** when it starts (scheduled) or since when it has waited (To do, a merge): for ordering and the "since" line */
   since?: number
@@ -1829,14 +1865,16 @@ export type Action =
    *  names (null clears it). One action, so a move happens whole or not at all and two moves cannot interleave */
   | { type: 'space-order'; moves: { place: string; value: string | null }[] }
   /** Settings → Models: move a whole CLI/model/effort entry, or insert one on the row's CLI, at one scope in one write */
-  | ({ type: 'model-chain'; role: MatrixRole; place?: string } & ChainOp)
+  | ({ type: 'model-chain'; role: ChainRole; place?: string } & ChainOp)
   /** a task agent, reviewer or backup Setting changed at a level (place: a space, this machine, or none for Everywhere):
    *  the waiting tasks it reaches take what Settings name for their space, as Start with… gives each (engine retuneWaiting;
    *  a backup's: retuneBackups, for the tasks with backups of their own). dry: the counts only, for the question asked
    *  first. Running tasks keep what they run on */
   | { type: 'apply-to-waiting'; key: string; place?: string; dry?: boolean }
-  /** Settings → Models: every level's model settings as one table (read only; cells write setting, chain moves write model-chain) */
-  | { type: 'models-matrix'; place?: string }
+  /** Settings → Models: every level's model settings as one table (read only; cells write setting, chain moves write model-chain).
+   *  `priority`: the table of Settings → Models by priority instead, whose slots are each priority level's chains for the tasks'
+   *  agents and their reviewers (`task.high`…): read apart, so the Routing table's read carries none of their keys */
+  | { type: 'models-matrix'; place?: string; priority?: boolean }
   /** Settings → Models → Summary: per provider and model, what they run, use and ran out of, and the warnings (read only) */
   | { type: 'models-summary' }
   /** Settings → Models, "Make this the default": a level's chain of one role written at Everywhere, and the own chain of the
@@ -1844,7 +1882,7 @@ export type Action =
    *  removes the chains of the levels that would read the very same one. The levels in `keep` go on running what they run now:
    *  where the write would change one's chain, the chain it runs now is written as its own, in the same write. Without `apply`
    *  it only answers what it would do */
-  | { type: 'chain-default'; role: MatrixRole; place: string; apply?: boolean; reset?: string[] | 'all'; keep?: string[] }
+  | { type: 'chain-default'; role: ChainRole; place: string; apply?: boolean; reset?: string[] | 'all'; keep?: string[] }
   /** Settings → Models, "Replace a model…": every slot that sets `from` (an agent and a model as the screen lists them) takes
    *  `to` instead, at its own level, in one write. Without `from` it only lists the models slots set; without `apply` it only
    *  answers what it would change */
@@ -1883,6 +1921,13 @@ export type Action =
   | { type: 'archive'; chat: string; on: boolean }
   /** pin a task to the top of its lists (on: true) or unpin it */
   | { type: 'pin'; chat: string; on: boolean }
+  /** what the Priority… dialog of a task (chat: ID/Agent) shows: its priority and the log of its changes, and where each priority
+   *  would move its agent once it has started: PriorityInfo */
+  | { type: 'priority-info'; chat: string }
+  /** give a task a priority (the human's: never held to coordinator.maxPriority), with the reason when one is given. `now`: a
+   *  started agent is moved onto the priority's models at once, cutting a turn in progress, instead of at the next safe point;
+   *  refused, with nothing changed, when its target is full, blocked or not installed. The answer says what happened */
+  | { type: 'priority-level'; chat: string; level: PriorityLevel; why?: string; now?: boolean }
   /** pause a working task: its agent is interrupted (it stays alive) and the task is To do until written to */
   | { type: 'pause'; chat: string }
   /** stop a task: its agent and space close, it is To do and its work stays, until written to */

@@ -4,10 +4,11 @@
 // instead, at its own level). Nothing is stored here: a plan is read from the settings, tried on a copy of them, and only
 // `apply` (the caller's setMany of its moves) changes anything. A preview and the apply of the same request agree, because
 // the apply plans again from what the settings are at that moment.
-import type { ChainDefaultPlan, MatrixRole, ModelReplaceNamed, ModelReplacePlan, ModelReplaceSlot } from '../../shared/types.ts'
+import type { ChainDefaultPlan, ChainRole, ModelReplaceNamed, ModelReplacePlan, ModelReplaceSlot } from '../../shared/types.ts'
+import { LEVEL_CHAIN_ROLES, LEVEL_KEYS, levelChainOf, levelChainTitle, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
 import { effortsOf, findModel, knowsModels } from './models.ts'
-import { matrixLevels, type MatrixLevel, wordsOf } from './models-matrix.ts'
-import { type Chain, CLI_NAME, kindOf, type Level, roleKeys, rolePairs, type Settings } from './settings.ts'
+import { matrixLevels, type MatrixLevel, matrixSlots, wordsOf } from './models-matrix.ts'
+import { CLI_NAME, isChainRole, kindOf, type Level, roleKeys, rolePairs, type Settings } from './settings.ts'
 
 /** this machine's settings and its table's levels, as the matrix reads them */
 export interface ChainSite {
@@ -23,16 +24,36 @@ export interface Move {
   level: Level
 }
 
-const ROLES: Chain[] = ['task', 'coordinator', 'reviewer', 'advisor']
-const TITLE: Record<MatrixRole, string> = { task: 'Tasks', coordinator: 'Coordinators', reviewer: 'Reviewer', advisor: 'Advisor' }
+/** the chains "Make this the default" and "Replace a model…" work on: each role's, and each priority level's for the tasks' agents
+ *  and their reviewers (Models by priority) */
+const ROLES: ChainRole[] = ['task', 'coordinator', 'reviewer', 'advisor', ...LEVEL_CHAIN_ROLES]
+const TITLE = (role: ChainRole): string => {
+  const level = levelChainOf(role)
+  return level ? levelChainTitle(level) : { task: 'Tasks', coordinator: 'Coordinators', reviewer: 'Reviewer', advisor: 'Advisor' }[role as 'task']
+}
 const kindOfLevel = (l: Level) => (typeof l === 'string' ? l : 'space')
 
+/** the keys whose being set at the home space gives it a row: those of every chain above, a level's too */
+const tableKeys = () => [...matrixSlots().flatMap((x) => [x.cli, x.model, x.effort]), ...LEVEL_KEYS]
+
+/** whether a level's chain has none of its own at a level: its agent is not a CLI (Same as Normal), so what it names beyond is
+ *  ignored and its tasks run on Normal's chain. A role's own chain always has one */
+const followsNormal = (s: Settings, role: ChainRole, l: Level) => !!levelChainOf(role) && !kindOf(s.readAt(rolePairs(role)[0].cli, l).value)
+
 /** the keys of a role's chain that a level sets itself */
-const ownKeys = (s: Settings, role: Chain, l: Level) => roleKeys(role).filter((key) => s.pick(key, l).from === kindOfLevel(l))
+const ownKeys = (s: Settings, role: ChainRole, l: Level) => roleKeys(role).filter((key) => s.pick(key, l).from === kindOfLevel(l))
+/** a chain as a level reads it, position by position. A level's chain that follows Normal is its primary alone (what it names
+ *  beyond is ignored), so two of them are the same chain whatever their stale backups say */
+const chainRead = (s: Settings, role: ChainRole, l: Level) => {
+  const read = s.chainAt(role, l)
+  return followsNormal(s, role, l) ? read.map((e, i) => (i ? { cli: 'off', model: 'default', effort: 'default' } : { ...e, model: 'default', effort: 'default' })) : read
+}
 /** a chain as a comparison: its entries, position by position */
-const chainOf = (s: Settings, role: Chain, l: Level) => JSON.stringify(s.chainAt(role, l))
+const chainOf = (s: Settings, role: ChainRole, l: Level) => JSON.stringify(chainRead(s, role, l))
 /** a chain's steps that are on, in words */
 const chainWords = (entries: { cli: string; model: string; effort: string }[]) => entries.filter((e) => kindOf(e.cli)).map((e) => wordsOf(e.cli, e.model, e.effort))
+/** what a level runs for a role, in words: its steps, or Same as Normal where a priority's chain sets none */
+const said = (s: Settings, role: ChainRole, l: Level) => (followsNormal(s, role, l) ? [SAME_AS_NORMAL] : chainWords(s.chainAt(role, l)))
 
 /**
  * "Make this the default": the chain a level reads for one role written at Everywhere, in one write, and every level that
@@ -53,10 +74,10 @@ const chainWords = (entries: { cli: string; model: string; effort: string }[]) =
  * written as its own, in the same write. A level whose chain the write does not change is left as it is, and one that is
  * reset is not kept. The machine is looked at first: a space under a machine that keeps its chain reads the machine's.
  */
-export function chainDefault(site: ChainSite, role: Chain, from: string, reset?: string[] | 'all', keep?: string[]): { plan: ChainDefaultPlan; moves: Move[] } | { error: string } {
+export function chainDefault(site: ChainSite, role: ChainRole, from: string, reset?: string[] | 'all', keep?: string[]): { plan: ChainDefaultPlan; moves: Move[] } | { error: string } {
   const s = site.settings
-  if (!ROLES.includes(role)) return { error: 'No such model chain.' }
-  const levels = matrixLevels(s, site.machine, site.spaces, from)
+  if (!isChainRole(role)) return { error: 'No such model chain.' }
+  const levels = matrixLevels(s, site.machine, site.spaces, from, tableKeys())
   const src = levels.find((l) => l.id === from)
   if (!src) return { error: 'No such level.' }
   if (src.kind === 'all') return { error: "This is Everywhere's chain already." }
@@ -64,7 +85,7 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
   if (reset !== undefined && reset !== 'all' && !Array.isArray(reset)) return { error: 'No such level.' }
   if (Array.isArray(reset) && reset.some((id) => !levels.some((l) => l.id === id && l.kind !== 'all'))) return { error: 'No such level.' }
   if (keep !== undefined && (!Array.isArray(keep) || keep.some((id) => !levels.some((l) => l.id === id && l.kind !== 'all')))) return { error: 'No such level.' }
-  const entries = s.chainAt(role, src.level)
+  const entries = chainRead(s, role, src.level)
   const written = s.chainWrites(role, entries, 'all')
   const trial = s.copy()
   const tried = trial.setMany(written)
@@ -94,7 +115,7 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
   const pins: Move[] = []
   for (const l of levels.filter((x) => x.kind !== 'all' && keep?.includes(x.id) && !resetting.includes(x))) {
     if (chainOf(after, role, l.level) === before.get(l.id)) continue
-    const own = s.chainWrites(role, s.chainAt(role, l.level), l.level)
+    const own = s.chainWrites(role, chainRead(s, role, l.level), l.level)
     const kept = after.setMany(own)
     if (!kept.ok) return { error: kept.error ?? `${l.name}'s chain can't be written as its own.` }
     pinned.push(l)
@@ -114,23 +135,23 @@ export function chainDefault(site: ChainSite, role: Chain, from: string, reset?:
   const reads = levels
     .filter((l) => l.kind !== 'all')
     .map((l) => {
-      const now = after.chainAt(role, l.level)
+      const now = chainRead(after, role, l.level)
       const keys = rolePairs(role).flatMap((p, i) => (kindOf(now[i]?.cli ?? '') ? [p.cli, p.model, p.effort] : []))
       const setAt = keys.map((key) => after.pick(key, l.level).from)
       const from = setAt.includes(l.kind === 'machine' ? 'machine' : 'space') ? 'own' : setAt.includes('machine') && l.kind === 'space' ? 'machine' : 'everywhere'
-      return { id: l.id, name: l.name, from: from as 'own' | 'machine' | 'everywhere', chain: chainWords(now) }
+      return { id: l.id, name: l.name, from: from as 'own' | 'machine' | 'everywhere', chain: said(after, role, l.level) }
     })
   return {
     plan: {
       role,
-      title: TITLE[role],
+      title: TITLE(role),
       from: src.name,
-      chain: chainWords(entries),
+      chain: said(s, role, src.level),
       follow: named(resetting),
       keep: named(keeping),
       change: change.map((l) => ({ id: l.id, name: l.name, ...(candidates.includes(l) ? { own: true as const } : {}) })),
-      own: candidates.map((l) => ({ id: l.id, name: l.name, chain: chainWords(s.chainAt(role, l.level)), reset: resetting.includes(l) })),
-      levels: levels.filter((l) => l.kind !== 'all').map((l) => ({ id: l.id, name: l.name, chain: chainWords(s.chainAt(role, l.level)), ...(candidates.includes(l) ? { own: true as const } : {}) })),
+      own: candidates.map((l) => ({ id: l.id, name: l.name, chain: said(s, role, l.level), reset: resetting.includes(l) })),
+      levels: levels.filter((l) => l.kind !== 'all').map((l) => ({ id: l.id, name: l.name, chain: said(s, role, l.level), ...(candidates.includes(l) ? { own: true as const } : {}) })),
       pinned: named(pinned),
       reads,
       // (not a kept level's: its chain is written to stay what it was, so its waiting tasks have nothing to be asked about)
@@ -147,7 +168,7 @@ const modelId = (kind: string, model: string) => (!model.trim() || model.trim().
  *  its model itself (a slot that only inherits is changed where it is set, not here) */
 interface Slot {
   level: MatrixLevel
-  role: Chain
+  role: ChainRole
   n: number
   pair: ReturnType<typeof rolePairs>[number]
   kind: string
@@ -160,8 +181,9 @@ interface Slot {
 
 function slotsOf(site: ChainSite): Slot[] {
   const s = site.settings
-  return matrixLevels(s, site.machine, site.spaces).flatMap((level) =>
-    ROLES.flatMap((role) =>
+  return matrixLevels(s, site.machine, site.spaces, undefined, tableKeys()).flatMap((level) =>
+    // (a priority's chain that follows Normal at a level has no slot there: what it names beyond its agent is ignored)
+    ROLES.filter((role) => !followsNormal(s, role, level.level)).flatMap((role) =>
       rolePairs(role).flatMap((pair, n): Slot[] => {
         const kind = kindOf(s.readAt(pair.cli, level.level).value)
         if (!kind) return []
@@ -225,7 +247,7 @@ export function replaceModel(
       place: x.level.id,
       level: x.level.name,
       role: x.role,
-      title: TITLE[x.role],
+      title: TITLE(x.role),
       position: x.n === 0 ? 'Primary' : `Backup ${x.n}`,
       was: wordsOf(CLI_NAME[x.kind] ?? x.kind, x.model, x.effort),
       becomes: wordsOf(entry.cli, entry.model, entry.effort),

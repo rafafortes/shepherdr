@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { DICTATE_CAP, DICTATE_TOO_LONG } from '../../shared/dictate.ts'
+import { isPriorityLevel, NOT_A_PRIORITY, type PriorityChange, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { type Picks, pickKey, picksIn, withPin, withRecent } from '../../shared/picks.ts'
 import {
   type Action,
@@ -25,6 +26,7 @@ import {
   type Need,
   nameProblem,
   type Place,
+  type PriorityInfo,
   type RankingQuery,
   type Snapshot,
   slugify,
@@ -58,6 +60,11 @@ const DEFAULT_WAYS = {
   waitChecks: defaultOf('brief.merge') === 'after GitHub checks',
 }
 const DEFAULT_REVIEWER = { kind: kindOf(defaultOf('reviewer.agent')!)! }
+/** who set a demo task's priority and why, as its brief's Settings block says it (the last change of its log) */
+const demoWho = (id: string) => {
+  const last = D.demoPriorityLogs()[id]?.at(-1)
+  return last ? { by: last.by, ...(last.why ? { why: last.why } : {}) } : {}
+}
 
 import { shortUrl } from '../../shared/browser.ts'
 import { deleteSection, moveSpace, newSection, PINNED, type PlaceOrder, renameSection, type SectionDefs, sectionProblem, setOrder, sortPlaces } from '../../shared/order.ts'
@@ -222,8 +229,15 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   tasks: Task[] = D.tasks().map((t) => ({
     base: 'main',
     ...(DEMO_PRS[t.id] ? { ...t, pr: DEMO_PRS[t.id] } : t),
-    desc: `${t.desc}\n\n${settingsBlock(t.id, t.id === 'HP-204' ? { ways: { ...DEFAULT_WAYS, rounds: 1, merge: 'ask me first' }, reviewer: DEFAULT_REVIEWER, by: { rounds: 'task', merge: 'space' } } : { ways: DEFAULT_WAYS, reviewer: DEFAULT_REVIEWER })}`,
+    desc: `${t.desc}\n\n${settingsBlock(
+      t.id,
+      t.id === 'HP-204'
+        ? { ways: { ...DEFAULT_WAYS, rounds: 1, merge: 'ask me first' }, reviewer: DEFAULT_REVIEWER, by: { rounds: 'task', merge: 'space' } }
+        : { ways: DEFAULT_WAYS, reviewer: DEFAULT_REVIEWER, ...(t.priorityLevel ? { priority: { level: t.priorityLevel, ...demoWho(t.id) } } : {}) },
+    )}`,
   }))
+  /** the changes of priority of the demo's tasks, newest last: the Priority… dialog's log */
+  priorityLogs: Record<string, PriorityChange[]> = D.demoPriorityLogs()
   chats: Record<string, Chat> = D.chats()
   asks: Record<string, string> = { ...D.ASKS }
   /** each machine's defaults at their levels, as live */
@@ -781,7 +795,13 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     const working = this.tasks.filter((t) => t.status === 'work')
     const workingIn = Object.fromEntries(this.matrixSpaces().map((x) => [x.key, working.filter((t) => t.place.split(':')[2] === x.key).length]))
     const none: { held: HeldFact[]; advisor: { chat: string; task?: string; words: string }[]; reviews: { task: string; space: string; words: string }[] } = { held: [], advisor: [], reviews: [] }
-    return { ...(this.waitingEmpty ? none : D.heldFor(s, workingIn, this.quotaHeld())), workingIn, working: working.length }
+    const facts = this.waitingEmpty ? none : D.heldFor(s, workingIn, this.quotaHeld())
+    // a held task that has a priority above normal says it on its row (the live engine's held facts carry it)
+    const held = facts.held.map((h) => {
+      const level = raisedLevelOf(this.tasks.find((t) => t.id === h.id)?.priorityLevel)
+      return level ? { ...h, level } : h
+    })
+    return { ...facts, held, workingIn, working: working.length }
   }
 
   /** the demo's one task held for the quota switch: gtm's GTM-23, whose chain is OpenCode on OpenCode Go alone, while gtm waits for the refill
@@ -1170,6 +1190,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
           out: (key) => this.outNow(key),
           quota: (key, level) => this.quotaAt(key, level),
           ...(a.place ? { include: a.place } : {}),
+          ...(a.priority ? { priority: true } : {}),
         })
       case 'models-summary':
         // the same inputs as the live one: a provider a cap entry names shows even with nothing else
@@ -1314,6 +1335,58 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         t.pinned = a.on && !t.archived ? Date.now() : undefined
         this.emit('snapshot')
         return { ok: true }
+      }
+      case 'priority-info': {
+        const t = this.task(a.chat.split('/')[0])
+        if (!t) return { ok: false, error: 'No such task.' }
+        const info: PriorityInfo = {
+          level: priorityLevelOf(t.priorityLevel),
+          log: this.priorityLogs[t.id] ?? [],
+          moves: Object.fromEntries(
+            RAISED_LEVELS.flatMap((level) => {
+              // a raise to move, or the move a priority left waiting (the same priority again, with --now, takes it)
+              const move = (t.priorityLevel === level && t.priorityMove) || priorityRank(level) > priorityRank(priorityLevelOf(t.priorityLevel)) ? D.demoPriorityMove(t, level) : undefined
+              return move ? [[level, move]] : []
+            }),
+          ),
+          ...(t.priorityMove ? { waiting: t.priorityMove } : {}),
+        }
+        return { ok: true, ...info }
+      }
+      case 'priority-level': {
+        // as the live source: JSON nothing has checked, so a level that is none of the three is refused first
+        if (!isPriorityLevel(a.level)) return { ok: false, error: NOT_A_PRIORITY }
+        const t = this.task(a.chat.split('/')[0])
+        if (!t) return { ok: false, error: 'No such task.' }
+        if (t.status === 'done') return { ok: false, error: `${t.id} is Done already.` }
+        const from = priorityLevelOf(t.priorityLevel)
+        const raised = raisedLevelOf(a.level)
+        const move = raised && (from === a.level ? t.priorityMove && D.demoPriorityMove(t, raised) : priorityRank(a.level) > priorityRank(from) ? D.demoPriorityMove(t, raised) : undefined)
+        if (from === a.level && !(a.now && move)) return { ok: true, said: `${t.id}'s priority is ${a.level} already.${t.priorityMove ? ` ${t.priorityMove}` : ''}` }
+        if (from !== a.level) {
+          if (raised) t.priorityLevel = raised
+          else delete t.priorityLevel
+          const why = typeof a.why === 'string' ? a.why.replace(/\s+/g, ' ').trim() : ''
+          this.priorityLogs[t.id] = [...(this.priorityLogs[t.id] ?? []), { at: Date.now(), by: 'the human', from, to: a.level, ...(why ? { why } : {}) }].slice(-20)
+          // a move the earlier priority left waiting is over; a raise onto another chain leaves its own
+          t.priorityMove = undefined
+        }
+        const words = raised ? D.demoMoveWords(t.status, raised) : undefined
+        let said = `${t.id}'s priority is ${a.level} now (it was ${from}).`
+        if (move && raised && a.now) {
+          // moved at once: the agent is on the chain's primary, and nothing waits
+          t.priorityMove = undefined
+          t.agent = t.agent && { ...t.agent, cli: 'Claude Code', run: undefined }
+          t.on = 'Claude Code'
+          said += ` Moved now to ${move.to}, its ${a.level} priority's models: ${move.cost.join('; ')}.`
+        } else if (move && words) {
+          t.priorityMove = words
+          said += ` Its agent moves to ${move.to}, its ${a.level} priority's models, ${move.waits}.`
+        } else {
+          said += raised && !['work', 'need', 'ready', 'merging'].includes(t.status) ? ` It will run on its ${a.level} priority's models.` : ' Its agent stays on what it runs on.'
+        }
+        this.emit('snapshot')
+        return { ok: true, said }
       }
       case 'restart-info': {
         const c = this.chat(a.chat)

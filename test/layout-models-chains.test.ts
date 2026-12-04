@@ -16,13 +16,16 @@ const chrome = () => {
 const vm = () => world.stores['vm-str']
 const ROLES = ['task', 'coordinator', 'reviewer', 'advisor'] as const
 const CHAIN_KEYS = ROLES.flatMap((role) => rolePairs(role).flatMap((p) => [p.cli, p.model, p.effort]))
+// the demo's vm-str also sets the models of two priorities (Models by priority): a test of Routing's chains starts without them, as the
+// Replace a model… dialog lists the models of those chains too (layout-priority-page.test.ts has it with them)
+const LEVEL_KEYS = (['task.high', 'task.critical', 'reviewer.high', 'reviewer.critical'] as const).flatMap((role) => rolePairs(role).flatMap((p) => [p.cli, p.model, p.effort]))
 
 /** the demo's Settings back as the Models tests found them: this machine's effort (high), gtm's Codex and two tasks at once */
 async function reset() {
   const store = vm()
   for (const space of ['gtm', 'herdr-projects']) for (const k of [...CHAIN_KEYS, 'space.maxTasks']) store.set(k, null, { space })
   for (const k of [...CHAIN_KEYS, 'space.maxTasks']) store.set(k, null, 'all')
-  for (const k of CHAIN_KEYS) store.set(k, null, 'machine')
+  for (const k of [...CHAIN_KEYS, ...LEVEL_KEYS]) store.set(k, null, 'machine')
   store.set('task.effort', 'high', 'machine')
   store.set('task.agent', 'Codex', { space: 'gtm' })
   store.set('space.maxTasks', '2', { space: 'gtm' })

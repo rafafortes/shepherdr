@@ -14,7 +14,7 @@ import type { SetBy } from '../../shared/brief.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
-import { LEVEL_ROLES, levelKeyOf, levelPair, levelPairs, type LevelRole, MAX_PRIORITY_KEY, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
+import { LEVEL_ROLES, levelChainOf, levelChainTitle, levelKeyOf, levelPair, levelPairs, type LevelChainRole, type LevelRole, MAX_PRIORITY_KEY, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
 import type { ChainOp, SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
@@ -196,11 +196,19 @@ const PAIRS: Record<PairName, Pair> = {
 export const chainNames = (c: Chain): PairName[] => [FIRST_BACKUP[c], ...EXTRA.map((n) => `${c}${n}` as ExtraName)]
 /** a chain's pairs with their keys, Backup 1 first */
 export const chainPairs = (c: Chain) => chainNames(c).map((name) => ({ name, ...PAIRS[name] }))
-/** a role's pairs as the Settings matrix has them: its primary first, then its backups, Backup 1 first */
-export const rolePairs = (c: Chain) => [{ name: c as PairName, ...PAIRS[c] }, ...chainPairs(c)]
+/** a chain the Settings matrix edits: a role's own (`task`), or a priority level's for a role (`task.high`) */
+export type ChainRole = Chain | LevelChainRole
+/** whether a name is one of the chains above */
+export const isChainRole = (c: string): c is ChainRole => (CHAINS as string[]).includes(c) || !!levelChainOf(c)
+/** a chain's pairs as the Settings matrix has them: its primary first, then its backups, Backup 1 first */
+export function rolePairs(c: ChainRole): { name: PairName; cli: string; model: string; effort: string }[] {
+  const level = levelChainOf(c)
+  if (level) return levelPairs(level.role, level.level).map((p, n) => ({ name: levelPairName(level.role, level.level, n), ...p }))
+  return [{ name: c as PairName, ...PAIRS[c as Chain] }, ...chainPairs(c as Chain)]
+}
 const chainKeys = (c: Chain) => chainNames(c).map((n) => PAIRS[n].cli)
 /** every key of a role's chain, Primary first: each position's CLI, model and effort */
-export const roleKeys = (c: Chain): string[] => rolePairs(c).flatMap((p) => [p.cli, p.model, p.effort])
+export const roleKeys = (c: ChainRole): string[] => rolePairs(c).flatMap((p) => [p.cli, p.model, p.effort])
 /** the backup reviewers' CLI keys: off, or one of the CLIs Shepherdr runs headless */
 const REVIEWER_BACKUP_KEYS = chainKeys('reviewer')
 /** the advisor's CLI keys, its backups' too: off (no advisor), or one of the CLIs Shepherdr runs headless */
@@ -431,13 +439,11 @@ const BASE_QUOTA_ROWS: Row[] = [
   },
 ]
 
-const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
-
 /** the rows of one level's chain for a role (Models by priority): the primary's agent (Same as Normal until a CLI is picked),
  *  model and effort, then its backups (as many as every chain holds), each with its own model and effort. Nothing of it is read while the agent is
  *  Same as Normal: the level's tasks run on Normal's chain, backups included */
 const levelRows = (role: LevelRole, level: RaisedLevel, clis: readonly string[]): Row[] => {
-  const group = `${role === 'task' ? 'Tasks' : 'Reviewer'} · ${capital(level)}`
+  const group = levelChainTitle({ role, level })
   const who = role === 'task' ? "a task's agent" : "a task's reviewer"
   const [primary, ...backups] = levelPairs(role, level)
   return [
@@ -1379,12 +1385,12 @@ export class Settings {
   }
 
   /** a role's whole chain as this level reads it, Primary first: moving it carries each CLI with its own model and effort */
-  chainAt(role: Chain, l: Level): { cli: string; model: string; effort: string }[] {
+  chainAt(role: ChainRole, l: Level): { cli: string; model: string; effort: string }[] {
     return rolePairs(role).map((p) => ({ cli: this.readAt(p.cli, l).value, model: this.readAt(p.model, l).value, effort: this.readAt(p.effort, l).value }))
   }
 
   /** one chain op (the `model-chain` action's): a move, an insert, a remove or a reset, at this level */
-  chainOp(role: Chain, op: ChainOp, l: Level): { ok: boolean; error?: string } {
+  chainOp(role: ChainRole, op: ChainOp, l: Level): { ok: boolean; error?: string } {
     switch (op.op) {
       case 'move':
         return this.moveChain(role, op.from, op.to, l)
@@ -1398,11 +1404,12 @@ export class Settings {
   }
 
   /** move one whole entry to another position, writing the chain only at this level and all of it in one save */
-  moveChain(role: Chain, from: number, to: number, l: Level): { ok: boolean; error?: string } {
+  moveChain(role: ChainRole, from: number, to: number, l: Level): { ok: boolean; error?: string } {
     return this.writeChain(
       role,
       (entries) => {
         if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= entries.length || to >= entries.length) return { ok: false, error: 'Choose two positions in this chain.' }
+        if (levelChainOf(role) && !kindOf(entries[0].cli)) return { ok: false, error: 'This priority follows Normal: it has no entries to move.' }
         const next = entries.filter((_, i) => i !== from)
         next.splice(to, 0, entries[from])
         return { ok: true, entries: next }
@@ -1412,12 +1419,13 @@ export class Settings {
   }
 
   /** insert a new entry above a position, starting on the CLI of the row it was opened from; a full chain refuses whole */
-  insertChain(role: Chain, at: number, cli: string, l: Level): { ok: boolean; error?: string } {
+  insertChain(role: ChainRole, at: number, cli: string, l: Level): { ok: boolean; error?: string } {
     return this.writeChain(
       role,
       (entries) => {
         if (!Number.isInteger(at) || at < 0 || at >= entries.length) return { ok: false, error: 'Choose a position in this chain.' }
         if (!kindOf(cli)) return { ok: false, error: 'Choose an agent CLI for the new entry.' }
+        if (levelChainOf(role) && !kindOf(entries[0].cli) && at > 0) return { ok: false, error: 'This priority follows Normal: give it a Primary first.' }
         if (entries.every((x) => !!kindOf(x.cli))) return { ok: false, error: `This chain already has a primary and ${MAX_BACKUPS} backups.` }
         const drop = entries.findLastIndex((x) => !kindOf(x.cli))
         const next = entries.filter((_, i) => i !== drop)
@@ -1430,7 +1438,7 @@ export class Settings {
 
   /** remove one entry, and compact the chain: the later ones move up, so no off entry is left between them (the off ones go
    *  to the end). A chain needs its Primary (the advisor's may be off, which is no advisor); an entry that is off is no entry */
-  removeChain(role: Chain, at: number, l: Level): { ok: boolean; error?: string } {
+  removeChain(role: ChainRole, at: number, l: Level): { ok: boolean; error?: string } {
     return this.writeChain(
       role,
       (entries) => {
@@ -1446,8 +1454,8 @@ export class Settings {
 
   /** the whole chain of a role at this level back to what the level above gives: every key of it that this level sets is
    *  removed, in one save (nothing to remove is a write of nothing) */
-  resetChain(role: Chain, l: Level): { ok: boolean; error?: string } {
-    if (!CHAINS.includes(role)) return { ok: false, error: 'No such model chain.' }
+  resetChain(role: ChainRole, l: Level): { ok: boolean; error?: string } {
+    if (!isChainRole(role)) return { ok: false, error: 'No such model chain.' }
     const moves = roleKeys(role)
       .filter((key) => this.pick(key, l).from === kindOfLevel(l))
       .map((key) => ({ key, value: null, level: l }))
@@ -1455,7 +1463,7 @@ export class Settings {
   }
 
   /** the writes that make `entries` a role's chain at a level: every position's CLI, model and effort */
-  chainWrites(role: Chain, entries: { cli: string; model: string; effort: string }[], l: Level): { key: string; value: string; level: Level }[] {
+  chainWrites(role: ChainRole, entries: { cli: string; model: string; effort: string }[], l: Level): { key: string; value: string; level: Level }[] {
     return rolePairs(role).flatMap((p, i) => this.pairWrites(p, entries[i], l))
   }
 
@@ -1479,12 +1487,16 @@ export class Settings {
 
   /** the one writer behind a move, an insert and a remove: the trial checks every CLI, model and effort before any key changes */
   private writeChain(
-    role: Chain,
+    role: ChainRole,
     change: (entries: { cli: string; model: string; effort: string }[]) => { ok: true; entries: { cli: string; model: string; effort: string }[] } | { ok: false; error: string },
     l: Level,
   ): { ok: boolean; error?: string } {
-    if (!CHAINS.includes(role)) return { ok: false, error: 'No such model chain.' }
-    const next = change(this.chainAt(role, l))
+    if (!isChainRole(role)) return { ok: false, error: 'No such model chain.' }
+    const entries = this.chainAt(role, l)
+    // a priority that follows Normal (its Agent is Same as Normal) has no entry, and its backups are ignored: it reads as a chain
+    // of entries that are off, so an insert makes the new one its primary, and no stale backup is carried along
+    const follows = !!levelChainOf(role) && !kindOf(entries[0]?.cli ?? '')
+    const next = change(follows ? entries.map(() => ({ cli: 'off', model: 'default', effort: 'default' })) : entries)
     if (!next.ok) return next
     return this.setMany(this.chainWrites(role, next.entries, l))
   }

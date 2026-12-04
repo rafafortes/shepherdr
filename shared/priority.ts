@@ -28,6 +28,15 @@ export interface PriorityChange {
   why?: string
 }
 
+/** whether a value is one of the levels: a level a browser or another machine's server sent as JSON is checked with this before anything reads it */
+export function isPriorityLevel(value: unknown): value is PriorityLevel {
+  return (PRIORITY_LEVELS as readonly unknown[]).includes(value)
+}
+
+/** the refusal of a level that is none of the three, said in these words by the web app's priority-level action in the live
+ *  source and in the demo world alike (the CLI's own refusals name the flag or the form they came from) */
+export const NOT_A_PRIORITY = 'A priority is normal, high or critical.'
+
 /** the level a record keeps: high or critical, and nothing for normal (it is never written) or for anything unknown */
 export function raisedLevelOf(value: unknown): RaisedLevel | undefined {
   return value === 'high' || value === 'critical' ? value : undefined

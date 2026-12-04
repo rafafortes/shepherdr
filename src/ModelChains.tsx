@@ -6,10 +6,11 @@
 // words and the rules; ModelsPage.tsx writes.
 import clsx from 'clsx'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ChainDefaultPlan, ChainDefaultResult, MatrixChain, MatrixRole, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
+import { levelChainOf } from '@shared/priority-keys.ts'
+import type { ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
-import { aboveOf, controlsOf, foldWords, isOn, keysOf, listedSlots, markWords, pickable, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
+import { aboveOf, controlsOf, followsNormal, foldWords, isOn, listedSlots, markWords, ownsChain, pickable, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
 import { press } from './drag.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
@@ -79,7 +80,7 @@ export function ChainCell({
 }: {
   m: ModelsMatrix
   row: MatrixRow
-  role: MatrixRole
+  role: ChainRole
   title: string
   phone: boolean
   open: boolean
@@ -88,25 +89,42 @@ export function ChainCell({
   onReset: () => void
   children: ReactNode
 }) {
-  const chain = row.chains[role]
-  const note = chain.same ? '' : sourceOf(m, row, chain)
+  const chain = row.chains[role] as MatrixChain
+  // a priority's chain that sets none: its words are Same as Normal, strong only where this row says it itself
+  const normal = followsNormal(row, role)
+  const owns = ownsChain(m, row, role)
+  // a priority's own chain at a row is taken back with one Reset, the whole chain, to what the level above gives (at Everywhere:
+  // Same as Normal); a Routing chain has it only where it is the very chain the level above gives (`same`)
+  const reset = !!levelChainOf(role) && owns
+  const note = chain.same || normal ? '' : sourceOf(m, row, chain)
+  const resetButton = (to: string) => (
+    <button type="button" aria-label={`Reset ${row.name} · ${title} to ${to}`} onClick={onReset} className="press-dim rounded-row font-medium text-accent hover:underline">
+      Reset
+    </button>
+  )
   // the list is the cell's words; the button that opens the editor is stretched over it, so the list stays a list
   const button = (
     <div data-cell={`${row.id}|${role}`} className={clsx('relative rounded-row', phone ? 'min-h-11 py-2' : 'px-1.5 py-0.5 hover:bg-hover has-aria-expanded:bg-sel')}>
-      <ChainSteps chain={chain} label={`${row.name} · ${title}`} />
+      {normal ? (
+        <span data-normal className={owns ? 'font-medium text-fg' : 'text-fg3'}>
+          Same as Normal
+        </span>
+      ) : (
+        <ChainSteps chain={chain} label={`${row.name} · ${title}`} />
+      )}
       <button type="button" aria-label={`Edit ${row.name} · ${title}`} aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} className="press-dim absolute inset-0 rounded-row" />
     </div>
   )
+  const small = clsx('flex flex-wrap items-center gap-x-1.5 text-fg3', phone ? 'pb-1 text-[0.8125rem]' : 'px-1.5 text-[0.75rem]')
   const notes = (
     <>
       {note ? <span className={clsx('block text-fg3 italic', phone ? 'pb-1 text-[0.8125rem]' : 'px-1.5 text-[0.75rem]')}>{note}</span> : null}
       {chain.same ? (
-        <span className={clsx('flex flex-wrap items-center gap-x-1.5 text-fg3', phone ? 'pb-1 text-[0.8125rem]' : 'px-1.5 text-[0.75rem]')}>
-          Same as {aboveOf(m, row)}.
-          <button type="button" aria-label={`Reset ${row.name} · ${title} to inherited`} onClick={onReset} className="press-dim rounded-row font-medium text-accent hover:underline">
-            Reset
-          </button>
+        <span className={small}>
+          Same as {aboveOf(m, row)}.{resetButton('inherited')}
         </span>
+      ) : reset ? (
+        <span className={small}>{resetButton(row.kind === 'all' ? 'Same as Normal' : 'inherited')}</span>
       ) : null}
     </>
   )
@@ -135,13 +153,13 @@ export function ChainCell({
 export interface ChainApi {
   set: (row: MatrixRow, slot: MatrixSlot, key: string, value: string) => void
   /** the entries in their new order (their slot numbers), and the position one left and the one it took */
-  move: (row: MatrixRow, role: MatrixRole, order: number[], from: number, to: number) => void
-  insert: (row: MatrixRow, role: MatrixRole, at: number) => void
-  remove: (row: MatrixRow, role: MatrixRole, at: number) => void
-  reset: (row: MatrixRow, role: MatrixRole) => void
-  add: (row: MatrixRow, role: MatrixRole) => void
+  move: (row: MatrixRow, role: ChainRole, order: number[], from: number, to: number) => void
+  insert: (row: MatrixRow, role: ChainRole, at: number) => void
+  remove: (row: MatrixRow, role: ChainRole, at: number) => void
+  reset: (row: MatrixRow, role: ChainRole) => void
+  add: (row: MatrixRow, role: ChainRole) => void
   everyone: (slot: MatrixSlot) => void
-  makeDefault: (row: MatrixRow, role: MatrixRole) => void
+  makeDefault: (row: MatrixRow, role: ChainRole) => void
 }
 
 /** a role's chain as an editor: one entry to a line, Primary first. `order`: the entries (slot numbers) in the order a move is
@@ -158,7 +176,7 @@ export function ChainEditor({
 }: {
   m: ModelsMatrix
   row: MatrixRow
-  role: MatrixRole
+  role: ChainRole
   phone: boolean
   order?: number[]
   focus?: string
@@ -171,9 +189,11 @@ export function ChainEditor({
   const busy = entries !== listed
   const all = m.slots.filter((x) => x.role === role)
   const title = `${row.name} · ${listed[0].title}`
-  const full = all.every((x) => isOn(row, x.cli))
+  // a priority that follows Normal has its Agent alone: no backup is added or inserted until it names a CLI
+  const follows = followsNormal(row, role)
+  const full = follows || all.every((x) => isOn(row, x.cli))
   const on = listed.filter((x) => isOn(row, x.cli)).length
-  const owns = all.some((x) => keysOf({ slot: x }).some((k) => row.values[k]?.set))
+  const owns = ownsChain(m, row, role)
   const ids = entries.map((x) => `${row.id}|${x.id}`)
   useEffect(() => {
     if (focus) document.querySelector(`[data-chain="${CSS.escape(`${row.id}|${focus}`)}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -186,9 +206,12 @@ export function ChainEditor({
           const slot = listed[p]
           const name = slot.name
           const t: Target = { slot: entry }
-          const rows = controlsOf(m, row, t).map((c, i) => ({ ...c, label: `${name} ${SHORT[i].toLowerCase()}` }))
+          // (a priority's Agent that is Same as Normal has no model or effort of its own to pick)
+          const rows = controlsOf(m, row, t)
+            .slice(0, follows ? 1 : 3)
+            .map((c, i) => ({ ...c, label: `${name} ${SHORT[i].toLowerCase()}` }))
           const off = !isOn(row, entry.cli)
-          const step = row.chains[role].steps.find((s) => s.slot === entry.id)
+          const step = row.chains[role]?.steps.find((s) => s.slot === entry.id)
           const label = `${row.name} · ${listed[0].title} · ${name}`
           const shift = (to: number) => {
             const next = entries.map((x) => x.n)
@@ -319,7 +342,7 @@ export function ChainEditor({
         )}
         {owns ? (
           <Ghost onClick={() => api.reset(row, role)} className="text-accent">
-            Reset to inherited
+            {levelChainOf(role) && row.kind === 'all' ? 'Reset to Same as Normal' : 'Reset to inherited'}
           </Ghost>
         ) : null}
         {row.kind === 'all' ? null : (
@@ -367,7 +390,7 @@ export const askedOf = (levels: ChainDefaultPlan['levels'], picked: string[] | n
  *  one, is removed. An unchecked level goes on running what it runs now: it keeps its own chain, and one that only follows
  *  has the chain it runs now written as its own. The preview is the server's own plan for the boxes as they are; Apply writes
  *  that plan */
-export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; role: MatrixRole; title: string; onClose: () => void }) {
+export function MakeDefault({ row, role, title, onClose }: { row: MatrixRow; role: ChainRole; title: string; onClose: () => void }) {
   const [res, setRes] = useState<ChainDefaultResult | null>(null)
   // the levels that take the default: none known until the first plan names every level (all of them, checked)
   const [picked, setPicked] = useState<string[] | null>(null)

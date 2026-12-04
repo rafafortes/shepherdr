@@ -39,6 +39,7 @@ import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './mod
 import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
 import { CATALOG, kindOf, type Level, Settings } from './settings.ts'
 import { providerOf } from './usage-ledger.ts'
+import type { RaisedLevel } from '../../shared/priority.ts'
 import { placeOrder } from '../../shared/space-order.ts'
 
 /** the machine's keys that start tasks, in the order the page shows them */
@@ -66,6 +67,8 @@ export interface HeldFact {
   why: HeldWhy
   words: string
   priority?: boolean
+  /** its priority when it is not normal: the Queue tab marks the row */
+  level?: RaisedLevel
   entry?: { name: string; count: number; max: number }
   /** for a task held for its models with no cap to name: the provider whose usage is at the quota switch point, and what the
    *  window says (`5 h window at 86%, switch at 80%, until Today 14:00`) */
@@ -201,7 +204,7 @@ export function machineReason(sample: Sample | undefined, herdr: boolean, s: Set
 export function waitingOf(input: QueueInput): WaitingNow {
   // the held tasks come from the engine's heldTasks() already in start order: number them there, never sort them here
   const orderOf = new Map(input.held.map((h, i) => [h, i]))
-  const task = (h: HeldFact): WaitingTask => ({ id: h.id, space: h.spaceName, words: h.words, order: orderOf.get(h) })
+  const task = (h: HeldFact): WaitingTask => ({ id: h.id, space: h.spaceName, words: h.words, ...(h.level ? { level: h.level } : {}), order: orderOf.get(h) })
   const of = (why: HeldWhy) => input.held.filter((h) => h.why === why)
   const groups: WaitingGroup[] = []
   const machine = input.settings.machine('machine')
@@ -253,7 +256,7 @@ export function waitingOf(input: QueueInput): WaitingNow {
 
   // queued after other tasks: one group per space, in the same queue order as the Spaces table, each group's tasks kept
   // in the order the engine gave them (those whose blockers are all at work first)
-  const queuedTask = (q: QueueTask): WaitingTask => ({ id: q.id, space: q.spaceName, words: q.words, ...(q.need ? { need: q.need } : {}) })
+  const queuedTask = (q: QueueTask): WaitingTask => ({ id: q.id, space: q.spaceName, words: q.words, ...(q.level ? { level: q.level } : {}), ...(q.need ? { need: q.need } : {}) })
   const listed = listedSpaces(input)
   const bySpace = (key: string) => input.queue.queued.filter((q) => q.space === key)
   const queued: WaitingGroup[] = []

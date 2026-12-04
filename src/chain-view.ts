@@ -1,7 +1,7 @@
 // Settings → Models, what the chains of a level say and how their settings are written. Pure: no screen, no server. A
 // cell reads a role's chain as the matrix gives it (steps, each with the keys its level sets); an editor lists the slots of a
 // role and writes the keys of one slot (its CLI, model and effort); rows that set nothing fold into one line.
-import type { MatrixChain, MatrixRole, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix, SettingRow } from '@shared/types.ts'
+import type { ChainRole, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix, SettingRow } from '@shared/types.ts'
 
 /** a CLI's name when it is off: a backup that doesn't run */
 export const OFF = 'off'
@@ -65,9 +65,17 @@ export function sourceOf(m: ModelsMatrix, row: MatrixRow, chain: MatrixChain): s
 /** whether a slot's CLI is on in a row (a backup that is off doesn't run) */
 export const isOn = (row: MatrixRow, key: string) => (row.values[key]?.value ?? OFF).trim().toLowerCase() !== OFF
 
-/** the slots of a role an editor lists: the Primary down to the last backup that is on (an off one between them shows, off) */
-export function listedSlots(m: ModelsMatrix, row: MatrixRow, role: MatrixRole): MatrixSlot[] {
+/** a priority level's chain that sets none here: its Agent is Same as Normal, and its tasks run on Normal's chain */
+export const followsNormal = (row: MatrixRow, role: ChainRole) => !!row.chains[role]?.normal
+
+/** a row sets something of this role's chain itself: one of its slots' keys is set at the row's level */
+export const ownsChain = (m: ModelsMatrix, row: MatrixRow, role: ChainRole) => m.slots.some((x) => x.role === role && [x.cli, x.model, x.effort].some((k) => row.values[k]?.set))
+
+/** the slots of a role an editor lists: the Primary down to the last backup that is on (an off one between them shows, off). A
+ *  priority that follows Normal lists its Agent alone: its backups are ignored while it does */
+export function listedSlots(m: ModelsMatrix, row: MatrixRow, role: ChainRole): MatrixSlot[] {
   const all = m.slots.filter((x) => x.role === role)
+  if (followsNormal(row, role)) return all.slice(0, 1)
   const top = all.reduce((h, x) => (x.n > 0 && isOn(row, x.cli) ? x.n : h), 0)
   return all.slice(0, top + 1)
 }

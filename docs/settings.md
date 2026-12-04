@@ -1136,7 +1136,9 @@ and its chain is whole again for the next time; every model of a role has run ou
 
 ## Models by priority
 
-A task's priority (`normal`, `high` or `critical`: [tasks](tasks.md)) can pick the models that run it. For `high` and
+A task's priority (`normal`, `high` or `critical`: [tasks](tasks.md)) can pick the models that run it. In the app this is its
+own page in Settings, **Models by priority** (under How Shepherdr runs, right after Models), described next; the keys under
+it are the same ones `shepherdr set` writes. For `high` and
 `critical` this section holds a whole chain of its own for the tasks' agents and another for their reviewers: a primary and
 up to ten backups, each with its CLI, Model and Effort, the shape every role's chain has ([a chain of backups](#a-chain-of-backups)).
 `normal` has no keys here: its chain is the Tasks and Reviewer rows above, which every task follows that no priority names
@@ -1155,6 +1157,29 @@ a chain for. The keys, by role and priority:
 | Backup 8 | `task.high.fallback8`, `task.high.fallback8Model`, `task.high.fallback8Effort` | `task.critical.fallback8`, `task.critical.fallback8Model`, `task.critical.fallback8Effort` | `reviewer.high.fallback8`, `reviewer.high.fallback8Model`, `reviewer.high.fallback8Effort` | `reviewer.critical.fallback8`, `reviewer.critical.fallback8Model`, `reviewer.critical.fallback8Effort` |
 | Backup 9 | `task.high.fallback9`, `task.high.fallback9Model`, `task.high.fallback9Effort` | `task.critical.fallback9`, `task.critical.fallback9Model`, `task.critical.fallback9Effort` | `reviewer.high.fallback9`, `reviewer.high.fallback9Model`, `reviewer.high.fallback9Effort` | `reviewer.critical.fallback9`, `reviewer.critical.fallback9Model`, `reviewer.critical.fallback9Effort` |
 | Backup 10 | `task.high.fallback10`, `task.high.fallback10Model`, `task.high.fallback10Effort` | `task.critical.fallback10`, `task.critical.fallback10Model`, `task.critical.fallback10Effort` | `reviewer.high.fallback10`, `reviewer.high.fallback10Model`, `reviewer.high.fallback10Effort` | `reviewer.critical.fallback10`, `reviewer.critical.fallback10Model`, `reviewer.critical.fallback10Effort` |
+
+**The page.** It says in two lines what a priority is and where a task gets one (its coordinator may raise or lower it, and
+so can you from the task's ⋯ → **Priority…**; [tasks](tasks.md)), then holds one table. Its rows are the levels Routing
+has (Everywhere, this machine and its spaces, the spaces that set nothing folded into one line, a card per level on a
+phone); its columns are the four chains above, **Tasks · High**, **Tasks · Critical**, **Reviewer · High** and **Reviewer ·
+Critical**. Each cell is drawn and edited by the same cell and editor as Routing's chains (the same steps, the same marks
+for a CLI that is not installed or is blocked, the same Insert above, Move, Remove, Add a backup and **Set for every
+space…**), so Routing grows no column for any of it and Models → Summary, Profiles and the warnings still count Normal's
+rows only. What is particular to a priority:
+
+- A cell that follows Normal reads **Same as Normal**, faint when the row above gives it, and has no Reset (nothing is set
+  there to take back). Open it and its Agent is the only control: pick a CLI and the cell has a chain of its own (a primary
+  and no backups, one is added with Add a backup), strong where that row sets it.
+- A cell with a chain of its own shows its steps, and one **Reset** takes the **whole chain** back to what the level above
+  gives (at Everywhere, to Same as Normal): its primary, model, effort and every backup, in one save.
+- Everything is written at the row's level, like any other setting, and the question "apply to the tasks already
+  created?" is asked after a change to a priority's chain as after Routing's, and reaches only the waiting tasks of that
+  priority (a started task's agent is not moved by it, and its reviewer follows from its next review round).
+- **Replace a model…** and **Make this the default…** work on these chains too (Replace lists the slots with their
+  priority and role: `vm-str · Tasks · High · Backup 1`). **Set for every space…** is each chain's own menu item.
+  **Copy this space's models to…** copies Normal's rows only: a priority's chain is a choice a space makes for itself.
+- A model that is not available, a blocked or out CLI and a full cap are marked on a priority's step exactly as on
+  Routing's, and **Insert above** and **Move** are off on a cell that follows Normal (it has no entry to move).
 
 Each is set at Everywhere, a machine or a space, and shows where its value comes from, with Reset to the inherited one,
 like every other setting. They are yours alone: `shepherdr set` and `unset` on any of them are refused for a coordinator's
@@ -1180,7 +1205,7 @@ the same goes for the limit on what a coordinator may raise, `coordinator.maxPri
 - The model lists (`<cli>.models`, `none` too), `models.maxAtOnce` and the quota switch apply to a priority's models as
   to any other, and the way back ([When the primary is back](#when-the-primary-is-back)) keeps an outage per chain: a task
   on a priority's chain goes back to *that* chain's primary. Models → Matrix, Summary and Profiles still show Normal's
-  rows and keys only; this section's are set here or with `shepherdr set`.
+  rows and keys only; this section's are set on the Models by priority page or with `shepherdr set`.
 
 ## When the primary is back
 

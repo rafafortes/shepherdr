@@ -80,6 +80,7 @@ export function Lazy({ children }: { children: ReactNode }) {
 /** the page bodies that are heavy, brought in only when their page is opened */
 export const ModelsPage = lazy(() => import('./ModelsPage.tsx'))
 export const RankingPage = lazy(() => import('./RankingPage.tsx'))
+export const PriorityPage = lazy(() => import('./PriorityPage.tsx'))
 
 /** a setting's word as the screen says it: "Off", "On its own", "2 rounds"; a name like claude-haiku-5-5 as it is */
 export const shown = (v: string) => (v === 'xhigh' ? 'Extra high' : /^[a-z][a-z ,]*$/.test(v) ? v.charAt(0).toUpperCase() + v.slice(1) : v)
@@ -628,6 +629,17 @@ export const MODELS: Page = {
   View: ModelsPage,
 }
 
+/** Settings → Models by priority: the chains a high or a critical task's agent and reviewer run on, at every level (PriorityPage.tsx),
+ *  beside Models, whose Routing tab sets Normal's. It reads all levels at once, like Models, so it has no level of its own */
+export const PRIORITY: Page = {
+  name: 'Models by priority',
+  about:
+    "A task has a priority: normal, high or critical. Its coordinator may raise or lower it, and so can you (⋯ → Priority… on the task). Choose here the models a high or critical task and its reviewer run on; a priority that sets none runs on Normal's, set under Models.",
+  rows: [],
+  matrix: true,
+  View: PriorityPage,
+}
+
 /** Settings → Ranking: how the models that ran finished tasks rank (RankingPage.tsx), beside Models and Limits */
 export const RANKING: Page = {
   name: 'Ranking',
@@ -661,6 +673,7 @@ export const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   Plugins: PluginIcon,
   Machines: MachineIcon,
   Models: ModelIcon,
+  'Models by priority': ModelIcon,
   Ranking: ModelIcon,
   Secrets: KeyIcon,
 }
@@ -739,10 +752,12 @@ export function groupsOf(sections: SettingSection[], ui: UI): { name: string; pa
           : x,
     )
   const own = registry.settingsPages.filter((x) => x.when(ui)).map(({ name, about, Icon, View }): Page => ({ name, about, Icon, View, device: true, rows: [] }))
-  // Models comes right after Agents, the settings it is the one place of (its Limits & usage tab holds the limits); Ranking follows it
+  // Models comes right after Agents, the settings it is the one place of (its Limits & usage tab holds the limits); Models by
+  // priority, which sets what Models leaves to Normal, and Ranking follow it
   const running = scoped.filter((x) => !x.told)
   const agents = running.findIndex((x) => x.name === 'Agents')
-  const runs = agents < 0 ? [...running, MODELS, RANKING] : [...running.slice(0, agents + 1), MODELS, RANKING, ...running.slice(agents + 1)]
+  const models = [MODELS, PRIORITY, RANKING]
+  const runs = agents < 0 ? [...running, ...models] : [...running.slice(0, agents + 1), ...models, ...running.slice(agents + 1)]
   return [
     { name: 'What agents are told', pages: scoped.filter((x) => x.told) },
     // what is one for all (alerts and voice) runs Shepherdr too, whatever level is picked: its page says so

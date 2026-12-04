@@ -557,6 +557,7 @@ describe.skipIf(!browser)("a task's side panel", () => {
       'Artifacts',
       'Pin',
       'Restart agent…',
+      'Priority…',
       'Stop…',
       'Done',
       'Archive',

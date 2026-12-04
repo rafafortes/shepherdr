@@ -14,7 +14,7 @@ import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
 import { providerOfKey } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
-import { firstInLine, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
+import { firstInLine, isPriorityLevel, NOT_A_PRIORITY, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
 import {
   type Action,
@@ -896,7 +896,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  chains is dropped or looked at again, and the screens read the settings anew */
   private chainWritten(roles: string[]) {
     this.dropViews()
-    if (roles.includes('task') || roles.includes('coordinator')) {
+    // (a priority's chain for the tasks' agents is `task.high`…: its primary is read as a task's own is, by settingChanged)
+    if (roles.some((r) => r === 'task' || r === 'coordinator' || r.startsWith('task.'))) {
       this.reconcileReturns()
       this.refreshGoingBack()
       this.engine.release()
@@ -1049,6 +1050,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         why,
         words: this.engine.holdLine(t, line),
         ...(firstInLine(t) ? { priority: true } : {}),
+        ...(raisedLevelOf(t.priorityLevel) ? { level: raisedLevelOf(t.priorityLevel) } : {}),
         ...(why === 'blocked' && c && 'wait' in c
           ? {
               blockedBy: {
@@ -4787,6 +4789,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           out: (key) => this.engine.outNow?.(key),
           quota: (key, level) => this.quotaAt(key, level),
           ...(a.place ? { include: a.place } : {}),
+          ...(a.priority ? { priority: true } : {}),
         })
       case 'models-summary':
         return this.summaryNow()
@@ -4881,6 +4884,24 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         this.engine.pin(t.id, a.on)
         this.emit('snapshot')
         return { ok: true }
+      }
+      case 'priority-info': {
+        const t = this.engine.task(a.chat.split('/')[0])
+        if (!t) return { ok: false, error: 'No such task.' }
+        return { ok: true, ...this.cliCommands.levelInfo(t) }
+      }
+      case 'priority-level': {
+        // the action is JSON from a browser or another machine's server: a level that is none of the three would be read as
+        // normal and logged as what it was not, and a reason that is not text is no reason
+        if (!isPriorityLevel(a.level)) return { ok: false, error: NOT_A_PRIORITY }
+        const t = this.engine.task(a.chat.split('/')[0])
+        if (!t) return { ok: false, error: 'No such task.' }
+        // the human's, so it is never held to coordinator.maxPriority and needs no reason; the answer is the command's own words
+        try {
+          return { ok: true, said: await this.cliCommands.levelSet(t, a.level, { by: 'the human', why: typeof a.why === 'string' ? a.why : undefined, now: a.now }) }
+        } catch (e) {
+          return { ok: false, error: (e as Error).message }
+        }
       }
       case 'pause': {
         const t = this.engine.task(a.chat.split('/')[0])

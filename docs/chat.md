@@ -62,6 +62,12 @@ Every agent, coordinator or task agent, gets the same chat.
   quota window past its warning share, `5 h 92%`), counting what runs now but not this chat's own run, and the one picked
   has a line below with what holds it or how much room it has, the tasks that run there and its provider's quota; on a
   full or blocked one, Restart stays off.
+- **A task's priority.** A task's chat header says its priority after the task's id when it is above normal (`HP-201 ·
+  Critical priority`), in a split pane and on a phone too, and its ⋯ has **Priority…**, the same item as its row's: a
+  dialog with the priority the task has, its log, Normal, High and Critical, an optional reason and, where a raise would
+  move an agent that has started onto the priority's models, where it moves, what that waits for and a **Move it now**
+  switch (off by default) with the cost in words. It is the same command as `shepherdr task priority`, with you as its
+  author and no limit; a card in the chat says where the agent moved ([tasks](tasks.md)).
 - **Switching model or effort without a restart.** The restart sheet's **Switch to** button changes a running agent in
   place, on the same CLI and the same session, so its turn, worktree and branch are untouched; the CLI's own commands
   go in between turns and nothing is saved in Settings. It appears only when an idle agent's model or effort pick

@@ -10,7 +10,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { QueueTask, QueueView, WaitingGroup, WaitingNow, WaitingTask } from '@shared/types.ts'
 import { act, useSnap } from './kernel.ts'
 import { TaskButton } from './TaskButton.tsx'
-import { Small } from './ui.tsx'
+import { PriorityBadge, Small } from './ui.tsx'
 
 /** the sections and groups the viewer opened, kept in this browser: Held for room starts open. They were kept as `limits:waiting`
  *  while the list was part of Limits & usage: that is read where this has none yet, so nobody's folds are lost */
@@ -330,6 +330,7 @@ function WaitGroup({
           <li key={t.id} className="flex min-w-0 flex-wrap gap-x-2 text-fg2">
             {numbered ? <span className="tabular-nums text-fg3">{(t.order ?? 0) + 1}.</span> : null}
             <TaskButton id={t.id} />
+            {t.level ? <PriorityBadge level={t.level} className="self-center" /> : null}
             <span className="min-w-0 text-pretty">
               {t.space} · {t.words}
               {t.need ? <span className="text-need-fg">{t.words === `After ${t.need.id}` ? `, which ${t.need.words}` : ` · ${t.need.id} ${t.need.words}`}</span> : null}
@@ -376,6 +377,7 @@ function WaitList({
           {rows.map((t) => (
             <li key={t.id} className="flex min-w-0 flex-wrap gap-x-2 text-fg2">
               <TaskButton id={t.id} />
+              {t.level ? <PriorityBadge level={t.level} className="self-center" /> : null}
               <span className="min-w-0 text-pretty">
                 {t.spaceName} · {t.words}
               </span>

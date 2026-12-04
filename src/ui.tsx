@@ -18,6 +18,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react'
 import { ChevronUpDownIcon, MagnifyingGlassIcon, XMarkIcon } from '@heroicons/react/16/solid'
+import type { RaisedLevel } from '@shared/priority.ts'
 import { STATUS_CADENCE_MIN, type Status, type Task, type Report } from '@shared/types.ts'
 import { span } from '@shared/when.ts'
 import { useClock } from './clock.ts'
@@ -68,6 +69,7 @@ export {
   EllipsisHorizontalIcon as MoreIcon,
   ExclamationCircleIcon as AlertIcon,
   FaceSmileIcon as SmileIcon,
+  FlagIcon as PriorityIcon,
   FolderIcon,
   FolderMinusIcon as RemoveProjectIcon,
   FolderOpenIcon,
@@ -527,16 +529,44 @@ const RUNNING: Status[] = ['work', 'merging', 'need']
  *  (`pi · spark · qwen3.8-flash-next…`, `Codex · gpt-6-sol`); a screen reader hears the whole of it, with the provider's name and the effort
  *  (no title: nothing in the lists pops up a tooltip). Nothing for a task whose agent is not up or that does not run now */
 export function runLine(t: Task): ReactNode {
-  const r = t.agent?.run
-  if (!r || t.archived || !RUNNING.includes(t.status)) return null
+  const r = !t.archived && RUNNING.includes(t.status) ? t.agent?.run : undefined
+  // a raise of its priority that its agent has not moved to yet: where it moves and what it waits for, in the engine's words
+  const move = t.archived ? undefined : t.priorityMove
+  if (!r && !move) return null
   // a provider named as its CLI (Codex, Claude Code) is said once
-  const full = `Runs on ${t.agent!.cli}${r.providerName !== t.agent!.cli ? ` · ${r.providerName}` : ''} · ${r.model}${r.effort ? ` (${r.effort})` : ''}`
+  const full = r ? `Runs on ${t.agent!.cli}${r.providerName !== t.agent!.cli ? ` · ${r.providerName}` : ''} · ${r.model}${r.effort ? ` (${r.effort})` : ''}` : ''
   // the line shows the provider part of a pi or OpenCode provider (pi.spark: spark); a single-account CLI's is its own name
-  const part = r.provider.includes('.') ? r.provider.slice(r.provider.indexOf('.') + 1) : undefined
+  const part = r?.provider.includes('.') ? r.provider.slice(r.provider.indexOf('.') + 1) : undefined
   return (
     <span data-run>
-      <span aria-hidden>{[t.agent!.cli, part, r.model].filter(Boolean).join(' · ')}</span>
-      <span className="sr-only">{full}</span>
+      {r ? (
+        <>
+          <span aria-hidden>{[t.agent!.cli, part, r.model].filter(Boolean).join(' · ')}</span>
+          <span className="sr-only">{full}</span>
+        </>
+      ) : null}
+      {move ? (
+        <span data-priority-move>
+          {r ? ' · ' : ''}
+          {move}
+        </span>
+      ) : null}
+    </span>
+  )
+}
+
+/** a priority above normal as a small mark: its word, High or Critical, so colour never says it alone; critical is the louder */
+export function PriorityBadge({ level, className }: { level: RaisedLevel; className?: string }) {
+  return (
+    <span
+      data-priority={level}
+      className={clsx(
+        'inline-block shrink-0 rounded-full px-1.5 text-[0.6875rem] leading-4 font-medium whitespace-nowrap phone:text-[0.75rem]',
+        level === 'critical' ? 'bg-need-fg text-white dark:text-black' : 'bg-hover text-fg2',
+        className,
+      )}
+    >
+      {level === 'critical' ? 'Critical' : 'High'}
     </span>
   )
 }
