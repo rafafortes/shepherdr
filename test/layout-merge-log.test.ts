@@ -62,14 +62,17 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
   test('scrolled up, a growing small log keeps growing below what is held', async () => {
     const b = browser
     if (!b || !world) return
-    // a log that overflows the box but is smaller than the window, growing a line a call: the tail grows
-    // below what is held, never a gap between the held lines and the lines appended to them
+    // a log that overflows the box but is smaller than the window: scrolled up, the held lines stay and the fresh
+    // lines are appended below them. The stub holds its growth until the tail has stopped following (the jump button
+    // shows), so the fold appends every run instead of replacing the window with a fresh tail whenever a poll lands first
     const original = world.gateLog.bind(world)
-    let calls = 0
+    let total = 51
+    let growing = false
     world.gateLog = async () => {
-      calls++
-      const total = 50 + calls
-      return { log: 'gtm.GTM-18-1733000000000-a1b2c3d4.log', live: false, total, from: 0, lines: Array.from({ length: total }, (_, i) => `line ${i + 1} ${'x'.repeat(60)}`) }
+      if (growing) total++
+      // once it grows, the tail starts at line 6: a fold that replaced the held window would lose lines 1 to 5
+      const from = growing ? 5 : 0
+      return { log: 'gtm.GTM-18-1733000000000-a1b2c3d4.log', live: false, total, from, lines: Array.from({ length: total - from }, (_, i) => `line ${from + i + 1} ${'x'.repeat(60)}`) }
     }
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     try {
@@ -81,17 +84,24 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
       await sheet.waitFor()
       const log = sheet.getByRole('log', { name: 'Merge log' })
       await log.waitFor()
-      // scroll the log box to the top: the tail stops following
+      // scroll the log box to the top: the tail stops following, and the jump button shows
       await page.evaluate(() => {
         const el = document.querySelector('[role=log]')?.parentElement as HTMLElement | null
         if (el) el.scrollTop = 0
       })
-      // the run grows: the fresh line appears below what is held — well past the lines already on screen
+      const jump = sheet.getByRole('button', { name: 'Jump to the end' })
+      await jump.waitFor({ state: 'visible', timeout: 10_000 })
+      // two frames on, the box is still where it was left: a scroll to the end that was already queued has run
+      await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+      expect(await jump.isVisible()).toBe(true)
+      // the run grows: the fresh lines appear below the held ones, and the held ones stay
+      growing = true
       await until(
         () => log.textContent().then((t) => t ?? ''),
-        (t) => t.includes('line 53'),
+        (t) => t.includes('line 53 '),
         15_000,
       )
+      expect(await log.textContent()).toContain('line 1 ')
     } finally {
       world.gateLog = original
       await page.close()
