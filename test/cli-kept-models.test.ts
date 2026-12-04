@@ -81,6 +81,16 @@ describe('models.minPriority: a task add that names a kept model', () => {
     expect(src.engine.tasks.some((t) => t.title === 'Human')).toBe(true)
   })
 
+  test('a coordinator’s own agent is fine when only a backup of Settings is kept: the backup is skipped, and the answer says so', async () => {
+    expect(src.settings.set(MIN_PRIORITY_KEY, 'codex=high', 'all').ok).toBe(true)
+    const s = await space('kept-backup-add')
+    const r = await s.cli(['task', 'add', 'Backup', '--desc', 'Add a file.', '--agent', 'pi', '--model', SPARK], s.place).catch((e: Error) => ({ out: e.message, code: 1 }))
+    expect(r.out).not.toContain('Not added:')
+    expect(r.out).toContain('is kept for high priority and above')
+    expect(r.out).toContain('skips it, as the rule says')
+    expect(src.settings.set(MIN_PRIORITY_KEY, 'pi.spark=high', 'all').ok).toBe(true)
+  })
+
   test('a coordinator naming a kept model for a high task is not refused by the rule (its own limit still applies)', async () => {
     const s = await space('kept-high-add')
     const r = await s.cli(['task', 'add', 'Hi', '--desc', 'Add a file.', '--priority=high', '--agent', 'pi', '--model', SPARK], s.place).catch((e: Error) => ({ out: e.message, code: 1 }))

@@ -285,8 +285,9 @@ export class CliCommands {
   }
 
   /**
-   * models.minPriority at task add: a model that the task's chain names (its agent, its reviewer and their backups) and that is
-   * kept for a level above the task's is refused to a coordinator, which gives a task no priority of its own, with the reason.
+   * models.minPriority at task add: a model the task's own agent or reviewer names, kept for a level above the task's, is refused
+   * to a coordinator, which gives a task no priority of its own, with the reason. A backup of the chain (Settings' or --set's) is
+   * only warned about: it is skipped when its turn comes.
    * The human's agent and reviewer run as typed (`ok`: their keys, recorded as keptOk) with a warning; a kept backup is
    * skipped when its turn comes, and the warning says so.
    */
@@ -295,18 +296,23 @@ export class CliCommands {
     const full = (x: Partial<Harness>, d: Harness): Harness => ({ kind: x.kind ?? d.kind, model: x.model ?? d.model, effort: x.effort ?? d.effort })
     const own = full(agent, this.settings.harness('task', space, level))
     const rev = full(reviewer, this.settings.harness('reviewer', space, level))
-    const named: { h: Harness; what: string; mine: boolean }[] = [
-      { h: own, what: 'its agent', mine: true },
+    // what the command names itself (a pick): refused to a coordinator, run as typed by the human. What Settings supply is a
+    // default, which the rule skips when its turn comes
+    const isPick = (x: Partial<Harness>) => x.kind !== undefined || x.model !== undefined
+    const chain: { h: Harness; what: string; mine: boolean }[] = [
+      { h: own, what: 'its agent', mine: isPick(agent) },
       ...this.engine.backupsFor('task', space, set, level).flatMap((p) => (p.to ? [{ h: backupHarness(p.to, own), what: 'a backup', mine: false }] : [])),
-      { h: rev, what: 'its reviewer', mine: true },
+      { h: rev, what: 'its reviewer', mine: isPick(reviewer) },
       ...this.settings.reviewerBackups(space, set, level).map((b) => ({ h: backupHarness(b, rev), what: 'a reviewer backup', mine: false })),
     ]
     const ok: string[] = []
     const warnings: string[] = []
-    for (const n of named) {
+    for (const n of chain) {
       const k = this.engine.keptBy(space, n.h, level)
       if (!k) continue
-      if (coordinator)
+      // a coordinator's own picks (--agent, --model, --reviewer, --set agent or reviewer) are refused; a backup that Settings
+      // or its --set names is skipped when its turn comes, and says so (the rule), and is not a refusal
+      if (coordinator && n.mine)
         throw new Error(
           `Not added: ${k.label} is kept for ${keptLevelWords(k.level)} (models.minPriority), and this task is ${level}: ${n.what} can't be it. Name another model, or have the human give the task the priority it needs.`,
         )

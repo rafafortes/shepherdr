@@ -16,6 +16,7 @@ import { providerOfKey } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
 import { firstInLine, isPriorityLevel, NOT_A_PRIORITY, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
+import { MIN_PRIORITY_KEY } from '../../shared/kept-models.ts'
 import {
   type Action,
   type ActivityAnswer,
@@ -1067,8 +1068,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         ...(why === 'blocked' && c && 'wait' in c
           ? {
               blockedBy: {
-                zero: c.wait.some((b) => !b.unavailable),
+                zero: c.wait.some((b) => !b.unavailable && !b.kept),
                 unavailable: c.wait.some((b) => b.unavailable),
+                kept: c.wait.some((b) => b.kept),
                 ...(c.wait.some((b) => b.noModels) && c.wait.every((b) => !b.unavailable || b.noModels) ? { noModels: true as const } : {}),
               },
             }
@@ -2468,7 +2470,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.dropViews()
     if (key === 'tasks.archiveAfter') this.engine.autoArchive()
     // a limit that changed may free a held task (or hold one): the held ones are looked at again
-    if (key.startsWith('machine.') || key.startsWith('quota.') || key === 'models.maxAtOnce' || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
+    if (key.startsWith('machine.') || key.startsWith('quota.') || key === 'models.maxAtOnce' || key === MIN_PRIORITY_KEY || key === 'space.maxTasks' || SCOPE_KEYS.includes(key)) this.engine.release()
     // an agent's CLI, model or effort (a priority's task primary too: task.high.model…): the restart hint of the chats open
     // now, and the way back re-reads what Settings name
     const level = levelKeyOf(key)
@@ -2840,7 +2842,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       if (space === undefined || returnMode(this.settings.get('backup.watchReturn', space)) !== 'go back' || !this.idleForBack(`${t.id}/Agent`)) continue
       // a task of a priority with a chain of its own goes back to that chain's primary
       const primary = t.agent ?? this.settings.harness('task', space, this.chainLevelOf(t))
-      const c = this.engine.decide(space, this.engine.chainOptions([{ h: primary }]), t.id, extra, undefined, 'strict')
+      // the way back to the primary obeys models.minPriority at the task's level, unless the human chose that primary (keptOk)
+      const c = this.engine.decide(space, this.engine.chainOptions([{ h: primary, ...this.engine.allowed(t, primary) }]), t.id, extra, undefined, 'strict', this.engine.levelOf(t))
       if ('wait' in c) continue
       extra.push({ key: keyOf(primary.kind, primary.model), space, role: 'task', id: t.id })
       try {
@@ -4032,7 +4035,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         // space does, and the runs this pass started count against it
         const space = this.places.space(t.project)?.name ?? ''
         // the primary's own outage is the one this pass is taking back: its answer is in, so only the caps count here
-        const to = this.engine.decide(space, [{ harness: primary, key: keyOf(primary.kind, primary.model) }], t.id, extraRuns, undefined, 'strict', this.engine.levelOf(t))
+        const to = this.engine.decide(
+          space,
+          [{ harness: primary, key: keyOf(primary.kind, primary.model), ...this.engine.allowed(t, primary) }],
+          t.id,
+          extraRuns,
+          undefined,
+          'strict',
+          this.engine.levelOf(t),
+        )
         if ('wait' in to) {
           // a blocked primary (0 allowed) takes nothing back, and it is not a cap that a start waits on (startsWait)
           for (const b of to.wait) if (b.why === 'full') cappedModels.add(b.name)

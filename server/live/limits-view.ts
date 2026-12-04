@@ -75,7 +75,7 @@ export interface HeldFact {
   quota?: { name: string; words: string }
   /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both; `noModels`: every
    *  one that is unavailable is on a CLI that offers no model (its list is none) */
-  blockedBy?: { zero: boolean; unavailable: boolean; noModels?: boolean }
+  blockedBy?: { zero: boolean; unavailable: boolean; noModels?: boolean; kept?: boolean }
 }
 
 /** what the Limits & usage tab is read from. The tasks that wait are not here: the Queue tab reads them (QueueInput), so each
@@ -239,6 +239,8 @@ export function waitingOf(input: QueueInput): WaitingNow {
     const by = of('blocked').map((h) => h.blockedBy)
     const gone = by.some((b) => b?.unavailable)
     const zero = by.some((b) => !b || b.zero)
+    // a model kept for a higher priority is blocked for the task alone (models.minPriority): its own words, never 0 allowed
+    const kept = by.some((b) => b?.kept)
     groups.push({
       id: 'blocked',
       title: gone
@@ -247,7 +249,11 @@ export function waitingOf(input: QueueInput): WaitingNow {
           : by.every((b) => !b?.unavailable || b.noModels)
             ? 'Every model on a CLI that offers no model'
             : 'Every model not on the available list'
-        : 'Every model blocked (0 allowed)',
+        : kept
+          ? zero
+            ? 'Every model blocked or kept for a higher priority'
+            : 'Every model kept for a higher priority'
+          : 'Every model blocked (0 allowed)',
       tasks: of('blocked').map(task),
     })
   }
