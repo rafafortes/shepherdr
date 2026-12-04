@@ -591,12 +591,15 @@ describe.skipIf(!browser)('restarting an agent', () => {
 // stays open with the warning the server sends back, until Done closes it.
 describe.skipIf(!browser)('Start with… on a model kept for a priority', () => {
   test('the server answers with a warning: the sheet stays open to say so, and Done closes it', async () => {
+    const b = browser
+    const srv = server
+    if (!b || !srv) throw new Error('no browser or server')
     const warning = 'Claude Code · Haiku 5.5 is kept for high priority and above: this task runs on it anyway, as you chose.'
     const act = world.act
     world.act = async (a) => (a.type === 'start-with' ? { ok: true, warning } : act(a))
-    const page = await browser?.newPage({ viewport: { width: 1440, height: 900 } })
+    const page = await b.newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      await page.goto(`http://127.0.0.1:${server?.port}/?place=${encodeURIComponent('p:vm-str:herdr-projects')}`)
+      await page.goto(`http://127.0.0.1:${srv.port}/?place=${encodeURIComponent('p:vm-str:herdr-projects')}`)
       const row = page.locator('section[aria-label="Tasks"] li', { hasText: 'HP-203' })
       await row.hover()
       await row.getByRole('button', { name: 'More for this task' }).click()
@@ -610,7 +613,7 @@ describe.skipIf(!browser)('Start with… on a model kept for a priority', () => 
       await later.waitFor({ state: 'detached' })
     } finally {
       world.act = act
-      await page?.close()
+      await page.close()
     }
   }, 30_000)
 })
