@@ -87,7 +87,11 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
         if (el) el.scrollTop = 0
       })
       // the run grows: the fresh line appears below what is held — well past the lines already on screen
-      await until(() => log.textContent().then((t) => t ?? ''), (t) => t.includes('line 13'), 15_000)
+      await until(
+        () => log.textContent().then((t) => t ?? ''),
+        (t) => t.includes('line 13'),
+        15_000,
+      )
     } finally {
       world.gateLog = original
       await page.close()
