@@ -215,6 +215,19 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
     expect(never.length).toBeGreaterThan(0)
     expect(never[0]).toMatchObject({ level: 'risk', words: expect.stringContaining('can never start: every model is blocked.') })
     expect(never.find((w) => w.id.startsWith('blocked:~:task'))).toMatchObject({ go: { row: 'cap', slot: expect.any(String) } })
+    // a different entry holds each of its models here (spark and openai): one write cannot lift them both, so there is no Unblock
+    expect(never.find((w) => w.id.startsWith('blocked:~:task'))?.unblock).toBeUndefined()
+    // one 0 holding every one of its models: the warning carries its Unblock, at the level that entry is set at
+    const oneHolds = settings({ machine: { 'models.maxAtOnce': 'spark=0', 'task.agent': 'pi', 'task.model': SPARK, 'task.fallback': 'off' } })
+    const warnOne = warn(modelsSummary(input(oneHolds, ledger('blk-role-one'))), 'blocked:')
+    expect(warnOne.find((w) => w.id.startsWith('blocked:~:task'))?.unblock).toMatchObject({
+      blocked: 'pi · spark = 0, set at this machine',
+      key: `pi.${SPARK}`,
+      scope: 'machine',
+      at: 'this machine',
+      broader: true,
+      caps: { machine: 'pi.spark=0' },
+    })
   })
 
   test('a role with one model left free is not a risk: only a role every model of which is blocked is', () => {
