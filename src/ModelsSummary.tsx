@@ -26,7 +26,7 @@ import type {
 import { useClock } from './clock.ts'
 import { openPage, setModelsTab } from './settings-parts.tsx'
 import { hideWarning, shownWarnings, useHidden } from './summary-warnings.ts'
-import { ageWords, shareOf, tokens, windowWords } from '../shared/quota-words.ts'
+import { ageWords, refillMoment, shareOf, tokens, windowLive, windowWords } from '../shared/quota-words.ts'
 import { harnessGroups, inHarness } from '../shared/harness.ts'
 import { fullyOff, leftOut, shownModels } from '../shared/off-list.ts'
 import { CapCell, type CapsText } from './CapCell.tsx'
@@ -462,6 +462,8 @@ function RunOutWords({ runs }: { runs: ReturnType<typeof runWords> }) {
 function WindowLine({ w, estimate, marks }: { w: QuotaWindow; estimate: boolean; marks?: LimitSwitch['marks'] }) {
   const share = shareOf(w)
   const main = windowWords(w)
+  // a real refill moment: a placeholder one (0, a window that has not started) is no moment, so no refill is said
+  const refillAt = refillMoment(w.resetAt)
   // the quota switch points to mark on the bar: this machine's and each space's own, said where they are read
   const points = (marks ?? []).filter((m) => m.at <= 100)
   const pointWords = points.map((m) => `switch point ${m.at}% (${m.where})`).join(', ')
@@ -488,8 +490,8 @@ function WindowLine({ w, estimate, marks }: { w: QuotaWindow; estimate: boolean;
           ))}
         </span>
       ) : null}
-      {w.resetAt !== undefined ? (
-        <span className="text-[0.75rem] text-fg3">refills {when(w.resetAt)}</span>
+      {refillAt !== undefined ? (
+        <span className="text-[0.75rem] text-fg3">refills {when(refillAt)}</span>
       ) : estimate ? (
         <span className="text-[0.75rem] text-fg3">rolling: drains as calls leave the window</span>
       ) : null}
@@ -508,7 +510,8 @@ function WindowLine({ w, estimate, marks }: { w: QuotaWindow; estimate: boolean;
 export function QuotaView({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead; now: number; sw?: LimitSwitch }) {
   const off = read !== undefined && !read.on
   if (!quota && !read?.failed && !read?.hint) return <span className="text-fg3">{off ? 'Off' : '—'}</span>
-  const windows = (quota?.windows ?? []).filter((w) => w.resetAt === undefined || w.resetAt > now)
+  // a window that refilled since its figure was read says nothing of now; one that has not started (no refill moment) does
+  const windows = (quota?.windows ?? []).filter((w) => windowLive(w, now))
   const source = quota ? (quota.estimate ? quota.source : `${quota.source}, read ${ageWords(quota.at, now)}`) : ''
   return (
     <div className="flex min-w-44 flex-col gap-2">

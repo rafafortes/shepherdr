@@ -1,12 +1,13 @@
 // Settings → Models → Quotas, on the screen: the quota switches and the warning share sit on the Limits & usage tab above its
 // providers' table, not as a page of their own; a switch writes its setting (Everywhere); the Quota column of the Summary
 // tab and the Usage column of the Limits & usage tab show each provider's windows with a bar, its source and age, a failed
-// read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none.
+// read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none. A window that has not
+// started (Command Code answers a refill moment of 0) stays, 0 of its cap and with no refill time.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, openQuotaSettings, settled } from './layout.ts'
 
-const { browser, url } = await layout()
+const { browser, world, url } = await layout()
 
 /** the Models page on a desktop, opened from Settings, at a tab */
 async function openModels(page: Page, tab: 'Limits & usage' | 'Summary' = 'Limits & usage', quotas = tab === 'Limits & usage') {
@@ -106,6 +107,34 @@ describe.skipIf(!browser)('the Quota column of the Summary on a desktop', () => 
       expect(await table.getByText("estimate from Shepherdr's ledger").count()).toBe(2)
       expect(await table.getByText(/^ran out at ~\d+k? tokens/).count()).toBeGreaterThan(0)
     } finally {
+      await page.close()
+    }
+  })
+
+  test('an idle window stays: 0 of 14 on the 5 h window and 0 of 35 on the week, and neither says when it refills', async () => {
+    // biome-ignore lint/style/noNonNullAssertion: the file's tests are skipped where there is no browser
+    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      // what a key's read leaves for an account that has not used its windows yet: the API's refill moment of 0
+      world.usage.setQuota('pi.commandcode', {
+        windows: [
+          { name: '5 h', used: 0, cap: 14, usedPct: 0, resetAt: 0 },
+          { name: 'Week', used: 0, cap: 35, usedPct: 0, resetAt: 0 },
+          { name: 'Credits', left: 70 },
+        ],
+        source: "from Command Code's API",
+        at: Date.now() - 2 * 60_000,
+      })
+      const table = await summaryTable(page)
+      // both windows are there, 0% used, and no refill moment of 1970 is said: a window that has not started has no refill time
+      expect(await table.getByRole('img', { name: '5 h: 0% used' }).count()).toBe(1)
+      expect(await table.getByRole('img', { name: 'Week: 0% used' }).count()).toBe(1)
+      const cc = table.getByRole('row', { name: /Command Code/ })
+      expect(await cc.getByText(/^refills /).count()).toBe(0)
+      expect(await cc.getByText('70 left').count()).toBe(1)
+      expect(await cc.getByText("from Command Code's API, read 2 min ago").count()).toBe(1)
+    } finally {
+      world.usage.setQuota('pi.commandcode', undefined)
       await page.close()
     }
   })

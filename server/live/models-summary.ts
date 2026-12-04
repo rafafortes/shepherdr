@@ -9,7 +9,7 @@
 import { harnessGroups, inHarness } from '../../shared/harness.ts'
 import { keptFor, keptLevelWords } from '../../shared/kept-models.ts'
 import { type MaxEntry, NO_MODELS, parseMaxAtOnce, UNAVAILABLE } from '../../shared/model-caps.ts'
-import { shareOf } from '../../shared/quota-words.ts'
+import { refillMoment, shareOf, windowLive } from '../../shared/quota-words.ts'
 import type { QuotaHold, SwitchLast } from './quota-switch.ts'
 import type {
   MatrixRole,
@@ -699,11 +699,12 @@ export function blockingEntry(f: SummaryInput, spaceKey: string, key: string): M
 /** what is left of a window in words: its share used against 100 (an estimate past its learned limit is over it) */
 export const leftWords = (share: number) => (share > 100 ? 'over its limit' : share === 100 ? 'at its limit' : `${Math.round(100 - share)}% left`)
 
-/** the windows that are at or over the warning share and not refilled by `now`: a window that refilled says nothing of now */
+/** the windows that are at or over the warning share and not refilled by `now`: a window that refilled says nothing of now,
+ *  and one that has not started yet (no refill moment) says it has nothing used */
 export function overWindows(q: QuotaFigure, at: number, now: number): { w: QuotaWindow; share: number }[] {
   return q.windows.flatMap((w) => {
     const share = shareOf(w)
-    return share !== undefined && share >= at && (w.resetAt === undefined || w.resetAt > now) ? [{ w, share }] : []
+    return share !== undefined && share >= at && windowLive(w, now) ? [{ w, share }] : []
   })
 }
 
@@ -767,7 +768,12 @@ function quotaWarningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider
     const ordered = harnessGroups(group).flatMap((g) => g.list)
     const providers = ordered.map((r) => r.provider)
     const name = ordered.length > 1 ? `${ordered[0]!.name} (${andWords(ordered.map((r) => r.harnessName))})` : ordered[0]!.name
-    const words = over.map(({ w, share }) => `${w.name} is at ${Math.round(share)}%: ${leftWords(share)}${w.resetAt !== undefined ? `, refills ${clock(w.resetAt)}` : ''}`).join('; ')
+    const words = over
+      .map(({ w, share }) => {
+        const moment = refillMoment(w.resetAt)
+        return `${w.name} is at ${Math.round(share)}%: ${leftWords(share)}${moment !== undefined ? `, refills ${clock(moment)}` : ''}`
+      })
+      .join('; ')
     // the cells that use it most: the configured slots of these providers, counted by role and space, the top two
     const cells = new Map<string, { role: MatrixRole; spaceKey: string; space: string; n: number }>()
     for (const c of conf.filter((x) => providers.includes(providerOf(x.key)))) {

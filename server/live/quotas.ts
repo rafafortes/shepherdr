@@ -6,6 +6,7 @@
 // under the share.
 
 import type { QuotaFigure, QuotaRead } from '../../shared/types.ts'
+import { refillMoment } from '../../shared/quota-words.ts'
 import { clock, leftWords, providerWords, type QuotaInput, shareOf } from './models-summary.ts'
 import type { Reading } from './plan-limits.ts'
 import { OPENCODE, OPENCODE_ROWS, opencodeEstimate } from './quota-estimate.ts'
@@ -203,15 +204,17 @@ export class Quotas {
       if (pct === undefined) continue
       const key = `${provider}|${w.name}`
       const armed = this.d.usage.alerted(key)
-      const refilled = w.resetAt !== undefined && w.resetAt <= now
+      // a placeholder moment (0, a window that has not started) is no refill moment: the window did not refill
+      const moment = refillMoment(w.resetAt)
+      const refilled = moment !== undefined && moment <= now
       if (pct < at || refilled) {
         if (armed !== undefined) this.d.usage.setAlerted(key, undefined)
         continue
       }
-      if (armed === (w.resetAt ?? 0)) continue
-      if (armed !== undefined && w.resetAt === undefined) continue
-      this.d.usage.setAlerted(key, w.resetAt ?? 0)
-      const refill = w.resetAt !== undefined ? `it refills ${clock(w.resetAt)}` : f.estimate ? 'it drains as its calls leave the window' : 'it has no refill time'
+      if (armed === (moment ?? 0)) continue
+      if (armed !== undefined && moment === undefined) continue
+      this.d.usage.setAlerted(key, moment ?? 0)
+      const refill = moment !== undefined ? `it refills ${clock(moment)}` : f.estimate ? 'it drains as its calls leave the window' : 'it has no refill time'
       this.d.alert(provider, w.name, `${providerWords(provider)} is at ${Math.round(pct)}%`, `${w.name} window: ${leftWords(pct)}, and ${refill}.`)
     }
   }

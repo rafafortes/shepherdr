@@ -9,8 +9,8 @@
 //     two missed reads plus one slow one (25 minutes) says nothing of now. OpenCode Go's estimate is built from the ledger at
 //     each look, so it is never stale, and it counts: it is called an estimate wherever it is said.
 // A window that has refilled since its read says nothing of now either.
-import { shareOf } from '../../shared/quota-words.ts'
-import type { QuotaFigure, QuotaRead, QuotaWindow } from '../../shared/types.ts'
+import { shareOf, windowLive } from '../../shared/quota-words.ts'
+import type { QuotaFigure, QuotaRead } from '../../shared/types.ts'
 
 /** how often a read runs by itself (quotas.ts EVERY), and how old a read figure may be and still decide a start: two missed
  *  reads and a slow one */
@@ -51,20 +51,17 @@ export function usableFigure(figure: QuotaFigure | undefined, read: QuotaRead | 
   return figure
 }
 
-/** a window that still says something of now: not refilled since it was read */
-const live = (w: QuotaWindow, now: number) => w.resetAt === undefined || w.resetAt > now
-
 /** the hold a figure puts on its provider at a threshold: the window at the highest share among those at or past it and not
  *  refilled, and the moment the last of them refills (none when one has no refill time: it ends when a fresher reading is
  *  below the threshold). None when no window is at or past it */
 export function holdOf(provider: string, figure: QuotaFigure, at: number, now: number): QuotaHold | undefined {
   const over = figure.windows.flatMap((w) => {
     const share = shareOf(w)
-    return share !== undefined && share >= at && live(w, now) ? [{ w, share }] : []
+    return share !== undefined && share >= at && windowLive(w, now) ? [{ w, share }] : []
   })
   if (!over.length) return undefined
   const top = over.reduce((a, b) => (b.share > a.share ? b : a))
-  const resets = over.map((x) => x.w.resetAt)
-  const resetAt = resets.every((r) => r !== undefined) ? Math.max(...(resets as number[])) : undefined
+  const resets = over.map((x) => x.w.resetAt).filter((r): r is number => r !== undefined)
+  const resetAt = resets.length === over.length ? Math.max(...resets) : undefined
   return { provider, window: top.w.name, share: top.share, at, ...(resetAt !== undefined ? { resetAt } : {}), ...(figure.estimate ? { estimate: true as const } : {}) }
 }
