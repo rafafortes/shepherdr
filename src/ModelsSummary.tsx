@@ -30,6 +30,7 @@ import { ageWords, refillMoment, shareOf, tokens, windowLive, windowWords } from
 import { harnessGroups, inHarness } from '../shared/harness.ts'
 import { fullyOff, leftOut, shownModels } from '../shared/off-list.ts'
 import { CapCell, type CapsText } from './CapCell.tsx'
+import { UnblockMark } from './Unblock.tsx'
 import LeftOut from './LeftOut.tsx'
 import { Ghost, Small } from './ui.tsx'
 
@@ -107,7 +108,7 @@ function Shares({ row }: { row: SummaryProvider }) {
 }
 
 /** the warnings still shown, each with its fix and its button (a Change into the cell, or a Hide for this session) */
-function Warnings({ list, go }: { list: SummaryWarning[]; go: (row: string, slot: string) => void }) {
+function Warnings({ list, go, onSaved }: { list: SummaryWarning[]; go: (row: string, slot: string) => void; onSaved?: () => void }) {
   const shown = shownWarnings(list, useHidden())
   if (!shown.length) return null
   return (
@@ -122,6 +123,7 @@ function Warnings({ list, go }: { list: SummaryWarning[]; go: (row: string, slot
               {w.fix ? <Small className="text-pretty">{w.fix}</Small> : null}
             </div>
             <div className="flex items-center gap-1.5">
+              {w.unblock ? <UnblockMark info={w.unblock} caps={w.unblock.caps} phone={false} words="Unblock" onSaved={onSaved} /> : null}
               {w.go ? (
                 <Ghost onClick={() => go(w.go!.row, w.go!.slot)} className="text-accent">
                   Change…
@@ -146,12 +148,15 @@ export default function ModelsSummary({
   go,
   capOpen,
   onCapOpen,
+  onSaved,
 }: {
   s: Summary
   phone: boolean
   go: (row: string, slot: string) => void
   capOpen: string | null
   onCapOpen: (id: string | null) => void
+  /** a warning's Unblock wrote a cap: the summary is read again, not only at the next snapshot */
+  onSaved?: () => void
 }) {
   const caps: CapsText = s.caps
   const cap = { caps, open: capOpen, onOpen: onCapOpen }
@@ -168,7 +173,7 @@ export default function ModelsSummary({
           View ranking
         </Ghost>
       </div>
-      <Warnings list={s.warnings} go={go} />
+      <Warnings list={s.warnings} go={go} onSaved={onSaved} />
       {s.spaces?.length ? <SpaceUsage spaces={s.spaces} /> : null}
       {s.backfilled === undefined ? <Small className="text-pretty">Reading the logs once from their start: the numbers grow until it is done.</Small> : null}
       {s.providers.length ? (

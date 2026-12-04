@@ -200,13 +200,20 @@ describe("the matrix's chains: each role's steps that are on, as a row reads the
     const m = matrix(s)
     // Backup 1 is Codex by default, Backup 2 is on, Backups 3 to 5 are off and are not steps
     expect(chainsOf(m, 'all').steps).toEqual([
-      { slot: 'task.0', cli: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high', set: { cli: true, model: true, effort: true } },
-      { slot: 'task.1', cli: 'Codex', model: '', effort: '', set: { cli: false, model: false, effort: false } },
-      { slot: 'task.2', cli: 'pi', model: '', effort: '', set: { cli: true, model: false, effort: false } },
+      { slot: 'task.0', cli: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'high', key: 'pi.opencode-go/deepseek-v4.1-flash', set: { cli: true, model: true, effort: true } },
+      { slot: 'task.1', cli: 'Codex', model: '', effort: '', key: 'codex/unknown', set: { cli: false, model: false, effort: false } },
+      { slot: 'task.2', cli: 'pi', model: '', effort: '', key: 'pi/unknown', set: { cli: true, model: false, effort: false } },
     ])
     // gtm sets only an effort of its own: the other keys are Everywhere's, and the chain says where they come from
     const gtm = chainsOf(m, `p:${HOST}:gtm`)
-    expect(gtm.steps[0]).toEqual({ slot: 'task.0', cli: 'pi', model: 'opencode-go/deepseek-v4.1-flash', effort: 'low', set: { cli: false, model: false, effort: true } })
+    expect(gtm.steps[0]).toEqual({
+      slot: 'task.0',
+      cli: 'pi',
+      model: 'opencode-go/deepseek-v4.1-flash',
+      effort: 'low',
+      key: 'pi.opencode-go/deepseek-v4.1-flash',
+      set: { cli: false, model: false, effort: true },
+    })
     expect(gtm.from).toBe('all')
     // Everywhere sets all it has, but not Backup 1 (Codex, by default): its keys come from the default
     expect(chainsOf(m, 'all').from).toBe('default')
@@ -244,12 +251,19 @@ describe("the matrix's chains: each role's steps that are on, as a row reads the
       })
       const m = modelsMatrix(s, { host: HOST, name: 'box' }, SPACES, { out: (key) => (key === 'codex/gpt-6-luna' ? { until: 'Today 17:00' } : undefined) })
       const marks = chainsOf(m, 'all').steps.map((x) => x.mark)
-      // Opus is off the list, Sonnet is on it, gpt-6-sol is at 0, gpt-6-luna's provider is out until 17:00
-      expect(marks).toEqual([{ why: 'unavailable' }, undefined, { why: 'blocked' }, { why: 'out', until: 'Today 17:00' }])
+      // Opus is off the list, Sonnet is on it, gpt-6-sol is at 0, gpt-6-luna's provider is out until 17:00. A block names the
+      // entry that does it and the level it is set at: Everywhere reads this machine's caps (set there), and the model has
+      // an entry of its own there, so nothing broader blocks it
+      expect(marks).toEqual([
+        { why: 'unavailable' },
+        undefined,
+        { why: 'blocked', blocked: { pattern: 'codex/gpt-6-sol', level: 'this machine', scope: 'machine' } },
+        { why: 'out', until: 'Today 17:00' },
+      ])
       // the same read of a space: its own sub-limit at 0 blocks there only
       const t = fresh({ everywhere: { 'task.agent': 'Codex', 'task.model': 'gpt-6-sol', 'task.fallback': 'off' }, spaces: { gtm: { 'models.maxAtOnce': 'codex/gpt-6-sol=0' } } })
       const n = matrix(t)
-      expect(chainsOf(n, `p:${HOST}:gtm`).steps[0]?.mark).toEqual({ why: 'blocked' })
+      expect(chainsOf(n, `p:${HOST}:gtm`).steps[0]?.mark).toEqual({ why: 'blocked', blocked: { pattern: 'codex/gpt-6-sol', level: 'gtm', scope: 'space', space: 'gtm' } })
       expect(chainsOf(n, `p:${HOST}:docs`).steps[0]?.mark).toBeUndefined()
       expect(chainsOf(n, 'all').steps[0]?.mark).toBeUndefined()
     } finally {

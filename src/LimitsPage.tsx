@@ -22,6 +22,7 @@ import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Anchored, OnTop } from './anchored.tsx'
 import { CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
+import { UnblockMark } from './Unblock.tsx'
 import { LimitChoice, limitValue, limitWords } from './LimitChoice.tsx'
 import { Pop } from './cell-pop.tsx'
 import { Editor, Refused } from './settings-parts.tsx'
@@ -364,6 +365,7 @@ function SpaceCapCell({
         {words}
       </button>
       {open ? phone ? <div className="pt-1">{editor}</div> : <Pop onClose={() => onOpen(null)}>{editor}</Pop> : null}
+      {mine?.block ? <UnblockMark info={mine.block} caps={caps} phone={phone} onSaved={onSaved} words="Unblock" /> : null}
     </span>
   )
 }

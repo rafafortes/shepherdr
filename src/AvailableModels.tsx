@@ -14,6 +14,7 @@ import { act, useSnap } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
 import { openPage, Refused } from './settings-parts.tsx'
 import { DownIcon, Ghost, NextIcon, Primary, Small, ic } from './ui.tsx'
+import { UnblockMark } from './Unblock.tsx'
 
 type Result = { ok?: boolean; error?: string; move?: AvailableMove }
 const failed = (e: Error): Result => ({ ok: false, error: e.message })
@@ -41,6 +42,9 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
   const [shown, setShown] = useState<Record<string, Set<string>>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [move, setMove] = useState(false)
+  // a model's Unblock wrote a cap: the lists are read again now, not only at the next snapshot
+  const [reads, setReads] = useState(0)
+  const again = () => setReads((n) => n + 1)
   const [note, setNote] = useState('')
   const writing = useRef(0)
   // every change of Settings is a new snapshot: the lists are read again
@@ -57,7 +61,7 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
     return () => {
       live = false
     }
-  }, [snap])
+  }, [snap, reads])
   if (!data) return null
   const toggleOpen = (kind: string) => setOpen((o) => (o.includes(kind) ? o.filter((k) => k !== kind) : [...o, kind]))
   const tickedOf = (c: AvailableCli): Set<string> => shown[c.kind] ?? new Set(c.models.filter((m) => m.available).map((m) => m.id))
@@ -117,6 +121,7 @@ export default function AvailableModels({ phone }: { phone: boolean }) {
               onQuery={(q) => setQuery((x) => ({ ...x, [c.kind]: q }))}
               error={errors[c.kind] ?? ''}
               page={() => openPage(patternsPage(c), data.place)}
+              onUnblocked={again}
             />
           </li>
         ))}
@@ -148,6 +153,7 @@ function CliBlock({
   onQuery,
   error,
   page,
+  onUnblocked,
 }: {
   c: AvailableCli
   phone: boolean
@@ -161,6 +167,8 @@ function CliBlock({
   onQuery: (q: string) => void
   error: string
   page: () => void
+  /** a model's Unblock wrote a cap: the lists are read again */
+  onUnblocked: () => void
 }) {
   const words = query.trim().toLowerCase()
   const match = (m: AvailableModel) => !words || `${m.label} ${m.id}`.toLowerCase().includes(words)
@@ -230,6 +238,7 @@ function CliBlock({
                     set={set}
                     flip={flip}
                     phone={phone}
+                    onUnblocked={onUnblocked}
                   />
                 ))
               ) : (
@@ -291,6 +300,7 @@ function Group({
   set,
   flip,
   phone,
+  onUnblocked,
 }: {
   name: string
   provider?: string
@@ -300,6 +310,8 @@ function Group({
   set: (list: AvailableModel[], on: boolean) => void
   flip: (m: AvailableModel) => void
   phone: boolean
+  /** a model's Unblock wrote a cap: the list is read again, as after any setting */
+  onUnblocked: () => void
 }) {
   const on = total.filter((m) => ticked.has(m.id)).length
   return (
@@ -340,6 +352,13 @@ function Group({
                 ) : null}
               </span>
             </label>
+            {/* a model a 0 in the caps blocks: said here, where its list is, and unblocked from here */}
+            {m.block ? (
+              <div data-blocked-row={m.block.key} className="flex flex-wrap items-center gap-x-2 pb-1.5 pl-7">
+                <Small className="text-pretty">{m.block.blocked}.</Small>
+                <UnblockMark info={m.block} caps={m.block.caps} phone={phone} onSaved={onUnblocked} words="Unblock" />
+              </div>
+            ) : null}
           </li>
         ))}
       </ul>

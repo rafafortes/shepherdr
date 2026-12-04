@@ -6,6 +6,9 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { home } from '../server/store.ts'
 import {
+  blockIn,
+  blockInLevel,
+  blockedMark,
   capFor,
   fitToProviders,
   formatMaxAtOnce,
@@ -17,6 +20,7 @@ import {
   parseMaxAtOnce,
   providerOfKey,
   toHarnessPatterns,
+  unblockInfo,
   withEntry,
 } from '../shared/model-caps.ts'
 import { fitCaps, Settings } from '../server/live/settings.ts'
@@ -485,5 +489,81 @@ describe('an old provider name set while a CLI lists its models', () => {
     expect(capFor([{ pattern: 'pi.spark', max: 4 }], Q)).toEqual({ pattern: 'pi.spark', max: 4 })
     expect(capFor([{ pattern: 'opencode.opencode-go', max: 0 }], 'opencode.opencode-go/deepseek-v4.1-flash')).toEqual({ pattern: 'opencode.opencode-go', max: 0 })
     expect(capFor([{ pattern: 'pi.spark', max: 4 }], 'spark/qwen')).toBeUndefined()
+  })
+})
+
+describe('the entry that blocks a model, and what Unblock writes', () => {
+  const KEY = 'claude/claude-haiku-5-5'
+  const OPUS = 'claude/claude-opus-5-5'
+
+  test('a model’s own entry holds its provider’s: at 0 it blocks it, above 0 it lifts a 0 of the broader entry at that level', () => {
+    // nothing blocks it
+    expect(blockInLevel([], KEY)).toBeUndefined()
+    expect(blockInLevel([{ pattern: 'claude', max: 2 }], KEY)).toBeUndefined()
+    // its provider's 0 blocks it
+    expect(blockInLevel([{ pattern: 'claude', max: 0 }], KEY)).toEqual({ pattern: 'claude', max: 0 })
+    // its own 0 blocks it, and is the entry named
+    expect(
+      blockInLevel(
+        [
+          { pattern: 'claude', max: 0 },
+          { pattern: KEY, max: 0 },
+        ],
+        KEY,
+      ),
+    ).toEqual({ pattern: KEY, max: 0 })
+    // its own number lifts the provider's 0 (what Unblock writes from a broader block)
+    expect(
+      blockInLevel(
+        [
+          { pattern: 'claude', max: 0 },
+          { pattern: KEY, max: 1 },
+        ],
+        KEY,
+      ),
+    ).toBeUndefined()
+  })
+
+  test('the machine’s entries are read before a space’s: a space never lifts a 0 set at the machine', () => {
+    expect(blockIn([{ pattern: 'claude', max: 0 }], [{ pattern: KEY, max: 2 }], KEY)).toEqual({ entry: { pattern: 'claude', max: 0 }, scope: 'machine' })
+    expect(blockIn([], [{ pattern: 'claude', max: 0 }], KEY)).toEqual({ entry: { pattern: 'claude', max: 0 }, scope: 'space' })
+    expect(blockIn([{ pattern: 'codex', max: 0 }], [], KEY)).toBeUndefined()
+  })
+
+  test('the mark says the entry and its level, and whether a broader one does it (so its own entry would lift it)', () => {
+    const machine = [{ pattern: 'claude', max: 0 }]
+    expect(blockedMark({ pattern: 'claude', max: 0 }, { scope: 'machine', at: 'this machine' }, KEY, machine)).toEqual({
+      pattern: 'claude',
+      level: 'this machine',
+      scope: 'machine',
+      own: true,
+    })
+    // its own 0: nothing broader is in the way, and the mark does not offer its own entry
+    expect(blockedMark({ pattern: KEY, max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
+      pattern: KEY,
+      level: 'gtm',
+      scope: 'space',
+      space: 'gtm',
+    })
+  })
+
+  test('an Unblock writes the key the screen shows at the level the block is set at, and a broader block says so', () => {
+    expect(unblockInfo({ pattern: KEY, max: 0 }, { scope: 'machine', at: 'this machine' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
+      blocked: 'claude/claude-haiku-5-5 = 0, set at this machine',
+      key: KEY,
+      scope: 'machine',
+      at: 'this machine',
+    })
+    expect(unblockInfo({ pattern: 'claude', max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: 'claude', max: 0 }])).toEqual({
+      blocked: 'claude = 0, set at gtm',
+      key: KEY,
+      scope: 'space',
+      at: 'gtm',
+      space: 'gtm',
+      broader: true,
+    })
+    // the write is the cap editors' own: the model's entry beside the broader 0, every other entry kept
+    expect(withEntry('claude=0, pi.spark=3', KEY, 1)).toBe('claude=0, pi.spark=3, claude/claude-haiku-5-5=1')
+    void OPUS
   })
 })

@@ -3,7 +3,7 @@
 // used. The same decision the engine makes for a start (choose.ts), with the chat's own run left out, so a model the sheet
 // says has room is one a start there takes. Pure: the live source and the demo hand it what runs now, the limits and the
 // quota figures.
-import type { QuotaFigure, RestartCli, RestartRoom } from '../../shared/types.ts'
+import type { QuotaFigure, RestartCli, RestartRoom, UnblockInfo } from '../../shared/types.ts'
 import { providerOfKey, type MaxEntry } from '../../shared/model-caps.ts'
 import { patternWords } from '../../shared/harness.ts'
 import { shareOf } from '../../shared/quota-words.ts'
@@ -30,6 +30,9 @@ export interface RoomInput {
   alertAt?: number
   /** a space the way it shows */
   shown?: (space: string) => string
+  /** what a blocked model's Unblock writes: the caps entry at 0 that holds it and the level it is set at, from its key (the
+   *  sheet's caller reads it, with the summary's caps texts) */
+  unblockAt?: (key: string) => UnblockInfo | undefined
 }
 
 /** what runs under an entry or on a provider, in words: the tasks by id, then the other roles by count
@@ -86,12 +89,15 @@ function roomIn(key: string, i: RoomInput): RestartRoom {
   if ('wait' in c) {
     const b = c.wait[0]!
     const now = b.cap && b.why === 'full' ? runsWords(on(b.name, b.cap.scope)) : ''
+    // the caps entry at 0 that holds this key, and the level it is set at: what the sheet's own Unblock writes
+    const blockedCap = b.why === 'blocked' && !b.unavailable && !b.kept ? b.cap : undefined
+    const unblock = blockedCap && (blockedCap.scope === 'machine' || (blockedCap.scope === 'space' && blockedCap.space === i.space)) ? i.unblockAt?.(key) : undefined
     // short enough for a row: a time today needs no day, and its quota is in its line below (what holds it is said)
     const short =
       b.why === 'out' ? `Out${b.until ? ` until ${b.until.replace(/^Today /, '')}` : ''}` : b.unavailable ? 'Not available' : b.why === 'blocked' ? 'Blocked' : `Full ${b.cap!.count} of ${b.cap!.max}`
     // coverage-exempt: the sheet asks about one key with no quota hold, so a wait here is never a quota one
     const state = b.why === 'quota' ? ('full' as const) : b.why
-    return { state, short, ...warn, words: `${capWords(b, i.shown)}${now ? `: ${now}` : ''}.`, ...quota }
+    return { state, short, ...warn, words: `${capWords(b, i.shown)}${now ? `: ${now}` : ''}.`, ...(unblock ? { unblock } : {}), ...quota }
   }
   const tight = roomLeft({ space: i.space, options: [], runs: i.runs, machine: i.machine, own: i.own }, key)
   if (tight) {

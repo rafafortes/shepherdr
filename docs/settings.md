@@ -248,6 +248,18 @@
     you save (`Saving lowers pi · spark/qwen… from 3 to 2 (pi · spark allows 2 at once).`), and `shepherdr set` after the value. A
     provider that is blocked (0) lowers nothing: its models keep their own numbers for when it is unblocked. A space's
     sub-limit is its own level, and is not changed by the machine's.
+  - **A model's own entry wins over a broader 0.** Each level's entries are read together: a model's own entry holds it at that
+    level, over a broader one that also covers it (its CLI's or its provider's), so `claude=0, claude/claude-haiku-5-5=1`
+    at one level blocks Claude Code's other models and lets Haiku start there. A 0 set at the machine still blocks a model
+    whatever a space sets, as before (the machine's total holds every space).
+  - **Unblocking where it shows.** Wherever a model, a CLI or a provider is shown as blocked, the mark is a control: a chain
+    step (Settings → Models → Routing, Priority), a cap row (Summary, Limits & usage, a space's sub-limit), a model in
+    Available models, a held task in the Queue, a warning in the Summary, and the restart sheet's model room. It says which
+    entry blocks it and at which level (Everywhere, this machine or a space), and **Unblock** writes a number from 1 to 200
+    for it at that level, with the cap editors' own write: the other entries stay as they are, and the mark goes at once.
+    Where a broader entry does it, the same control gives the model its own entry there, which holds over it; where only
+    the broader block may change, it says so instead. Setting the caps stays the human's: a coordinator's chat and a task's
+    agent never write an Unblock.
   - **What 0 means, by role.** Blocked (0) is a model that **nothing starts on**, in any role, and it is never waited for:
     a blocked model does not come back by waiting, only when its limit changes. Running agents on it keep running (they are
     never stopped), and only the new starts avoid it. A model's entry at a space blocks it for that space only; at the

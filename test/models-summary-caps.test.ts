@@ -185,6 +185,28 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
     expect(line && spaceCapWords(line)).toBe('gtm: blocked · 0 allowed')
   })
 
+  test('a row blocked says which entry does it and where it is set: the Unblock writes that key there', () => {
+    const sum = modelsSummary(input(settings({ machine: { 'models.maxAtOnce': `${SPARK}=0` } }), ledger('blk-unblock'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    // the model's own 0 at this machine: its Unblock writes the model's key there, and nothing broader is in the way
+    expect(model(sum, 'pi.spark', KEY).atOnce.block).toEqual({
+      blocked: `pi · ${SPARK} = 0, set at this machine`,
+      key: KEY,
+      scope: 'machine',
+      at: 'this machine',
+    })
+    // a provider at 0 blocks its model: the mark says the broader entry, so the model's own entry would lift it
+    const broad = modelsSummary(input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-broad'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    expect(model(broad, 'pi.spark', KEY).atOnce.block).toMatchObject({ blocked: 'pi · spark = 0, set at this machine', key: KEY, broader: true })
+    // set at Everywhere: that is the level its Unblock writes
+    const all = modelsSummary(input(settings({ everywhere: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-all'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    expect(model(all, 'pi.spark', KEY).atOnce.block).toMatchObject({ scope: 'all', at: 'Everywhere' })
+    // nothing blocks it: no mark
+    expect(model(modelsSummary(input(settings({}), ledger('blk-unblock-none'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] })), 'pi.spark', KEY).atOnce.block).toBeUndefined()
+    // a space's own sub-limit at 0: its line carries its own Unblock, at that space
+    const space = modelsSummary(input(settings({ spaces: { gtm: { 'models.maxAtOnce': 'spark=0' } } }), ledger('blk-unblock-space'), { providers: ['pi.spark'] }))
+    expect(space.providers.find((p) => p.provider === 'pi.spark')?.atOnce.spaces?.[0]?.block).toMatchObject({ scope: 'space', space: 'gtm', at: 'gtm' })
+  })
+
   test('a role every model of which is blocked in a space: a risk warning that it can never start, with the blocked cell to change', () => {
     // the home space's task model is spark (its primary): blocked; its only backup is blocked too
     const s = settings({ machine: { 'models.maxAtOnce': 'spark=0, openai=0', 'task.agent': 'pi', 'task.model': SPARK, 'task.fallback': 'Codex' } })

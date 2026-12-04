@@ -12,6 +12,7 @@ import type { SummaryAtOnce, SummarySpaceText } from '../shared/types.ts'
 import { Pop } from './cell-pop.tsx'
 import { Ghost, Primary, Small } from './ui.tsx'
 import { LimitChoice } from './LimitChoice.tsx'
+import { UnblockMark } from './Unblock.tsx'
 
 /** a blocked cap's choice in words: the cap editor and the limit cells say it the same way */
 const BLOCKED_CHOICE = 'Blocked · 0 allowed'
@@ -70,6 +71,9 @@ export function CapCell({
   // the editor names the row outside its group: "pi · Spark (local)" (a single-account CLI is its own name)
   const title = harness ? inHarness(harness, name) : name
   const editor = <CapEditor name={title} pattern={pattern} caps={caps} phone={phone} onClose={() => onOpen(null)} onSaved={onSaved} />
+  // a blocked row says what blocks it and unblocks it there: the control sits beside the cell's words, so the cell keeps
+  // its editor and the block has its own way out
+  const block = w.blocked ? atOnce.block : undefined
   return (
     <span className="relative block min-w-0">
       <button
@@ -86,6 +90,7 @@ export function CapCell({
         {w.words}
       </button>
       {open ? phone ? <div className="pt-1">{editor}</div> : <Pop onClose={() => onOpen(null)}>{editor}</Pop> : null}
+      {block ? <UnblockMark info={block} caps={caps} phone={phone} onSaved={onSaved} words="Unblock" /> : null}
       {(atOnce.spaces ?? []).map((s) => (
         <SpaceCap key={s.key} name={name} title={title} pattern={pattern} space={s} caps={caps} phone={phone} openId={openId} onOpen={onOpen} onSaved={onSaved} />
       ))}
@@ -135,6 +140,7 @@ function SpaceCap({
         {words}
       </button>
       {open ? phone ? <div className="pt-1">{editor}</div> : <Pop onClose={() => onOpen(null)}>{editor}</Pop> : null}
+      {space.block ? <UnblockMark info={space.block} caps={caps} phone={phone} onSaved={onSaved} words="Unblock" /> : null}
     </span>
   )
 }

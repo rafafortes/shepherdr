@@ -8,9 +8,8 @@
 
 import { harnessGroups, inHarness } from '../../shared/harness.ts'
 import { keptFor, keptLevelWords } from '../../shared/kept-models.ts'
-import { type MaxEntry, NO_MODELS, parseMaxAtOnce, UNAVAILABLE } from '../../shared/model-caps.ts'
+import { blockIn, type MaxEntry, NO_MODELS, parseMaxAtOnce, UNAVAILABLE, unblockInfo } from '../../shared/model-caps.ts'
 import { refillMoment, shareOf, windowLive } from '../../shared/quota-words.ts'
-import type { QuotaHold, SwitchLast } from './quota-switch.ts'
 import type {
   MatrixRole,
   ModelsSummary,
@@ -34,6 +33,7 @@ import { covers } from './engine/choose.ts'
 import type { Harness } from './engine/engine.ts'
 import { excludedKey, findModel, modelsOf, noModels, noModelsKey, notOffered, SCOPED_CLIS, scopeKeyOf, scopeView } from './models.ts'
 import { placeId } from './places.ts'
+import type { QuotaHold, SwitchLast } from './quota-switch.ts'
 import { type Chain, kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { HOUR, harnessOf, modelKey, modelOf, providerOf, providerPart, type RunOut, type RunRole, type UsageLedger, type UsageTotals } from './usage-ledger.ts'
 
@@ -343,12 +343,25 @@ function atOnceOf(f: SummaryInput, provider: string, model?: string): SummaryAtO
     const pick = f.settings.pick('models.maxAtOnce', { space: sp.key })
     const p = pick.from === 'space' ? parseMaxAtOnce(pick.value) : undefined
     const e = p?.ok ? p.entries.find((x) => x.pattern === key) : undefined
-    return e ? [{ key: sp.key, name: sp.name, max: e.max, now: runs.filter((r) => r.space === sp.key && covers(key, r.key)).length }] : []
+    return e
+      ? [
+          {
+            key: sp.key,
+            name: sp.name,
+            max: e.max,
+            now: runs.filter((r) => r.space === sp.key && covers(key, r.key)).length,
+            ...(e.max === 0 ? { block: unblockInfo(e, { scope: 'space', at: sp.name, space: sp.key }, key, p?.ok ? p.entries : []) } : {}),
+          },
+        ]
+      : []
   })
+  // the row is blocked (a 0 of its own, or its provider's holding it): what blocks it and where it is set, for its Unblock
+  const blocked = blockIn(entries, [], key)
   return {
     now: counted.length,
     ...(own ? { own: { pattern: own.pattern, max: own.max, from } } : {}),
     ...(via ? { via: { pattern: via.pattern, max: via.max, from } } : {}),
+    ...(blocked ? { block: unblockInfo(blocked.entry, { scope: from, at: from === 'machine' ? 'this machine' : 'Everywhere' }, key, entries) } : {}),
     ...(spaces.length ? { spaces } : {}),
     held,
   }
@@ -458,21 +471,30 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
   // the providers in use first, by the week's tokens; then those nothing uses, by name
   rows.sort((a, b) => Number(a.idle) - Number(b.idle) || b.usage.d7.tokens - a.usage.d7.tokens || a.name.localeCompare(b.name))
   const warnings = [...warningsOf(f, conf, rows), ...keptWarningsOf(f, conf), ...quotaWarningsOf(f, conf, rows), ...quotaChainWarningsOf(f, conf)]
-  return { at: f.now, ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}), providers: rows, spaces: spaceUsageOf(f), warnings, held: f.held ?? 0, caps: capsTextOf(f) }
+  return {
+    at: f.now,
+    ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}),
+    providers: rows,
+    spaces: spaceUsageOf(f),
+    warnings,
+    held: f.held ?? 0,
+    caps: capsTextOf(f.settings, f.spaces, f.host),
+  }
 }
 
 /** models.maxAtOnce as each level holds its own text ('' where it sets none), this machine's place a write goes to, and
- *  each space's own text with its place (the home space's is placeId.home) */
-function capsTextOf(f: SummaryInput): ModelsSummary['caps'] {
+ *  each space's own text with its place (the home space's is placeId.home). Shared with the matrix's chains, whose Unblock
+ *  writes at the level its block is set at */
+export function capsTextOf(settings: Settings, spaces: { key: string; name: string }[], host: string): ModelsSummary['caps'] {
   const own = (level: 'all' | 'machine') => {
-    const pick = f.settings.pick('models.maxAtOnce', level === 'all' ? 'all' : 'machine')
+    const pick = settings.pick('models.maxAtOnce', level === 'all' ? 'all' : 'machine')
     return pick.from === level ? pick.value : ''
   }
-  const spaces = f.spaces.map((sp) => {
-    const pick = f.settings.pick('models.maxAtOnce', { space: sp.key })
-    return { key: sp.key, name: sp.name, place: sp.key === '~' ? placeId.home(f.host) : placeId.space(sp.key, f.host), text: pick.from === 'space' ? pick.value : '' }
+  const listed = spaces.map((sp) => {
+    const pick = settings.pick('models.maxAtOnce', { space: sp.key })
+    return { key: sp.key, name: sp.name, place: sp.key === '~' ? placeId.home(host) : placeId.space(sp.key, host), text: pick.from === 'space' ? pick.value : '' }
   })
-  return { all: own('all'), machine: own('machine'), place: placeId.machine(f.host), spaces }
+  return { all: own('all'), machine: own('machine'), place: placeId.machine(host), spaces: listed }
 }
 
 /**
@@ -500,6 +522,30 @@ function keptWarningsOf(f: SummaryInput, conf: ConfRec[]): SummaryWarning[] {
   return out
 }
 
+/** the Unblock of a warning about a role whose every model a 0 blocks in a space: the entry that does it, at the level it is
+ *  set at, and the caps texts the write needs — none when nothing at that level blocks the key (a model off the list, a 0
+ *  met in another way) */
+function warningUnblock(f: SummaryInput, sp: { spaceKey: string; space: string }, key: string): SummaryWarning['unblock'] {
+  const machine = capsOf(f.settings).entries
+  const own = f.settings.maxAtOnce(sp.spaceKey)
+  const hit = blockIn(machine, sp.spaceKey ? own : [], key)
+  if (!hit) return undefined
+  const atAll = hit.scope === 'machine' && f.settings.pick('models.maxAtOnce', 'machine').from === 'all'
+  return {
+    ...unblockInfo(
+      hit.entry,
+      {
+        scope: hit.scope === 'space' ? 'space' : atAll ? 'all' : 'machine',
+        at: hit.scope === 'space' ? sp.space : atAll ? 'Everywhere' : 'this machine',
+        ...(hit.scope === 'space' ? { space: sp.spaceKey } : {}),
+      },
+      key,
+      hit.scope === 'space' ? own : machine,
+    ),
+    caps: capsTextOf(f.settings, f.spaces, f.host),
+  }
+}
+
 /** the rule-based warnings: each is a fact about the settings or a provider now, with its fix in words, and a button into
  *  the cell that changes it where a setting does. Risks first. Local models and what the operator chose with no risk
  *  (the same model on both, a backup that is the primary's model on a local server) are not warned about. */
@@ -523,13 +569,18 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
       const slotId = (n: number) => `${role}.${n}`
       // a role every model of which is blocked (0 allowed) in this space: nothing of it can start, whatever is free
       const blocks = slots.map((c) => blockingEntry(f, sp.spaceKey, c.key))
-      if (slots.length && blocks.every(Boolean)) {
+      const first = slots[0]
+      if (first && blocks.every(Boolean)) {
+        // one 0 holds every one of its models: it is lifted here, at the level it is set at (the same write the cap cell makes)
+        const one = blocks.every((b) => b?.pattern === blocks[0]?.pattern)
+        const unblock = one ? warningUnblock(f, sp, first.key) : undefined
         out.push({
           id: `blocked:${sp.spaceKey}:${role}`,
           level: 'risk',
           words: `${TITLE[role]} in ${sp.space} can never start: every model is blocked.`,
           fix: `Its models are at 0 allowed: change the blocked one in its cap cell (0 allowed blocks it), or give ${TITLE[role]} a model no limit blocks.`,
-          go: { row: 'cap', slot: blocks[0]!.pattern },
+          go: { row: 'cap', slot: blocks[0]?.pattern ?? first.key },
+          ...(unblock ? { unblock } : {}),
         })
       }
       // a role every model of which is blocked (0 allowed), not on its CLI's available models list, or on a CLI that offers no model

@@ -2,14 +2,16 @@
 // while a move is written, one whole-chain write at a time, and the dialogs a chain's menu opens (Set for every space…, Make
 // this the default…). The Routing tab draws the table with it and the Agents page draws one chain's cell with it, so there is
 // one editor, with Remove, everywhere a chain is changed.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import type { ChainOp, ChainRole, MatrixRow, MatrixSlot, ModelsMatrix } from '@shared/types.ts'
-import { act, useSnap } from './kernel.ts'
-import { askWaitingMany } from './apply-waiting.tsx'
+
+import type { BlockedCap, ChainOp, ChainRole, MatrixRow, MatrixSlot, MatrixStep, ModelsMatrix, UnblockInfo } from '@shared/types.ts'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { OnTop } from './anchored.tsx'
-import { OFF, firstPickable, followsNormal, listedSlots, writesOf, type Target, type Write } from './chain-view.ts'
-import { type ChainApi, ChainCell, ChainEditor, MakeDefault } from './ModelChains.tsx'
+import { askWaitingMany } from './apply-waiting.tsx'
+import { firstPickable, followsNormal, listedSlots, OFF, type Target, type Write, writesOf } from './chain-view.ts'
+import { act, useSnap } from './kernel.ts'
 import { SetForEverySpace, writeAt } from './ModelBulk.tsx'
+import { type ChainApi, ChainCell, ChainEditor, MakeDefault } from './ModelChains.tsx'
+import { UnblockMark } from './Unblock.tsx'
 
 /** a chain shown in its new order until the matrix read has caught up */
 type PendingOrder = { order: number[]; words: string[]; settled: boolean }
@@ -144,6 +146,23 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
       setMaking({ row, role })
     },
   }
+  /** a step blocked by a 0 in the caps: its mark is the Unblock, which writes the entry at the level the block is set at
+   *  (this machine beside a space's own), then reads the table again so the mark goes at once. `inline`: it opens under the
+   *  entry, inside the chain's own editor (a popover would be painted under it) */
+  const unblockOf = (step: MatrixStep, cap: BlockedCap, inline = false): ReactNode => {
+    const space = cap.scope === 'space' ? cap.space : undefined
+    const info: UnblockInfo = {
+      blocked: `${cap.pattern} = 0, set at ${cap.level}`,
+      key: step.key.toLowerCase(),
+      scope: cap.scope,
+      at: cap.level,
+      ...(space ? { space } : {}),
+      ...(cap.own ? { broader: true as const } : {}),
+    }
+    return (
+      <UnblockMark info={info} caps={m.caps} phone={phone} inline={inline} extraScope={cap.scope === 'space' ? { scope: 'machine', at: 'this machine' } : undefined} onSaved={() => setM({ ...m })} />
+    )
+  }
   /** a role's cell for a row, with its editor while it is the one open */
   const chainCell = (row: MatrixRow, role: ChainRole, title: string): ReactNode => {
     const id = chainKey(row, role)
@@ -158,8 +177,9 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
         onOpen={() => toggle(id)}
         onClose={() => setOpen(null)}
         onReset={() => void writeChain(row, role, { op: 'reset' })}
+        unblock={(step, cap) => unblockOf(step, cap)}
       >
-        <ChainEditor m={m} row={row} role={role} phone={phone} order={orders[id]?.order} focus={open?.focus} error={open?.error} api={api} />
+        <ChainEditor m={m} row={row} role={role} phone={phone} order={orders[id]?.order} focus={open?.focus} error={open?.error} api={api} unblock={(step, cap) => unblockOf(step, cap, true)} />
       </ChainCell>
     )
   }

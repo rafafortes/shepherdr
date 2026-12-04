@@ -6,6 +6,11 @@
 // decided here: the settings are read at each level the way Settings reads them (Settings.pick), the numbers now come from the health
 // sample and the engine's own accessors, the providers from the summary (models-summary.ts), and a write is the setting action at the
 // cell's place. Both are built from their inputs, with `now` as a parameter for a test.
+
+import { capFor, type MaxEntry, parseMaxAtOnce, unblockInfo } from '../../shared/model-caps.ts'
+import { busyOff, fullyOff } from '../../shared/off-list.ts'
+import type { RaisedLevel } from '../../shared/priority.ts'
+import { placeOrder } from '../../shared/space-order.ts'
 import type {
   LimitByRole,
   LimitCell,
@@ -14,33 +19,29 @@ import type {
   LimitProvider,
   LimitRow,
   LimitSpaceRow,
-  LimitTable,
+  LimitSwitch,
   LimitsQueue,
   LimitsView,
-  QueueView,
-  LimitSwitch,
+  LimitTable,
   MatrixRole,
   ModelsMatrix,
   ModelsSummary,
   QueueTask,
+  QueueView,
   SettingRow,
   SummaryProvider,
   WaitingGroup,
   WaitingNow,
   WaitingTask,
 } from '../../shared/types.ts'
-import { capFor, parseMaxAtOnce, type MaxEntry } from '../../shared/model-caps.ts'
-import { busyOff, fullyOff } from '../../shared/off-list.ts'
-import { busy, memPct, shortage, swapPct, type Sample } from './health.ts'
-import { placeId } from './places.ts'
 import { covers } from './engine/choose.ts'
 import type { HeldWhy } from './engine/engine.ts'
-import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './models-summary.ts'
+import { busy, memPct, type Sample, shortage, swapPct } from './health.ts'
+import { capsOf, clock, keyOf, keyWords, patternName, providerWords, type RunOn } from './models-summary.ts'
+import { placeId } from './places.ts'
 import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
-import { CATALOG, kindOf, type Level, Settings } from './settings.ts'
+import { CATALOG, kindOf, type Level, type Settings } from './settings.ts'
 import { providerOf } from './usage-ledger.ts'
-import type { RaisedLevel } from '../../shared/priority.ts'
-import { placeOrder } from '../../shared/space-order.ts'
 
 /** the machine's keys that start tasks, in the order the page shows them */
 export const MACHINE_KEYS = [
@@ -76,6 +77,27 @@ export interface HeldFact {
   /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both; `noModels`: every
    *  one that is unavailable is on a CLI that offers no model (its list is none) */
   blockedBy?: { zero: boolean; unavailable: boolean; noModels?: boolean; kept?: boolean }
+  /** the caps entry at 0 that blocks a task held as blocked, and the level it is set at: the group's Unblock writes it there */
+  blockedEntry?: { pattern: string; scope: 'all' | 'machine' | 'space'; at: string; space?: string; broader?: true }
+}
+
+/** the Unblock of a group of tasks held as blocked (0 allowed): the entry that blocks them, where it is set, and the caps texts
+ *  a write needs. None when the group's tasks are held by different entries (a write lifts one) or when what blocks them is not
+ *  a 0 at all (a model off the available list, one kept for a priority) */
+function unblockOfGroup(hs: HeldFact[], caps: ModelsMatrix['caps']): WaitingGroup['unblock'] {
+  const entries = [...new Map(hs.flatMap((h) => (h.blockedEntry ? [[`${h.blockedEntry.scope}:${h.blockedEntry.space ?? ''}:${h.blockedEntry.pattern}`, h.blockedEntry] as const] : []))).values()]
+  if (entries.length !== 1) return undefined
+  const e = entries[0]
+  if (!e) return undefined
+  return {
+    blocked: `${patternName(e.pattern)} = 0, set at ${e.at}`,
+    key: e.pattern.toLowerCase(),
+    scope: e.scope,
+    at: e.at,
+    ...(e.space ? { space: e.space } : {}),
+    ...(e.broader ? { broader: true as const } : {}),
+    caps,
+  }
 }
 
 /** what the Limits & usage tab is read from. The tasks that wait are not here: the Queue tab reads them (QueueInput), so each
@@ -243,6 +265,12 @@ export function waitingOf(input: QueueInput): WaitingNow {
     const kept = by.some((b) => b?.kept)
     groups.push({
       id: 'blocked',
+      ...(zero
+        ? (() => {
+            const u = unblockOfGroup(of('blocked'), input.matrix.caps)
+            return u ? { unblock: u } : {}
+          })()
+        : {}),
       title: gone
         ? zero
           ? 'Every model blocked or not available'
@@ -414,7 +442,17 @@ function spacesOf(input: LimitsInput): LimitsView['spaces'] {
       },
       'merge.train': cellOf(input, 'merge.train', { space: key }, id, false),
     }
-    const caps = Object.fromEntries(own(key).map((e) => [e.pattern, { max: e.max, now: runs.filter((x) => x.space === key && covers(e.pattern, x.key)).length }]))
+    // a space's own entry at 0 blocks that pattern for the space: its Unblock writes it there
+    const caps = Object.fromEntries(
+      own(key).map((e) => [
+        e.pattern,
+        {
+          max: e.max,
+          now: runs.filter((x) => x.space === key && covers(e.pattern, x.key)).length,
+          ...(e.max === 0 ? { block: unblockInfo(e, { scope: 'space', at: name, space: key }, e.pattern, own(key)) } : {}),
+        },
+      ]),
+    )
     return { id, name, kind: 'space' as const, key, ...(key === HOME ? { home: true } : {}), working, held, cells, caps }
   })
   return { columns: cols, rows, patterns, totals }

@@ -40,6 +40,8 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
     const t = el.getBoundingClientRect()
     if (t.left < b.left || t.right > b.right) box.scrollLeft += t.left - b.left - (b.width - t.width) / 2
   }, [tab])
+  // read with every change, and again on `reads`: a warning's own Unblock writes a cap, and the summary must show it at once
+  const [reads, setReads] = useState(0)
   useEffect(() => {
     let live = true
     act({ type: 'models-summary' })
@@ -48,7 +50,7 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
     return () => {
       live = false
     }
-  }, [snap])
+  }, [snap, reads])
   const warnings = summary ? shownWarnings(summary.warnings, hidden).length : 0
   // the numbers on the tabs: the warnings the Summary shows, and the tasks held for room (the Queue's list)
   const counts: Partial<Record<ModelsTab, { n: number; words: string }>> = {
@@ -115,14 +117,29 @@ export default function ModelsPage({ phone }: { phone: boolean }) {
         })}
       </div>
       <div role="tabpanel" id="models-panel" aria-labelledby={`models-tab-${tab}`}>
-        <TabBody tab={tab} phone={phone} summary={summary} target={target} setTarget={setTarget} />
+        <TabBody tab={tab} phone={phone} summary={summary} target={target} setTarget={setTarget} onSaved={() => setReads((n) => n + 1)} />
       </div>
     </div>
   )
 }
 
 /** the tab shown: Routing with the page, the others when they are opened */
-function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; phone: boolean; summary: Summary | null; target: Goto | null; setTarget: (t: Goto | null) => void }) {
+function TabBody({
+  tab,
+  phone,
+  summary,
+  target,
+  setTarget,
+  onSaved,
+}: {
+  tab: ModelsTab
+  phone: boolean
+  summary: Summary | null
+  target: Goto | null
+  setTarget: (t: Goto | null) => void
+  /** the summary read again now (a warning's Unblock wrote a cap) */
+  onSaved: () => void
+}) {
   if (tab === 'routing') return <RoutingTab phone={phone} target={target} onTarget={() => setTarget(null)} />
   return (
     <Lazy>
@@ -142,6 +159,7 @@ function TabBody({ tab, phone, summary, target, setTarget }: { tab: ModelsTab; p
         <SummaryTab
           s={summary}
           phone={phone}
+          onSaved={onSaved}
           onGo={(row, slot) => {
             setTarget({ row, slot })
             setModelsTab('routing')

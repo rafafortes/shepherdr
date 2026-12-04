@@ -12,7 +12,7 @@
 // the runs of that space only, so a space's sub-limit sits inside the machine's total and can never raise it. Each scope
 // has a model entry (`claude/claude-opus-5-5=2`) and a provider entry (`pi.spark=4`), and a model's runs count toward both
 // of its entries; a model entry wins nothing, it adds its own limit.
-import { BLOCKED, NO_MODELS, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
+import { BLOCKED, blockIn, coversKey, NO_MODELS, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
 import { type KeptEntry, keptLevelWords, mayRun } from '../../../shared/kept-models.ts'
 import type { PriorityLevel, RaisedLevel } from '../../../shared/priority.ts'
@@ -95,11 +95,9 @@ export interface ChooseInput<H> {
 /** the first harness that can start, with the ones before it that could not; or none can, and why each cannot */
 export type Choice<H> = { harness: H; index: number; skipped: Blocked<H>[] } | { wait: Blocked<H>[] }
 
-/** whether a cap pattern covers a model key: a model entry its key, a provider entry every model of that provider */
-export const covers = (pattern: string, key: string) => {
-  const k = key.toLowerCase()
-  return pattern.includes('/') ? k === pattern : providerOfKey(k) === pattern
-}
+/** whether a cap pattern covers a model key: a model entry its key, a provider entry every model of that provider
+ *  (shared/model-caps.ts's coversKey, which the screen's marks read too) */
+export const covers = coversKey
 
 /** the CLI a model key runs in (codex in codex/unknown, pi in pi.spark/qwen…): its provider's part before the dot */
 const cliOfKey = (key: string) => {
@@ -107,22 +105,29 @@ const cliOfKey = (key: string) => {
   return provider.includes('.') ? provider.slice(0, provider.indexOf('.')) : provider
 }
 
-/** the first entry of a list that covers a model key and holds its runs at the entry's number: full when they reach it, and
- *  blocked when the number is 0 (no run is needed for that: nothing starts on it) */
-function capIn<H>(list: MaxEntry[], scope: 'machine' | 'space', input: ChooseInput<H>, key: string, zero: boolean) {
+/** the first entry of a list that covers a model key and holds its runs at the entry's number: full when they reach it */
+function capIn<H>(list: MaxEntry[], scope: 'machine' | 'space', input: ChooseInput<H>, key: string) {
   for (const e of list) {
-    if (!covers(e.pattern, key) || (e.max === 0) !== zero) continue
+    if (!covers(e.pattern, key) || e.max === 0) continue
     const count = input.runs.filter((r) => covers(e.pattern, r.key) && (scope === 'machine' || r.space === input.space)).length
-    if (zero || count >= e.max) return { scope, count, max: e.max, pattern: e.pattern }
+    if (count >= e.max) return { scope, count, max: e.max, pattern: e.pattern }
   }
   return undefined
+}
+
+/** the entry that blocks a model key (0 allowed), and its count under it (always none: nothing starts on it) */
+function blockedIn<H>(input: ChooseInput<H>, key: string) {
+  const hit = blockIn(input.machine, input.own, key)
+  if (!hit) return undefined
+  const count = input.runs.filter((r) => covers(hit.entry.pattern, r.key) && (hit.scope === 'machine' || r.space === input.space)).length
+  return { scope: hit.scope, count, max: 0, pattern: hit.entry.pattern }
 }
 
 /** the entries that hold a model key, the blocked ones first: a machine's entry, then a space's own. Blocked (0) beats
  *  full, and full beats having room */
 const holdOf = <H>(input: ChooseInput<H>, key: string) => ({
-  blocked: capIn(input.machine, 'machine', input, key, true) ?? capIn(input.own, 'space', input, key, true),
-  full: capIn(input.machine, 'machine', input, key, false) ?? capIn(input.own, 'space', input, key, false),
+  blocked: blockedIn(input, key),
+  full: capIn(input.machine, 'machine', input, key) ?? capIn(input.own, 'space', input, key),
 })
 
 /**

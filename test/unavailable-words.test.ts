@@ -143,7 +143,7 @@ describe('the Limits page names what blocks the tasks held as blocked', () => {
       now: NOW,
       settings: s,
       host: HOST,
-      matrix: { machine: { id: placeId.machine(HOST), name: HOST }, slots: [], plain: [], rows: [], catalog: {} },
+      matrix: { machine: { id: placeId.machine(HOST), name: HOST }, slots: [], plain: [], rows: [], catalog: {}, caps: { all: '', machine: '', place: placeId.machine(HOST), spaces: [] } },
       held: facts,
       working: 0,
       workingIn: {},

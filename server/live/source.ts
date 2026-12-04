@@ -12,7 +12,7 @@ import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { coordinatorRequestIds } from '../../shared/attention.ts'
 import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
-import { providerOfKey } from '../../shared/model-caps.ts'
+import { blockIn, providerOfKey, unblockInfo } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
 import { firstInLine, isPriorityLevel, NOT_A_PRIORITY, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
@@ -73,7 +73,7 @@ import { SECRET as COMMANDCODE_KEY, readCommandCode as readCommandCodeQuota } fr
 import { followCommand, isCommand } from './commands.ts'
 import { dictate as dictation } from './dictate.ts'
 import { DISMISSED, dismissKind, dismissWords } from './dismiss.ts'
-import { allBlocked, type Blocked, blockedOnly, blockedWords, canTakeOver, quotaWords, type Run, untilWords, waitWhy, waitWords } from './engine/choose.ts'
+import { allBlocked, type Blocked, blockedOnly, blockedWords, canTakeOver, type Choice, quotaWords, type Run, untilWords, waitWhy, waitWords } from './engine/choose.ts'
 import { age, askOf, type BackupPlan, backupHarness, capWords, checkTitle, Engine, ended, type HeldWhy, type Retune, type StartLine, type TaskRec, waitingLine } from './engine/engine.ts'
 import { sh } from './engine/git.ts'
 import { type BackfillAgent, type BackfillGate, type BackfillTask, EvalLedger } from './eval-ledger.ts'
@@ -97,7 +97,7 @@ import { excludedKey, findModel, modelsOf, noModelsKey, SCOPE_KEYS } from './mod
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
-import { keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
+import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
 import {
   endDeps,
   end as endOrphans,
@@ -1043,6 +1043,28 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     return view
   }
 
+  /** the caps entry at 0 that holds a task held as blocked, and the level it is set at — for the Queue's own Unblock. None when
+   *  what holds it is not a 0 (a model off the available list, one kept for a priority) */
+  private blockedEntryOf(spaceKey: string, c: Choice<unknown>): HeldFact['blockedEntry'] {
+    if (!('wait' in c)) return undefined
+    const zero = (c.wait as Blocked<unknown>[]).find((b) => b.why === 'blocked' && !b.unavailable && !b.kept && !!b.cap)
+    if (!zero?.cap) return undefined
+    const machine = this.settings.maxAtOnce()
+    const own = this.settings.maxAtOnce(spaceKey)
+    const hit = blockIn(machine, own, zero.name)
+    if (!hit) return undefined
+    const atAll = hit.scope === 'machine' && this.settings.pick('models.maxAtOnce', 'machine').from === 'all'
+    const scope = hit.scope === 'space' ? ('space' as const) : atAll ? ('all' as const) : ('machine' as const)
+    const level = hit.scope === 'space' ? own : machine
+    return {
+      pattern: hit.entry.pattern,
+      scope,
+      at: hit.scope === 'space' ? this.places.shownName(spaceKey) : atAll ? 'Everywhere' : 'this machine',
+      ...(hit.scope === 'space' ? { space: spaceKey } : {}),
+      ...(hit.entry.pattern !== zero.name.toLowerCase() && !level.some((e) => e.pattern === zero.name.toLowerCase()) ? { broader: true as const } : {}),
+    }
+  }
+
   /** the Queue view built from this machine now: the one read queueNow serves until it is dropped */
   private buildQueue(now: number): QueueView {
     const spaces = this.matrixSpaces()
@@ -1057,12 +1079,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       const full = c && 'wait' in c ? c.wait.find((b) => b.why !== 'out' && b.why !== 'quota' && b.cap) : undefined
       const quota = c && 'wait' in c && !full ? c.wait.find((b) => b.why === 'quota') : undefined
       const cap = why === 'space' || why === 'spaceZero' ? this.engine.spaceCap(t) : undefined
+      // the 0 in the caps that holds it, and where it is set: a group of tasks held by the same entry gets its Unblock
+      const blockedEntry = why === 'blocked' && c && 'wait' in c ? this.blockedEntryOf(key, c) : undefined
       return {
         id: t.id,
         space: key,
         spaceName: this.places.shownName(key),
         why,
         words: this.engine.holdLine(t, line),
+        ...(blockedEntry ? { blockedEntry } : {}),
         ...(firstInLine(t) ? { priority: true } : {}),
         ...(raisedLevelOf(t.priorityLevel) ? { level: raisedLevelOf(t.priorityLevel) } : {}),
         ...(why === 'blocked' && c && 'wait' in c
@@ -3037,6 +3062,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       quota: (provider) => quotas.get(provider),
       ...(alertAt !== undefined ? { alertAt } : {}),
       shown: (x) => this.places.shownName(x),
+      // a blocked model's Unblock in the sheet: the caps entry at 0, at the level it is set at, with the level's own text to
+      // write it with (the summary's caps: the same the cap editors write)
+      unblockAt: (key) => {
+        const machine = this.settings.maxAtOnce()
+        const own = space ? this.settings.maxAtOnce(space) : []
+        const hit = blockIn(machine, own, key)
+        if (!hit) return undefined
+        const at = hit.scope === 'space' ? this.places.shownName(space) : 'this machine'
+        return {
+          ...unblockInfo(hit.entry, { scope: hit.scope, at, ...(hit.scope === 'space' ? { space } : {}) }, key, hit.scope === 'space' ? own : machine),
+          caps: capsTextOf(this.settings, this.matrixSpaces(), HOST),
+        }
+      },
     }
   }
 

@@ -660,6 +660,11 @@ export interface RestartRoom {
   words: string
   /** its provider's quota, each window's share used ("5 h 48% · Week 34%", "(estimate)" after an estimate's) */
   quota?: string
+  /** the sheet's Unblock, where this model can be unblocked here: the caps entry at 0 that holds it, and the level it is set
+   *  at (a blocked model only; an entry at the machine or at the sheet's space is one a save there lifts) */
+  unblock?: UnblockInfo
+  /** the caps the sheet's Unblock writes with (the summary's own text of models.maxAtOnce at each level) */
+  caps?: { all: string; machine: string; place: string; spaces: SummarySpaceText[] }
 }
 
 /** a CLI the restart sheet offers; models and efforts where Shepherdr passes them (none: it runs on its own) */
@@ -837,11 +842,53 @@ export interface MatrixStep {
   cli: string
   model: string
   effort: string
+  /** the model key it runs on (keyOf: claude/claude-opus-5-5, pi.spark/qwen…): what a cap entry, and its Unblock, names */
+  key: string
   set: { cli: boolean; model: boolean; effort: boolean }
   /** not on its CLI's list of available models, blocked (0 allowed in the caps), its provider is out (until when, if known), or
    *  its provider's usage is at or past the row's quota switch point (its window and share, when it refills; an estimate is
    *  said so) */
-  mark?: { why: 'unavailable' | 'blocked' | 'out' | 'quota'; until?: string; share?: number; window?: string; at?: number; estimate?: true }
+  mark?: {
+    why: 'unavailable' | 'blocked' | 'out' | 'quota'
+    until?: string
+    share?: number
+    window?: string
+    at?: number
+    estimate?: true
+    /** blocked: the caps entry that blocks the step (its pattern), where it is set, and — where its own model has no entry —
+     *  that a broader one does, so the step's own model can be given one (`unblock`) */
+    blocked?: BlockedCap
+  }
+}
+/** the entry of models.maxAtOnce behind a 'blocked' mark: its pattern, the level it is set at, and whether the model has one
+ *  of its own there (no: a broader entry, its provider's, blocks it) */
+export interface BlockedCap {
+  pattern: string
+  /** the level the entry is set at, as its row names it (Everywhere, this machine, a space) */
+  level: string
+  /** the same as the cap editors' levels: where a write of the model's own entry goes */
+  scope: 'all' | 'machine' | 'space'
+  /** the space's key when the entry is a space's, for the write's place */
+  space?: string
+  /** a broader entry blocks it and the model has none of its own at that level: giving it one lifts the block */
+  own?: true
+}
+/** a step, a cap row or a held task the screen can unblock: what blocks it (in words, with the level it is set at), the entry
+ *  that does, the model key the marks are about (its own entry lifts the block), and where a write goes */
+export interface UnblockInfo {
+  /** the entry that blocks it, and the level it is set at, in words: "pi.spark = 0, set at this machine" */
+  blocked: string
+  /** the model or provider key the entry is about: its own entry at that level is what Unblock writes */
+  key: string
+  /** the level the blocking entry is set at: the level Unblock writes by default */
+  scope: 'all' | 'machine' | 'space'
+  /** the level in words, as its row names it (Everywhere, this machine, a space) */
+  at: string
+  /** the space's key when that level is a space's */
+  space?: string
+  /** the entry that blocks it names a broader key (its CLI's or its provider's) than this one: Unblock gives this one its
+   *  own entry, which the engine reads over the broader 0 */
+  broader?: true
 }
 /** a role's chain at a row: its steps that are on, Primary first (a backup that is off is not one), where the keys the row
  *  does not set come from, and whether the chain the row sets is the very one it would read from the level above */
@@ -960,6 +1007,9 @@ export interface ModelsMatrix {
   /** the priority table only: what models.minPriority can keep for a priority, each as its pattern and its words (a CLI, a model
    *  key, a provider) */
   keepable?: { pattern: string; words: string }[]
+  /** models.maxAtOnce as each level holds it, for an Unblock on a chain step: the entry it writes goes where the block is
+   *  set. The same as the summary's caps */
+  caps: { all: string; machine: string; place: string; spaces: SummarySpaceText[] }
 }
 
 /** where a change of a task's priority would move its agent, once it has started (the Priority… dialog): the target as its row
@@ -1076,6 +1126,8 @@ export interface SummaryAtOnce {
   now: number
   own?: { pattern: string; max: number; from: 'all' | 'machine' }
   via?: { pattern: string; max: number; from: 'all' | 'machine' }
+  /** the row is blocked (own or via at 0): the entry that does it and where it is set, for its Unblock */
+  block?: UnblockInfo
   held: number
   /** the sub-limits the spaces set for this row (their own entry for it, inside the machine's total), with what each runs */
   spaces?: SummarySpaceCap[]
@@ -1086,6 +1138,8 @@ export interface SummarySpaceCap {
   name: string
   max: number
   now: number
+  /** it is blocked (its own sub-limit at 0): the entry that does it and where it is set, for its Unblock */
+  block?: UnblockInfo
 }
 /** one space's own models.maxAtOnce text (its key, name and place id, '' where it sets none): the cell editor's writes */
 export interface SummarySpaceText {
@@ -1143,6 +1197,9 @@ export interface SummaryWarning {
   words: string
   fix?: string
   go?: { row: string; slot: string }
+  /** a role that can never start because a 0 in the caps blocks every model it may use: the entry that does it, where it is
+   *  set, and the caps texts Unblock writes with — where one entry does it for all of them */
+  unblock?: UnblockInfo & { caps: UnblockCaps }
 }
 export interface ModelsSummary {
   at: number
@@ -1169,6 +1226,9 @@ export interface AvailableModel {
   available: boolean
   /** where the model is still named, in words: its slots ("Tasks · Primary (lyvora-app)"), a cap, agents running on it now */
   used: string[]
+  /** a 0 in the caps blocks this model here: the entry that does it and where it is set, for its Unblock (and the caps texts
+   *  the write needs, as the summary has them) */
+  block?: UnblockInfo & { caps: UnblockCaps }
 }
 export interface AvailableCli {
   /** the CLI's kind (claude, codex, pi, opencode, agy), its name in words and the setting that holds its list */
@@ -1207,6 +1267,14 @@ export interface AvailableMove {
   /** this machine's own caps would be left empty, so Everywhere's apply here from then on: those that still stand there
    *  (pattern=number); none when this machine keeps a cap of its own, or Everywhere has none */
   fallback?: string[]
+}
+/** models.maxAtOnce as each level holds its text, where this machine's write goes, and each space's own: what an Unblock in a
+ *  screen writes with (the summary's caps). Declared here so a screen reads it without the whole summary */
+export interface UnblockCaps {
+  all: string
+  machine: string
+  place: string
+  spaces: SummarySpaceText[]
 }
 export interface ModelsAvailable {
   /** this machine's place id: where a write of a list goes */
@@ -1251,6 +1319,8 @@ export interface LimitTable {
 export interface LimitSpaceCap {
   max: number
   now: number
+  /** it is at 0 (blocked for its space): the entry that does it and where it is set, for its Unblock */
+  block?: UnblockInfo
 }
 /** a space's row of the Spaces table: its key (the settings' name for it), its tasks working and held now, and its
  *  sub-limits by column (the patterns the columns name) */
@@ -1309,6 +1379,9 @@ export interface WaitingGroup {
   title: string
   limit?: string
   tasks: WaitingTask[]
+  /** the group is blocked (every model the tasks may use is 0 allowed): the entry that blocks them, where it is set, and the
+   *  caps texts Unblock writes with — shown when every one of the group's tasks is held by the same kind of entry */
+  unblock?: UnblockInfo & { caps: ModelsSummary['caps'] }
 }
 /** one task in the whole queue (queued, scheduled, To do or waiting to merge): its id, space and line, and — when its
  *  wait chain ends at a task you can act on — that task's id and what it waits for ("waits for your reply") */

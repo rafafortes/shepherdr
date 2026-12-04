@@ -11,6 +11,7 @@ import type { QueueTask, QueueView, WaitingGroup, WaitingNow, WaitingTask } from
 import { act, useSnap } from './kernel.ts'
 import { TaskButton } from './TaskButton.tsx'
 import { PriorityBadge, Small } from './ui.tsx'
+import { UnblockMark } from './Unblock.tsx'
 
 /** the sections and groups the viewer opened, kept in this browser: Held for room starts open. They were kept as `limits:waiting`
  *  while the list was part of Limits & usage: that is read where this has none yet, so nobody's folds are lost */
@@ -119,16 +120,16 @@ function useQueueView() {
     seen.current = snap
     ask.current()
   }, [snap])
-  return { view, failed }
+  return { view, failed, again: () => ask.current() }
 }
 
 /** Settings → Models → Queue */
 export default function QueuePage({ phone }: { phone: boolean }) {
-  const { view, failed } = useQueueView()
+  const { view, failed, again } = useQueueView()
   if (!view) return <p className="px-6 pt-5 text-fg2">{failed || 'Reading the queue…'}</p>
   return (
     <div className={clsx('flex w-full flex-col gap-5', phone ? 'px-4 pb-6 pt-4' : 'px-6 pt-5 pb-8')}>
-      <Waiting w={view.waiting} phone={phone} />
+      <Waiting w={view.waiting} phone={phone} onSaved={again} />
       {failed ? (
         <Small role="alert" className="text-need-fg">
           {failed}
@@ -141,7 +142,7 @@ export default function QueuePage({ phone }: { phone: boolean }) {
 /** the Waiting now list: every task that has not started or waits to go on, in the order it will go, and why. Held tasks
  *  are numbered in the engine's own start order; the rest are queued after other tasks, scheduled, waiting for a go or
  *  waiting to merge. The advisor's questions and the review rounds wait too. Read only: an id opens its task. */
-function Waiting({ w, phone }: { w: WaitingNow; phone: boolean }) {
+function Waiting({ w, phone, onSaved }: { w: WaitingNow; phone: boolean; onSaved?: () => void }) {
   const [open, setOpen] = useState<Record<string, boolean>>(readOpen)
   const shown = (id: string, byDefault: boolean) => open[id] ?? byDefault
   const toggle = (id: string, byDefault: boolean) =>
@@ -184,7 +185,7 @@ function Waiting({ w, phone }: { w: WaitingNow; phone: boolean }) {
             {w.groups.length ? (
               <ul className={clsx('grid gap-2', phone ? '' : 'md:grid-cols-2')}>
                 {w.groups.map((g) => (
-                  <WaitGroup key={g.id} g={g} numbered open={shown} toggle={toggle} />
+                  <WaitGroup key={g.id} g={g} numbered open={shown} toggle={toggle} onSaved={onSaved} />
                 ))}
               </ul>
             ) : (
@@ -308,11 +309,14 @@ function WaitGroup({
   numbered = false,
   open,
   toggle,
+  onSaved,
 }: {
   g: WaitingGroup
   numbered?: boolean
   open: (id: string, byDefault: boolean) => boolean
   toggle: (id: string, byDefault: boolean) => void
+  /** the tab reads its view again (an Unblock wrote a cap) */
+  onSaved?: () => void
 }) {
   const id = `group:${g.id}`
   const all = open(id, false)
@@ -324,6 +328,8 @@ function WaitGroup({
           {g.title} <span className="tabular-nums text-fg2">· {g.tasks.length}</span>
         </span>
         {g.limit ? <Small className="text-pretty">{g.limit}</Small> : null}
+        {/* every task of the group is held by the same 0 in the caps: it can be lifted here, at the level it is set at */}
+        {g.unblock ? <UnblockMark info={g.unblock} caps={g.unblock.caps} phone={false} words="Unblock" onSaved={onSaved} /> : null}
       </div>
       <ul className="flex flex-col gap-0.5 pt-1">
         {rows.map((t: WaitingTask) => (
