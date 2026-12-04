@@ -141,7 +141,7 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
     }
   })
 
-  test("a space's own block offers this machine too, and the write keeps the space's other entries", async () => {
+  test("a space's own block is lifted at that space (the only level that does it), keeping the space's other entries", async () => {
     await reset()
     vm().set('task.agent', 'Codex', { space: 'gtm' })
     vm().set('task.model', 'gpt-6-sol', { space: 'gtm' })
@@ -156,14 +156,15 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
       await mark.click()
       const pop = page.getByRole('dialog', { name: 'Unblock codex/gpt-6-sol' })
       expect(await pop.locator('[data-blocked-by]').textContent()).toContain('codex/gpt-6-sol = 0, set at gtm')
-      // the block's own level is chosen (the space's), and this machine is offered beside it
-      expect(await pop.getByRole('radio', { name: 'gtm' }).isChecked()).toBe(true)
-      expect(await pop.getByRole('radio', { name: 'this machine' }).count()).toBe(1)
+      // the level the block is set at is the only one offered: a machine entry never lifts a space's own 0
+      expect(await pop.getByRole('radio').count()).toBe(0)
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       expect(vm().pick('models.maxAtOnce', { space: 'gtm' }).value.split(', ').sort()).toEqual(['codex/gpt-6-sentinel=2', 'codex/gpt-6-sol=1'])
       // this machine's caps were not set here (`off` is none), and the space's own entry is what changed
       expect(caps()).toBe('off')
+      // and the step's mark goes at once: the block is lifted on the screen too
+      await cell.locator('[data-step="task.0"] [data-mark]').waitFor({ state: 'detached' })
     } finally {
       await reset()
       await page.close()

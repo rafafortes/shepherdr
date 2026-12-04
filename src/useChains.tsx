@@ -159,9 +159,8 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
       ...(space ? { space } : {}),
       ...(cap.broader ? { broader: true as const } : {}),
     }
-    return (
-      <UnblockMark info={info} caps={m.caps} phone={phone} inline={inline} extraScope={cap.scope === 'space' ? { scope: 'machine', at: 'this machine' } : undefined} onSaved={() => setM({ ...m })} />
-    )
+    // the level the block is set at is the only one that lifts it: a machine entry never lifts a space's own 0
+    return <UnblockMark info={info} caps={m.caps} phone={phone} inline={inline} onSaved={() => setM({ ...m })} />
   }
   /** a role's cell for a row, with its editor while it is the one open */
   const chainCell = (row: MatrixRow, role: ChainRole, title: string): ReactNode => {

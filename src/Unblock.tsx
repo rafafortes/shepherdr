@@ -30,31 +30,12 @@ export function textOfScope(caps: CapsText, scope: UnblockInfo['scope'], space?:
 }
 
 /**
- * The number field and the Save that write `info.key` (the model or provider the screen shows) at `info.scope` (the level
- * the blocking entry is set at by default). `pick`: the levels the screen can name — a row of a space offers that space too,
- * a chain offers this machine — as their values and words. `onSaved`: the screen reads its view again.
+ * The number field and the Save that write `info.key` (the model or provider the screen shows) at `info.scope`: the level the
+ * blocking entry is set at, and the only one where lifting it means anything — a machine entry never lifts a space's own 0,
+ * nor the other way round (`blockIn`). `onSaved`: the screen reads its view again.
  */
-export function Unblock({
-  info,
-  caps,
-  phone,
-  extraScope,
-  onClose,
-  onSaved,
-}: {
-  info: UnblockInfo
-  caps: CapsText
-  phone: boolean
-  /** another level the screen can write at, beside the block's own: "a space" for a task's, "this machine" for a chain's */
-  extraScope?: { scope: UnblockInfo['scope']; space?: string; at: string }
-  onClose: () => void
-  onSaved?: () => void
-}) {
-  const levels: { scope: UnblockInfo['scope']; space?: string; at: string }[] = [{ scope: info.scope, space: info.space, at: info.at }, ...(extraScope ? [extraScope] : [])].filter(
-    (x, i, all) => all.findIndex((y) => y.scope === x.scope && y.space === x.space) === i,
-  )
-  const [at, setAt] = useState(0)
-  const level = levels[at] ?? levels[0] ?? { scope: info.scope, at: info.at }
+export function Unblock({ info, caps, phone, onClose, onSaved }: { info: UnblockInfo; caps: CapsText; phone: boolean; onClose: () => void; onSaved?: () => void }) {
+  const level = { scope: info.scope, space: info.space }
   const [n, setN] = useState(String(UNBLOCK_DEFAULT))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -82,17 +63,6 @@ export function Unblock({
       <Small data-blocked-by className="text-pretty">
         {info.blocked}.{info.broader ? ` It holds every model of it; this one gets an entry of its own, which holds over a broader 0.` : ''}
       </Small>
-      {levels.length > 1 ? (
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="sr-only">Where to set it</legend>
-          {levels.map((x, i) => (
-            <label key={`${x.scope}:${x.space ?? ''}`} className="flex items-center gap-2">
-              <input type="radio" name={`unblock-scope-${info.key}`} checked={at === i} onChange={() => setAt(i)} />
-              {x.at}
-            </label>
-          ))}
-        </fieldset>
-      ) : null}
       <label className="flex items-center gap-2">
         <span className="text-fg2">Most</span>
         <input
@@ -135,7 +105,6 @@ export function UnblockMark({
   info,
   caps,
   phone,
-  extraScope,
   onSaved,
   words = 'blocked',
   inline = false,
@@ -143,7 +112,6 @@ export function UnblockMark({
   info: UnblockInfo
   caps: CapsText
   phone: boolean
-  extraScope?: { scope: UnblockInfo['scope']; space?: string; at: string }
   onSaved?: () => void
   words?: string
   /** drawn under the mark rather than in a popover: inside another dialog (a chain's editor), where a popover would be
@@ -151,7 +119,7 @@ export function UnblockMark({
   inline?: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const body = <Unblock info={info} caps={caps} phone={phone} extraScope={extraScope} onClose={() => setOpen(false)} onSaved={onSaved} />
+  const body = <Unblock info={info} caps={caps} phone={phone} onClose={() => setOpen(false)} onSaved={onSaved} />
   return (
     // (above the cell's own opening button, which is stretched over the words of a chain or a row)
     <span className="relative z-10 inline-block min-w-0">
