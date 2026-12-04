@@ -188,7 +188,6 @@ describe('the merge log endpoint', () => {
   })
 })
 
-
 describe('the processed-line cache', () => {
   test('a growing file is still cached, and its window keeps up', () => {
     const dir = tmp('merge-log-cache-growing')
