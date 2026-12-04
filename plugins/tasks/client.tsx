@@ -110,9 +110,10 @@ function GateLine({ t, children }: { t: Task; children: ReactNode }) {
   return (
     <button
       type="button"
+      data-merge
       onClick={open}
       onPointerDown={(e) => e.stopPropagation()}
-      className="mt-px block w-full truncate px-2 pl-[30px] text-left text-xs/4 font-medium text-fg2 hover:text-fg hover:underline focus-visible:outline-none focus-visible:underline phone:px-3 phone:pl-[36px] phone:text-sm/5"
+      className="mt-px block w-full truncate px-2 pl-[30px] text-left text-xs/4 font-medium text-fg2 hover:text-fg hover:underline focus-visible:outline-none focus-visible:underline phone:min-h-10 phone:px-3 phone:pl-[36px] phone:text-sm/5"
     >
       {children}
       <span className="sr-only">Open the merge log for {t.id}</span>

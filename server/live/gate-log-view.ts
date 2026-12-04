@@ -13,6 +13,8 @@ export const GATE_TAIL = 100
 export const GATE_LINES = 100
 /** the hard bound of one window, in bytes of plain text (the log, ANSI codes stripped) */
 export const GATE_BYTES = 64 * 1024
+/** how much text the cache may hold in total: a many-MB log is not carried for every poll */
+const GATE_CACHE_MAX = 4 * 1024 * 1024
 
 /** ANSI escape sequences and the control characters, out of a log: the app shows plain text, never colour codes */
 export const stripAnsi = (text: string): string =>
@@ -70,29 +72,50 @@ export function findGateLog(dir: string, task: string): { name: string; pre: boo
   return newest ? { name: newest.name, pre: newest.pre, start: newest.start } : undefined
 }
 
-/** one file's text, kept per (name, mtime and size): a poll of an unchanged log is a stat, not a re-read */
-const text = new Map<string, { mtime: number; size: number; raw: string }>()
+/** the stripped lines of one file, kept per (mtime, size): a poll of an unchanged log is a stat, not a re-read */
+const body = new Map<string, { mtime: number; size: number; stripped: string[]; total: number; bytes: number }>()
+let bodyBytes = 0
 
-/** a file's text, read at most once per change */
-function textOf(file: string): string | null {
+function bodySize(file: string): number {
+  const hit = body.get(file)
+  return hit ? hit.bytes : 0
+}
+
+/** the file's stripped lines and their total, kept per change — the byte bound keeps a many-MB log from growing memory */
+function bodyOf(file: string): { stripped: string[]; total: number } | null {
   let st
   try {
     st = statSync(file)
   } catch {
     return null // gone: the reader reports it as a log with nothing in it
   }
-  const hit = text.get(file)
-  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return hit.raw
+  const hit = body.get(file)
+  if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return { stripped: hit.stripped, total: hit.total }
   let raw: string
   try {
     raw = readFileSync(file, 'utf8')
   } catch {
     return null
   }
-  // the cache is bounded: a run of new files must not grow it without end
-  if (text.size > 64) text.clear()
-  text.set(file, { mtime: st.mtimeMs, size: st.size, raw })
-  return raw
+  const stripped = stripAnsi(raw).split('\n')
+  // a trailing newline leaves an empty last element: it is not a line
+  const lines = stripped.at(-1) === '' ? stripped.slice(0, -1) : stripped
+  const total = lines.length
+  let bytes = 0
+  for (const l of lines) bytes += Buffer.byteLength(l, 'utf8') + 1
+  // a file larger than the cache bound is read and returned, but kept out of the cache
+  if (bytes <= GATE_CACHE_MAX) {
+    while (bodyBytes + bytes > GATE_CACHE_MAX && body.size > 0) {
+      const oldest = body.keys().next().value as string
+      bodyBytes -= bodySize(oldest)
+      body.delete(oldest)
+    }
+    if (bodyBytes + bytes <= GATE_CACHE_MAX) {
+      body.set(file, { mtime: st.mtimeMs, size: st.size, stripped: lines, total, bytes })
+      bodyBytes += bytes
+    }
+  }
+  return { stripped: lines, total }
 }
 
 /**
@@ -110,14 +133,12 @@ export function readGateLog(dir: string, name: string, opts: { from?: number; li
   // a bare file name for a log inside the gates folder: a refusal propagates to the caller, never a swallow
   const file = resolveGateLogName(dir, name)
   if (!file) return gone()
-  const raw = textOf(file)
-  if (raw === null) return gone()
-  const parts = stripAnsi(raw).split('\n')
-  // a trailing newline leaves an empty last element: it is not a line
-  const body = parts.at(-1) === '' ? parts.slice(0, -1) : parts
-  const total = body.length
+  const fileBody = bodyOf(file)
+  if (fileBody === null) return gone()
+  const lines = fileBody.stripped
+  const total = fileBody.total
   const from = opts.from === undefined ? Math.max(0, total - GATE_TAIL) : Math.max(0, Math.min(opts.from, total))
-  const window = body.slice(from, from + GATE_LINES)
+  const window = lines.slice(from, from + GATE_LINES)
   // a byte cap on the window, whole lines only (a single line is never cut)
   let kept = window
   let keptFrom = from

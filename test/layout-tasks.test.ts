@@ -362,9 +362,13 @@ describe.skipIf(!browser)('folding headings', () => {
     // a row's line stays one line on a phone, all of it inside the row
     await page.goto(`http://127.0.0.1:${server!.port}/?place=vm-str/home&tab=tasks`)
     await page.waitForSelector('li')
-    const lines = await page.$$eval('li .text-xs\\/4', (els) => els.map((e) => ({ h: e.getBoundingClientRect().height, over: e.getBoundingClientRect().right > innerWidth })))
+    // the merge line is its own button and its own tap target, not one of the aligned sub lines: it stays off the
+    // heights check, its one-line rule and its overflow still apply
+    const lines = await page.$$eval('li .text-xs\\/4:not([data-merge])', (els) => els.map((e) => ({ h: e.getBoundingClientRect().height, over: e.getBoundingClientRect().right > innerWidth })))
+    const merge = await page.$$eval('li [data-merge]', (els) => els.map((e) => ({ over: e.getBoundingClientRect().right > innerWidth })))
     expect(lines.length).toBeGreaterThan(0)
     for (const l of lines) expect(l).toEqual({ h: lines[0].h, over: false })
+    for (const l of merge) expect(l.over).toBe(false)
     await ctx.close()
   }, 30_000)
 })
