@@ -93,8 +93,9 @@ function bodySize(file: string): number {
 function bodyOf(file: string): { stripped: string[]; total: number } | null {
   let st: ReturnType<typeof statSync>
   try {
-    st = statSync(file) // coverage-exempt: the existsSync and realpathSync guards above already refused this call; the catch is the race between them
+    st = statSync(file) // coverage-exempt: race between the guards above and the file
   } catch {
+    // coverage-exempt: the same race, see above
     return null
   }
   const hit = body.get(file)
