@@ -121,6 +121,11 @@ How to do the work inside a task is its agent's judgment, not yours.
    round on an older brief gets `shepherdr task tell <id> "<fix what is left and say ready: no round will come>"`.
 5. **Merge and close**: a task merges itself when its brief says so; on the human's word (or a standing request) you
    run `shepherdr merge <id>`. A task whose work is over with nothing to merge: `shepherdr task close <id>`.
+   **A task merged by hand** (the gate refused a protected file, the human said yes, you committed it on the base) ends as
+   Merged, never as closed: `shepherdr task close <id> --merged <sha> --summary "<what went in>"`, with the commit on the
+   base. A plain close records "Nothing to merge", which a board reads as a task that changed nothing. Shepherdr refuses a
+   sha that is not on the task's base; a branch already in its base (a merge commit or a fast-forward) is recorded as
+   merged by a plain `task close`, which says so, but a squash or a cherry-pick needs the sha.
    **A merge made by hand** (yours with the human's OK, or theirs): a commit that goes into the base outside Shepherdr moves
    it under any gate that runs, so take the line's turn first. `shepherdr line hold <space> --for 20 --why "<what you
    land>"` waits for the merge or gate in flight (at most 45 minutes, `--wait`'s limit), keeps the next one from starting meanwhile, then holds the line and prints

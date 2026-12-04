@@ -372,6 +372,16 @@ export async function workedOn(wt: string, branch: string) {
   return r.ok && !!first && head.ok && head.out !== first
 }
 
+/**
+ * Commits of its own were made on `branch`: its reflog holds a commit, an amend, a cherry-pick or a revert, not only the
+ * branch's making and a catch-up to its base (a fast-forward or a merge commit of it, which holds the base's work, never
+ * the branch's). The reflog is what remembers who made a commit: the tip and its ancestors alone cannot tell.
+ */
+export async function madeCommits(repo: string, branch: string) {
+  const r = await git(repo, 'reflog', 'show', '--format=%gs', `refs/heads/${branch}`)
+  return r.ok && r.out.split('\n').some((l) => /^commit(?: \((?!merge\))[^)]*\))?:|^cherry-pick|^revert/.test(l))
+}
+
 export async function aheadCount(wt: string, base: string) {
   const mb = await mergeBase(wt, base)
   const r = await git(wt, 'rev-list', '--count', `${mb}..HEAD`)

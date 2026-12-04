@@ -1900,9 +1900,14 @@ export class CliCommands {
       case 'close': {
         if (ctx.chat?.includes('/'))
           throw new Error(`Coordinators close tasks. A task's agent reports with shepherdr ready ${ctx.chat.split('/')[0]} (with no changes on its branch, that is Done at once).`)
+        const named = one(p, 'merged')
+        if (p.flags.has('merged') || named === '') throw new Error(`--merged needs the commit the merge by hand made on ${t.base ?? 'its base'}: shepherdr task close ${t.id} --merged <sha>`)
         const { said, facts } = summaryOpts(p)
-        const { kept } = await this.engine.close(t.id, said, facts)
-        return `Closed ${t.id}: it is Done, with nothing to merge, and its agent is closed${kept.length ? `; kept ${kept.join(', ')}` : t.worktree ? '; its working folder and branch are gone' : ''}.`
+        const { kept, merged } = await this.engine.close(t.id, said, facts, { merged: named })
+        const away = `its agent is closed${kept.length ? `; kept ${kept.join(', ')}` : t.worktree ? '; its working folder and branch are gone' : ''}`
+        if (merged)
+          return `Closed ${t.id} as merged: ${merged.sha ? `${merged.sha.slice(0, 7)} is on ${merged.base}` : `its branch was in ${merged.base} already, merged by hand`}. It is Done (merged), and ${away}.`
+        return `Closed ${t.id}: it is Done, with nothing to merge, and ${away}.`
       }
       case 'archive':
       case 'unarchive': {

@@ -710,6 +710,17 @@
   its branch goes straight to Done the same way. One whose branch's work is in its base already, though not as its
   commits (its pull request merged there by hand, a squash merge, or the work itself), is Done (merged) instead: ready
   says so, and no pull request is opened for what is in.
+- A change merged by hand (the gate refused a protected file, and the human said yes to a commit on the base made outside
+  `shepherdr merge`) ends as Merged, not as Nothing to merge, so what reads a task's status (a board's card, Done · Merged)
+  sees a change that landed. `shepherdr task close <id> --merged <sha> [--summary "..."]` takes the commit that merge made:
+  Shepherdr checks that it is on the task's base (the remote's too, for a merge made on GitHub) and refuses it, with why and
+  with nothing changed, when it is not. The task is then Done exactly as `shepherdr merge` leaves it (Merged, the merged
+  news and the card, its numbers in Ranking, the commit in its record), and its agent, worktree and branch are put away the
+  same way, kept and said so when they hold unsaved work or work the commit does not hold. Without `--merged`, `task close`
+  on a branch whose tip is in its base already (merged with a merge commit or a fast-forward) and whose agent made commits
+  on it records it as merged too, and says so; a branch that never changed, or only caught up with its base, stays Nothing
+  to merge, and so does one with work the base lacks. A squash or a cherry-pick leaves the branch's commits out of the base,
+  which that check cannot see: name the commit. Done in a task's menu does the same.
 - `shepherdr task stop <id>` is Stop from the menu: it closes a task's agent and space and puts it in To do. Its work
   stays, as above. Writing to the task opens its space again (or makes a fresh worktree) and resumes its agent.
 - `shepherdr task delete <id>` removes a task for good, and only when you plainly ask its coordinator to: its agent

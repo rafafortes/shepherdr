@@ -207,6 +207,13 @@ export const TOPIC = {
                                                  remove its worktree and branch (kept, and said so, when they hold
                                                  unsaved or unmerged work) and mark it Done (summary, at most
                                                  ${SUMMARY_MAX} characters: Nothing to merge)
+  shepherdr task close <id> --merged <sha> [--summary "..."]
+                                                 a task whose change was merged by hand (a commit you or the human
+                                                 made on its base, outside shepherdr merge): <sha> must be on the
+                                                 base, or nothing changes; the task is Done (merged), as shepherdr
+                                                 merge leaves it. Without --merged, a branch whose tip is in its base
+                                                 already (a merge commit or a fast-forward) is recorded as merged
+                                                 too; a squash or a cherry-pick cannot be seen that way: name it
   shepherdr task delete <id> [--force]           only when the human plainly asks: stop its agent, close its herdr
                                                  space (and all that runs there), remove its worktree, branch, chat
                                                  and record, so it leaves every list; posts nothing. Refused while it

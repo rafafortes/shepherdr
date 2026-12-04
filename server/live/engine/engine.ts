@@ -5433,25 +5433,78 @@ export class Engine extends Emitter<Events> {
   }
 
   private markClosed(t: TaskRec) {
-    this.dropTaskGate(t)
+    this.beforeEnd(t)
     Object.assign(t, { closed: true, doneAt: Date.now(), reported: true, landing: undefined, trouble: undefined, stopped: undefined, todo: undefined, scheduled: undefined })
-    clearTimeout(this.later.get(t.id))
     this.settle(t)
     this.emit('gone', t, true)
+  }
+
+  /** what a task that ends by the human's word (closed, or recorded as merged by hand) leaves behind: its gate, and the
+   *  start it waited for */
+  private beforeEnd(t: TaskRec) {
+    this.dropTaskGate(t)
+    t.todo = undefined
+    t.scheduled = undefined
+    clearTimeout(this.later.get(t.id))
+  }
+
+  /**
+   * The commit a merge made by hand left on the task's base is on it: its full hash. Anything else is refused with why, before
+   * a thing is changed: a hash git does not know, or one the base (the remote's too, for a merge made on GitHub) does not hold.
+   */
+  private async handMergeOn(t: TaskRec, repo: string, base: string, named: string): Promise<string> {
+    const sha = (await G.git(repo, 'rev-parse', '--verify', '--quiet', `${named}^{commit}`)).out
+    if (!sha) throw new Error(`${named} is no commit in ${repo}: give the commit the merge by hand made on ${base}, as shepherdr task close ${t.id} --merged <sha>`)
+    for (const at of [base, `origin/${base}`]) if ((await G.git(repo, 'rev-parse', '--verify', '--quiet', at)).ok && (await G.git(repo, 'merge-base', '--is-ancestor', sha, at)).ok) return sha
+    throw new Error(`${sha.slice(0, 7)} is not on ${base}, so ${t.id} was not marked merged: land it on ${base} first (shepherdr line hold, then your merge), or name the commit that did`)
+  }
+
+  /**
+   * The branch's own work is in its base already: its tip is on it (a merge made by hand, with a merge commit or a
+   * fast-forward) and its agent made commits on it, so a task that never changed anything, whose tip the base simply
+   * moved past, or that only caught up with its base, is no merge (as upstream's #612 learned the hard way). A squash or
+   * a cherry-pick leaves the branch's commits out of the base, which this cannot see: those need the commit named
+   * (close --merged).
+   */
+  private async tipInBase(t: TaskRec, repo: string, base: string): Promise<boolean> {
+    if (!t.branch) return false
+    const tip = (await G.git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${t.branch}`)).out
+    if (!tip || !(await G.madeCommits(repo, t.branch))) return false
+    for (const at of [base, `origin/${base}`]) if ((await G.git(repo, 'rev-parse', '--verify', '--quiet', at)).ok && (await G.git(repo, 'merge-base', '--is-ancestor', tip, at)).ok) return true
+    return false
   }
 
   /**
    * Close a task with nothing to merge: Done with its summary (what it said when ready, else "Nothing to merge"). Its agent
    * stops and its space closes; its worktree and branch go when they hold nothing unsaved or unmerged, else they are
    * kept and said so.
+   *
+   * A merge made by hand ends it as Merged instead, with what a merge through shepherdr merge records: `merged` names the
+   * commit it left on the task's base (checked first, and refused when it is not there), and with none named a branch whose
+   * tip is in its base already (merged by hand, by a merge commit or a fast-forward) is taken as merged too.
    */
-  async close(id: string, summary?: string, facts?: string): Promise<{ kept: string[] }> {
+  async close(id: string, summary?: string, facts?: string, o: { merged?: string } = {}): Promise<{ kept: string[]; merged?: { sha?: string; base: string } }> {
     const t = this.req(id)
     if (ended(t)) throw new Error(`${t.id} is Done already (${t.closed ? 'nothing to merge' : 'merged'})`)
+    // a task whose space is gone has no base to look at: it closes as it always did
+    const p = o.merged === undefined ? this.places.space(t.project) : this.proj(t)
+    const at = p ? { repo: p.path, base: t.base ?? p.base } : undefined
+    // looked at before anything stops: a commit that is not there changes nothing
+    const sha = o.merged === undefined || !at ? undefined : await this.handMergeOn(t, at.repo, at.base, o.merged)
+    const byHand = at && (sha !== undefined || (await this.tipInBase(t, at.repo, at.base)))
     const key = this.key(t)
     if (this.agents.status(key) === 'working') await this.agents.interrupt(key)
     if (summary) t.said = summary
     if (facts) t.facts = facts
+    if (at && byHand) {
+      this.beforeEnd(t)
+      // the commit its branch is checked against when it is put away, as a squash merge's is
+      if (sha) t.squash = sha
+      await this.markMerged(t, sha ? `${sha.slice(0, 7)} is on ${at.base}` : `its branch was in ${at.base} already`)
+      // the agent was interrupted just now: markMerged leaves a turn that is still ending alone, and this puts it away
+      const kept = t.cleaned ? (t.kept ?? []) : ((await this.cleanup(t, true))?.kept ?? [])
+      return { kept, merged: { ...(sha ? { sha } : {}), base: at.base } }
+    }
     this.markClosed(t)
     // putting it away closes the agent too, after looking at its work
     return { kept: (await this.cleanup(t, true))?.kept ?? [] }

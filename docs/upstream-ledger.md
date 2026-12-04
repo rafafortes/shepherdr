@@ -1509,3 +1509,19 @@ Codex, pi, OpenCode and Antigravity read the findings file in their own cwd or h
 `test/review-pane.test.ts` runs each of the five CLIs through a round (trust written for Claude only, the screen at the start, the
 screen after the prompt, a prompt left in the input box), `test/startup.test.ts` the trust write per CLI (nothing written for the other
 four) and the screen's menu, `test/review-run-cli.test.ts` the wiring and the failed round's card.
+
+## Closing a task merged by hand as Merged (`shepherdr task close --merged`)
+
+Checked on 2026-12-03 against `upstream/main` and `upstream/v2.0` (after a fresh fetch), read only. Searched: `git grep -i` for
+`--merged`, `merged by hand` and `already merged` on both lines; `git log -i --grep` for `merged by hand`, `close.*merged` and
+`mark.*merged` on `main`; the public issues and pull requests (`gh issue list`, `gh pr list` with `close merged by hand`). `v2.0`
+has the same `close` as ours before this (Nothing to merge only). 3.x notices a merge by hand by itself: its tick reads the
+pull request or the base ("merged by hand meanwhile: done", `mods/tasks/bin/shepherdr_task/commands.py`), so it has no command
+that records one. Nothing for this; the lesson it did learn is already in the ledger (`5c411b84`, #612, above).
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **`task close --merged <sha>`, and a plain close that sees a merge by hand** (ours; WEB-225, closed with "Merged by hand as f8b266e" and read by a board as a change that never landed) | A coordinator or the human ends a task whose change went in by hand as Merged: the commit is checked on the base, then the same fields a `shepherdr merge` sets (`markMerged`: Merged, the merged news and card, Ranking's record) and the commit in `squash`, and the place is put away as a merge does. A branch whose tip is in its base and whose reflog holds its agent's own commit is taken as merged without `--merged` | **taken, our own** | The board's bridge reads `Done · Merged` as completion and `Done · Nothing to merge` as a task that changed nothing; a merge by hand could only end as the second. 3.x's automatic detection does not fit 2.0 (no tick over pull requests for local merges, and #612's lesson: a branch that only caught up with its base has its tip there too). Ours is explicit, or sure: the tip must be on the base and the branch's reflog must hold a commit of its own (`madeCommits`), so a branch that never changed or only fast-forwarded to main stays Nothing to merge | A wrong `--merged` is refused when the commit is not on the base; a squash with a wrong sha that is on the base is the coordinator's word, as `--summary` is | S |
+
+Not CLI-specific (AGENTS.md's "Every harness"): a task's close does not depend on the CLI of its agent; `test/engine-merge.test.ts` and
+`test/source.test.ts` ("closing from the command") run it with the engine's stand-in agent and the `shepherdr task close` command.

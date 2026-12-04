@@ -292,6 +292,47 @@ describe('closing from the command', () => {
     expect((await src.cli(['merge', t.id], { chat: place })).out).toContain('nothing to merge')
   })
 
+  test('a coordinator closes a task merged by hand with --merged <sha>: Done (merged), on its card, in its status and in Ranking', async () => {
+    const { t, dir, place } = await workedTask('byhandcli')
+    t.agent = { kind: 'claude', model: 'claude-opus-5-5', effort: 'high' }
+    // the change went in by hand, as a commit of its own on main (a squash leaves the branch's commits out of it)
+    run(`git merge -q --squash ${t.branch} && git commit -qm "Merged by hand"`, dir)
+    const sha = run('git rev-parse --short HEAD', dir)
+    // no commit named, or one that is not on main: refused, nothing changes
+    const bare = await src.cli(['task', 'close', t.id, '--merged'], { chat: place })
+    expect(bare.code).toBe(1)
+    expect(bare.out).toContain(`--merged needs the commit the merge by hand made on main: shepherdr task close ${t.id} --merged <sha>`)
+    const off = await src.cli(['task', 'close', t.id, '--merged', run('git rev-parse HEAD', t.worktree as string)], { chat: place })
+    expect(off.code).toBe(1)
+    expect(off.out).toContain(`was not marked merged`)
+    expect(src.engine.statusOf(t)).not.toBe('done')
+    const r = await src.cli(['task', 'close', t.id, '--merged', sha, '--summary', `Merged by hand as ${sha} (identity.json change, operator OK)`], { chat: place })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`Closed ${t.id} as merged: ${sha} is on main. It is Done (merged)`)
+    expect(src.engine.statusOf(t)).toBe('done')
+    // what the boards read: done, Merged, not Nothing to merge
+    expect(src.engine.view(t).sub).toBe('Merged')
+    expect((await src.cli(['task', 'show', t.id], { chat: place })).out).toMatch(/State: Done · merged [^\n]*· Merged/)
+    const cards = src.chats.chat(place).messages.filter((m) => m.card?.status === 'done')
+    expect(cards.map((m) => m.text)).toEqual([`${t.id} is merged`])
+    expect(src.evalLedger.taskOf(t.id)).toMatchObject({ id: t.id, outcome: 'merged' })
+    expect(existsSync(t.worktree as string)).toBe(false)
+    expect((await src.cli(['task', 'close', t.id], { chat: place })).out).toContain('Done already (merged)')
+  })
+
+  test('a coordinator closes a branch whose tip is in main already as merged; a task agent may not close at all', async () => {
+    const { t, dir, place } = await workedTask('tipinbase')
+    run(`git merge -q --ff-only ${t.branch}`, dir)
+    const no = await src.cli(['task', 'close', t.id, '--merged', 'main'], { chat: `${t.id}/Agent` })
+    expect(no.code).toBe(1)
+    expect(no.out).toContain('Coordinators close tasks')
+    const r = await src.cli(['task', 'close', t.id], { chat: place })
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`Closed ${t.id} as merged: its branch was in main already, merged by hand. It is Done (merged)`)
+    expect(src.engine.view(t).sub).toBe('Merged')
+    expect(t.closed).toBeFalsy()
+  })
+
   test('a task whose work is in main already reports ready as Done (merged): no pull request, nothing to merge', async () => {
     const { t, dir } = await workedTask('inmain')
     // the person squashed its branch into main by hand, no pull request at all
