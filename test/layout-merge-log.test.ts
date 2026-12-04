@@ -101,7 +101,11 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
     fails = false
     await page.getByRole('button', { name: /Retry/ }).click()
     const log = sheet.getByRole('log', { name: 'Merge log' })
-    await until(() => log.textContent().then((t) => t ?? ''), (t) => t.includes('tests 4192'), 10_000)
+    await until(
+      () => log.textContent().then((t) => t ?? ''),
+      (t) => t.includes('tests 4192'),
+      10_000,
+    )
     await page.close()
   }, 40_000)
 
