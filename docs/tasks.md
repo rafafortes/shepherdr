@@ -386,7 +386,13 @@
   `~/.shepherdr/gates/` by default): the run's words are in `<space>.<task>-<start>-<random>.log` and stay there however
   the run ends (passed, refused, stopped, a train's half or a lone gate), so a refusal can be read in full later, not only
   its last 20 lines. The refusal a task is told ends its output with `Its full log is kept at <path>`, and the server's
-  log line for a refused train names the file too (`refused (exit 1; log <file>)`). Each run also adds one JSON line to
+  log line for a refused train names the file too (`refused (exit 1; log <file>)`). The whole log is also in the web
+  app: a task's side panel has a **Merge log** tab (Terminal, Files, Diff, Pull request, Merge log, Browser, Artifacts
+  on a desktop; the same items from the task header's ⋯ as a full-screen sheet on a phone). It shows the output of the
+  run going on, or the finished log of the newest run of the task, in plain text, read only: the tail follows while the
+  run goes on, a jump back to the end, older lines loaded on demand, never more than the newest 100 lines at a time. A
+  log whose file is gone is said to be gone, not shown as empty; and the line for the run that would land (`Going in
+  with <train>'s merge train`, `Refused by the …`) links straight to it. Each run also adds one JSON line to
   `gates/ledger.jsonl` beside the logs, written once when its outcome is known: `started` and `ended` (ISO, UTC),
   `kind` (`gate`, or `preflight` for a pre-flight run, below), `space`, `task` (the head, for a train), `members` (the merges a train's run gated, in line order), `head` (the commit
   it ran on), `base` (the base it ran on), `seconds`, `code` (its exit code; null when it ended with none), `end` (`passed`,

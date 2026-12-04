@@ -99,7 +99,7 @@ describe.skipIf(!browser)("a task's side panel", () => {
     const toggle = page.getByRole('button', { name: 'Show task panel' })
     await toggle.click()
     const tabs = page.getByRole('tablist', { name: 'Task panel' }).getByRole('tab')
-    expect(await tabs.allTextContents()).toEqual(['Terminal', 'Files', 'Diff', 'Pull request', 'Browser', 'Artifacts'])
+    expect(await tabs.allTextContents()).toEqual(['Terminal', 'Files', 'Diff', 'Pull request', 'Merge log', 'Browser', 'Artifacts'])
     expect(await page.getByRole('tab', { name: 'Diff' }).getAttribute('aria-selected')).toBe('true')
     expect(await width(page, '#task-panel')).toBe(560)
     // the chat beside it keeps its room
@@ -553,6 +553,7 @@ describe.skipIf(!browser)("a task's side panel", () => {
       'Files',
       'Diff',
       'Pull request',
+      'Merge log',
       'Browser',
       'Artifacts',
       'Pin',

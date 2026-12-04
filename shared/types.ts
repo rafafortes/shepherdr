@@ -1569,6 +1569,28 @@ export interface PullRequest {
 /** what the side panel asks of a task's worktree */
 export type WorktreeAsk = { task: string } & ({ what: 'files' } | { what: 'file'; path: string } | { what: 'diff' } | { what: 'patch'; path: string } | { what: 'pr' })
 
+/** what the side panel asks of a task's merge run (the gate, or the pre-flight) — the log of whatever run is going, or
+ *  the newest one on disk */
+export type GateLogAsk = { task: string; from?: number } | { task?: string; log: string; from?: number }
+
+/** the window of a gate log the panel shows: what the file read, plain text, with the run's live state */
+export interface GateLogView {
+  /** the log file's name, or null when there is none to show (no run, or the file is gone) */
+  log: string | null
+  /** whether a run is going for this task: the tail should be followed */
+  live: boolean
+  /** what the run is: the merge gate, or the pre-flight (when known) */
+  kind?: 'gate' | 'preflight'
+  /** when the run started (ms since the epoch), when known */
+  at?: number
+  /** how many lines the log holds in all */
+  total: number
+  /** the absolute index of lines[0] */
+  from: number
+  /** the window's lines, in order, plain text */
+  lines: string[]
+}
+
 export interface Snapshot {
   /** the server's revision: a change advances it, while the 30-second heartbeat keeps it when the bytes are the same,
    *  so a screen can keep the object it already drew and skip the redraw (PERFC-01). A source without one is an older

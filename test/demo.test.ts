@@ -298,3 +298,19 @@ describe('the queue of the demo', () => {
     ])
   })
 })
+
+describe('the To do section', () => {
+  test('lists a real To do task added to the demo queue, with its age', async () => {
+    const { queueFor, DEMO_HOST } = await import('../server/demo/data.ts')
+    const { DemoWorld } = await import('../server/demo/world.ts')
+    const w = new DemoWorld()
+    // a real To do task — neither the space-held GTM-17 nor the held HP-204: the map renders one
+    const added = w.tasks.filter((t) => t.id === 'GTM-17').map((t) => ({ ...t, id: 'GTM-23', age: '2m' }))
+    const queue = queueFor([...w.tasks, ...added], w.stores[DEMO_HOST])
+    const todo = queue.todo.filter((x) => x.id === 'GTM-23')
+    expect(todo).toHaveLength(1)
+    expect(todo[0].words).toBe('Added 2m ago')
+    expect(todo[0].space).toBe('gtm')
+    expect(queue.todo.length).toBeGreaterThan(0)
+  })
+})

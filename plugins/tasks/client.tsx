@@ -24,6 +24,7 @@ import {
   groupFor,
   listView,
   openTask,
+  openItem,
   openSplit,
   panesHere,
   pausedPlace,
@@ -93,6 +94,32 @@ import { and, Dialog, RowMenu, RowMenuButton, useRowMenu, type RowMenuState } fr
 import { PriorityItem, PrioritySheet } from '@client/priority.tsx'
 import { RestartItem, StartNowItems } from '@client/restart.tsx'
 
+/** a line naming the task's own merge run, or the refusal the last one left: tappable, it opens the task's merge log */
+const mergeLine = (t: Task) =>
+  !!t.sub && (t.sub.startsWith('Running the merge gate') || t.sub.startsWith('Running the merge pre-flight') || t.sub.startsWith('Going in with ') || t.sub.startsWith('Refused by the '))
+
+/** the sub line for a merge run: the same words, but a link to the task's merge log. It is a button of its own,
+ *  below the row's button — never inside it (a tap inside a button is a second interactive element, which the
+ *  accessibility rules refuse). */
+function GateLine({ t, children }: { t: Task; children: ReactNode }) {
+  const open = (e: { stopPropagation(): void }) => {
+    e.stopPropagation()
+    openTask(t.id)
+    openItem('merge-log')
+  }
+  return (
+    <button
+      type="button"
+      aria-label={`Open the merge log for ${t.id}`}
+      onClick={open}
+      onPointerDown={(e) => e.stopPropagation()}
+      className="mt-px block w-full truncate px-2 pl-[30px] text-left text-xs/4 font-medium text-fg2 hover:text-fg hover:underline focus-visible:outline-none focus-visible:underline phone:px-3 phone:pl-[36px] phone:text-sm/5"
+    >
+      {children}
+    </button>
+  )
+}
+
 /**
  * A task, with one line under its title (taskLine), and while its agent runs a second, faint one: what it runs on
  * (runLine: CLI · provider · model). Working, its pie fills with the % done its agent reported and the minutes
@@ -103,9 +130,12 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
   // the open task, or the focused pane's in split view
   const sel = useUI((u) => u.task === t.id || (panesHere(u)[u.split.pane]?.kind === 'task' && panesHere(u)[u.split.pane].id === t.id))
   const kb = useUI((u) => u.kb && !u.task && u.cur === ix)
-  const sub = taskLine(t, where)
+  const raw = taskLine(t, where)
+  const merge = mergeLine(t)
   // running: what its agent runs on, a line of its own under the status
   const run = runLine(t)
+  // a line sits under the title: the status line (usually), the run line, or the merge line (which becomes its own button)
+  const lineBelow = !!raw || !!run || merge
   // archived: a quiet ring, or a done task's check; the status it was put away with stays in its chat
   const dot = t.archived ? (t.status === 'done' ? 'done' : 'idle') : t.status
   const menu = useRowMenu()
@@ -119,7 +149,7 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
     <li
       data-flip={t.id}
       data-selected={isSel || undefined}
-      className={clsx(rowClass(sel, kb), 'group p-0! select-none [-webkit-touch-callout:none]', menu.open && !sel && 'bg-hover', isSel && 'bg-sel')}
+      className={clsx(rowClass(sel, kb), 'group flex flex-col p-0! select-none [-webkit-touch-callout:none]', menu.open && !sel && 'bg-hover', isSel && 'bg-sel')}
       {...menu.press}
     >
       {/* the whole row is one button (it opens the task); its ⋯ sits over its end, a button of its own */}
@@ -136,8 +166,8 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
         }}
         className={clsx(
           // where nothing hovers its ⋯ always shows, so the words keep clear of it, past the age
-          'flex min-h-[inherit] min-w-0 flex-1 cursor-pointer gap-2 rounded-[inherit] px-2 text-left outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--focus)] phone:px-3 [@media(hover:none)]:pr-9!',
-          sub || run ? 'items-start py-1.5 [&>.dot]:mt-[3px] phone:[&>.dot]:mt-1' : 'items-center',
+          'flex min-h-[inherit] w-full min-w-0 flex-1 cursor-pointer gap-2 rounded-[inherit] px-2 text-left outline-none focus-visible:shadow-[inset_0_0_0_1.5px_var(--focus)] phone:px-3 [@media(hover:none)]:pr-9!',
+          lineBelow ? 'items-start py-1.5 [&>.dot]:mt-[3px] phone:[&>.dot]:mt-1' : 'items-center',
         )}
       >
         {selecting ? (
@@ -146,14 +176,15 @@ function TaskRow({ t, ix, where }: { t: Task; ix: number; where?: string[] }) {
           </span>
         ) : null}
         <TaskDot s={dot} w={t.archived ? undefined : t.report} under={!!run} />
-        <RowText sub={sub} more={run}>
+        <RowText sub={merge ? undefined : raw} more={run}>
           <span className="text-fg3">{t.id}</span> {t.name}
         </RowText>
         {/* a priority above normal is marked at the row's end, so a long title never cuts it off; a normal task's row is as it was */}
-        {t.priorityLevel ? <PriorityBadge level={t.priorityLevel} className={sub || run ? 'mt-0.5' : undefined} /> : null}
+        {t.priorityLevel ? <PriorityBadge level={t.priorityLevel} className={lineBelow ? 'mt-0.5' : undefined} /> : null}
         <Meta className={shy}>{t.age}</Meta>
       </button>
-      <RowMenuButton menu={menu} always label="More for this task" className={clsx('absolute right-1 z-1 phone:right-1.5', sub || run ? 'top-1.5 phone:top-2.5' : 'top-1/2 -translate-y-1/2')} />
+      {merge ? <GateLine t={t}>{raw}</GateLine> : null}
+      <RowMenuButton menu={menu} always label="More for this task" className={clsx('absolute right-1 z-1 phone:right-1.5', lineBelow ? 'top-1.5 phone:top-2.5' : 'top-1/2 -translate-y-1/2')} />
       {menu.open ? <TaskMenu t={t} menu={menu} /> : null}
     </li>
   )

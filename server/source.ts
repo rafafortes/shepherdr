@@ -1,6 +1,6 @@
 // A source fills the view model and carries out actions. The live source reads herdr and the CLIs' logs; the demo
 // source holds the prototype's fictional world, for side-by-side review and tests.
-import type { Action, ActivityAnswer, ActivityAsk, AddSpace, Alert, Chat, ChatEventDelta, ChatEventFull, Folders, Snapshot, TermScreen, WorktreeAsk } from '../shared/types.ts'
+import type { Action, ActivityAnswer, ActivityAsk, AddSpace, Alert, Chat, ChatEventDelta, ChatEventFull, Folders, GateLogAsk, GateLogView, Snapshot, TermScreen, WorktreeAsk } from '../shared/types.ts'
 
 export type SourceEvents = {
   /** something changed: the next snapshot gets a new revision */
@@ -112,6 +112,10 @@ export interface Source extends Emitter<SourceEvents> {
   /** a task's worktree, read only, for its side panel: its files, a file, its diff against its base, a file's diff,
    *  its pull request. Never anything outside that worktree. */
   worktree?(ask: WorktreeAsk): Promise<unknown>
+  /** a task's merge run's log, for its side panel: one window of the file the gate wrote, plain text, cut to the
+   *  window asked for — the live run's if one is going, the newest log of the task otherwise. Never anything outside
+   *  Shepherdr's gates folder, and never a path. */
+  gateLog?(ask: GateLogAsk): Promise<GateLogView>
   /** a chat's activity: a turn's steps, a step's raw output, a background job's steps or output */
   activity?(ask: ActivityAsk): Promise<ActivityAnswer>
   /** a voice call's audio bridge (live) */
