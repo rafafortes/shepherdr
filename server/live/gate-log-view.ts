@@ -14,7 +14,7 @@ export const GATE_LINES = 100
 /** the hard bound of one window, in bytes of plain text (the log, ANSI codes stripped) */
 export const GATE_BYTES = 64 * 1024
 /** how much text the cache may hold in total: a many-MB log is not carried for every poll */
-const GATE_CACHE_MAX = 4 * 1024 * 1024
+export const GATE_CACHE_MAX = 4 * 1024 * 1024
 
 /** ANSI escape sequences and the control characters, out of a log: the app shows plain text, never colour codes */
 export const stripAnsi = (text: string): string =>
@@ -76,6 +76,14 @@ export function findGateLog(dir: string, task: string): { name: string; pre: boo
 const body = new Map<string, { mtime: number; size: number; stripped: string[]; total: number; bytes: number }>()
 let bodyBytes = 0
 
+/** for tests: what the cache holds — its entries, its byte accounting and the real bytes of its entries — so a test
+ *  can assert both are bounded and agree */
+export function cacheSize(): { entries: number; accounted: number; byEntries: number } {
+  let byEntries = 0
+  for (const entry of body.values()) byEntries += entry.bytes
+  return { entries: body.size, accounted: bodyBytes, byEntries }
+}
+
 function bodySize(file: string): number {
   const hit = body.get(file)
   return hit ? hit.bytes : 0
@@ -96,6 +104,11 @@ function bodyOf(file: string): { stripped: string[]; total: number } | null {
     raw = readFileSync(file, 'utf8')
   } catch {
     return null
+  }
+  // the old entry served by this same file is replaced: its bytes go back out of the total
+  if (hit) {
+    bodyBytes -= hit.bytes
+    body.delete(file)
   }
   const stripped = stripAnsi(raw).split('\n')
   // a trailing newline leaves an empty last element: it is not a line

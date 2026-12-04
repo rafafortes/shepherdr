@@ -6,7 +6,7 @@ import { rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { startApp } from '../server/app.ts'
 import { gateName } from '../server/live/engine/gate-log.ts'
-import { findGateLog, GATE_BYTES, GATE_LINES, GATE_TAIL, readGateLog, stripAnsi } from '../server/live/gate-log-view.ts'
+import { cacheSize, findGateLog, GATE_BYTES, GATE_CACHE_MAX, GATE_LINES, GATE_TAIL, readGateLog, stripAnsi } from '../server/live/gate-log-view.ts'
 import { Emitter, type Source, type SourceEvents } from '../server/source.ts'
 import { tmp } from './tmp.ts'
 
@@ -185,5 +185,46 @@ describe('the merge log endpoint', () => {
   test('a from that is not a line index is refused', async () => {
     expect((await fetch(`${base}/api/merge-log?task=GTM-18&from=-1`)).status).toBe(400)
     expect((await fetch(`${base}/api/merge-log?task=GTM-18&from=abc`)).status).toBe(400)
+  })
+})
+
+
+describe('the processed-line cache', () => {
+  test('a growing file is still cached, and its window keeps up', () => {
+    const dir = tmp('merge-log-cache-growing')
+    // a log of roughly 120 KB: forty changes must not grow the total past the bound even when the leak is in
+    const line = (n: number) => `line ${n} ${'x'.repeat(110)}`
+    const name = logOf(dir, 'lyvora-app', 'GTM-18', 1_700_000_000_000, Array.from({ length: 1000 }, (_, i) => line(i + 1)).join('\n'))
+    for (let i = 0; i < 40; i++) {
+      const v = readGateLog(dir, name)
+      expect(v.lines.at(-1)).toContain(`line ${1000 + i} `)
+      writeFileSync(join(dir, name), Array.from({ length: 1001 + i }, (_, j) => line(j + 1)).join('\n'))
+    }
+    // forty changes of a 100-line log must not have grown the accounting past the bound, and the accounting
+    // must count the real bytes held (a leaked counter says the cache is fuller than it is)
+    const size = cacheSize()
+    expect(size.accounted).toBeLessThanOrEqual(GATE_CACHE_MAX)
+    expect(size.accounted).toBe(size.byEntries)
+  })
+
+  test('a file larger than the bound is read and returned, but kept out of the cache', () => {
+    const dir = tmp('merge-log-cache-large')
+    const name = logOf(dir, 'lyvora-app', 'GTM-18', 1_700_000_000_000, '')
+    const before = cacheSize()
+    writeFileSync(join(dir, name), '\u00e0'.repeat(Math.floor(GATE_CACHE_MAX * 1.2)) + '\ntail\n')
+    const v = readGateLog(dir, name)
+    expect(v.total).toBeGreaterThan(1)
+    expect(cacheSize().accounted).toBeLessThanOrEqual(before.accounted)
+  })
+
+  test('the eviction loop keeps the bound, evicting the oldest files', () => {
+    const dir = tmp('merge-log-cache-eviction')
+    for (let i = 0; i < 3; i++) {
+      const name = logOf(dir, 'lyvora-app', `GTM-${20 + i}`, 1_700_000_000_000 + i, 'x'.repeat(Math.floor(GATE_CACHE_MAX / 2.5)) + '\n')
+      readGateLog(dir, name)
+    }
+    const size = cacheSize()
+    expect(size.accounted).toBeLessThanOrEqual(GATE_CACHE_MAX)
+    expect(size.accounted).toBe(size.byEntries)
   })
 })
