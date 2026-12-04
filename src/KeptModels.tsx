@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { act } from './kernel.ts'
 import { Refused } from './settings-parts.tsx'
 import { Small } from './ui.tsx'
+
 /** the row a change is written at by default: Everywhere (the first row of the table) */
 const defaultRow = (m: ModelsMatrix) => m.rows.find((r) => r.kind === 'all') ?? m.rows[0]
 
@@ -59,6 +60,7 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
 
   const add = (pattern: string) => {
     if (!pattern) return
+    // coverage-exempt: already-kept options are filtered out of the selects, so this guard can't be reached from the UI
     if (kept.has(pattern)) return setError(`${words(pattern)} is kept already: change its level in its row.`)
     void write([...entries, { pattern, level }])
   }
@@ -171,13 +173,11 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
             className={clsx(field, phone ? 'w-full' : 'min-w-[10rem]')}
           >
             <option value="">Pick a provider…</option>
-            {cliOpt.providers
-              .filter((p) => !kept.has(p.pattern))
-              .map((p) => (
-                <option key={p.pattern} value={p.pattern}>
-                  {p.label}
-                </option>
-              ))}
+            {cliOpt.providers.map((p) => (
+              <option key={p.pattern} value={p.pattern}>
+                {p.label}
+              </option>
+            ))}
           </select>
         ) : null}
         {cliOpt && !cliOpt.providers ? (

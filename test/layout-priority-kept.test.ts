@@ -171,6 +171,26 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
     }
   })
 
+  test('a failed save shows the error and resets the model pick so it can be tried again', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openPage(page)
+      refuse = (a) => (a.type === 'setting' ? { ok: false, error: 'nope' } : undefined)
+      await pick(page, 'CLI to keep', 'claude')
+      await pick(page, 'Model to keep', 'claude/claude-haiku-5-5')
+      await until(
+        async () => (await section(page).getByRole('status').count()) > 0,
+        (n) => n,
+      )
+      expect(await section(page).getByRole('status').first().textContent()).toContain('nope')
+      expect(await section(page).getByRole('combobox', { name: 'Model to keep' }).inputValue()).toBe('')
+      expect(await kept(page).count()).toBe(0)
+    } finally {
+      refuse = undefined
+      await page.close()
+    }
+  })
+
   test('a phone gets the section in one column, with its picks inside the page', async () => {
     const ctx = await chrome().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     const page = await ctx.newPage()
