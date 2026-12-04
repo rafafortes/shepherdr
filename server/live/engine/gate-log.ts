@@ -70,9 +70,19 @@ export const gateSlug = (space: string) =>
 export const gateName = (space: string | undefined, task: string, start: number, rand: string, kind?: 'preflight') =>
   `${space ? `${gateSlug(space)}.` : ''}${task}-${start}-${rand}${kind === 'preflight' ? '.pre' : ''}`
 
-/** a log this code wrote, in a gate folder: its space's slug (none for a run made without one), when it started, and whether
- *  it is a pre-flight's */
-const GATE_LOG = /^(?:(?<slug>[a-z0-9_-]+)\.)?[A-Za-z0-9_-]+-(?<start>\d{13})-[0-9a-f]{8}(?<pre>\.pre)?\.log$/
+/** a log this code wrote, in a gate folder: its space's slug (none for a run made without one), its task, when it started,
+ *  and whether it is a pre-flight's */
+const GATE_LOG = /^(?:(?<slug>[a-z0-9_-]+)\.)?(?<task>[A-Za-z0-9_-]+)-(?<start>\d{13})-[0-9a-f]{8}(?<pre>\.pre)?\.log$/
+
+/** one log's name parsed: its space's slug (none for a run made without one), its task, its start and whether it is a
+ *  pre-flight's; nothing for a name that is not a gate log's */
+export function parseGateLogName(name: string): { slug?: string; task: string; start: number; pre: boolean } | undefined {
+  const m = GATE_LOG.exec(name)
+  if (!m?.groups) return undefined
+  const { slug, task, start, pre } = m.groups
+  if (!task || !start) return undefined
+  return { slug: slug || undefined, task, start: Number(start), pre: !!pre }
+}
 
 /** the last line a gate printed, as the ledger keeps it: no control characters, at most LAST_MAX long */
 export const lastLine = (out: string) =>

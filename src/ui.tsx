@@ -65,6 +65,7 @@ export {
   CommandLineIcon as TermIcon,
   CpuChipIcon as ModelIcon,
   DocumentDuplicateIcon as CopyIcon,
+  DocumentTextIcon as LogIcon,
   DocumentIcon as FileIcon,
   EllipsisHorizontalIcon as MoreIcon,
   ExclamationCircleIcon as AlertIcon,

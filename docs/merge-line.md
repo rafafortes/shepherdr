@@ -18,7 +18,14 @@ All of it is under `server/live/engine/` unless said.
   and `settleFound()`, `foundRun()` and `endFound()` are what the turn that goes on from it does with the gate run it finds
   (`settleFound()` runs from `mergeNow()` before anything writes in the head's worktree).
 - `train-bisect.ts`: the pure part of the search by halves (`firstHalf`, `halves`, `rideBlock`, `groupId`).
-- `gate-log.ts`: every run's log, the ledger `gates/ledger.jsonl` in Shepherdr's home, pruning (`GateLedger`).
+- `gate-log.ts`: every run's log, the ledger `gates/ledger.jsonl` in Shepherdr's home, pruning (`GateLedger`), and
+  `parseGateLogName()`, the shape of a bare file name. `gate-log-view.ts` reads a run's log for its task's side panel:
+  one window (the newest 100 lines, never more than 64 KB), ANSI and control characters stripped, a path the name does
+  not parse refused, and a log outside the gates folder or symlinked out refused; a run is named by the newest of the
+  task's logs (or by the one the engine says is going). The screen's side panel (`plugins/merge-log/`) follows the
+  tail, jumps to the end and loads older lines on demand, and the route `/api/merge-log` in `server/app.ts` takes the
+  ask (a task, or a bare name, plus a `from` line index) through the same contract. Trains read the head's run; a
+  pre-flight's log is its own; `liveGate()` in `engine.ts` is what the server hands the screen a live window from.
 - `line-hold.ts`: `LineHolds`, the reservation, the expiry and the per-repo gate every turn passes first.
 - `server/live/cli-commands.ts` (`lineCommand()`) and `server/live/args.ts` (the help, the verb list): `shepherdr line`.
   `shared/line-wait.ts`: how long a line hold may wait (`LINE_HOLD_WAIT_MAX`) and how long the command waits for it

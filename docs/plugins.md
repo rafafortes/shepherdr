@@ -3,7 +3,7 @@
 Everything is a plugin: places, coordinators, tasks, chat, reactions, artifacts, terminal, worktree, browser, voice,
 health, alerts, keyboard, autopilot are the base ones, in `plugins/<name>/` and named in [plugins.json](../plugins.json).
 A task's side panel takes its items from plugins too (`taskPanel`: Terminal from terminal; Files, Diff and Pull request
-from worktree; Browser from browser). A plugin has a `client.tsx` (screen parts it adds to slots) and/or a `server.ts`.
+from worktree; Merge log from merge-log; Browser from browser). A plugin has a `client.tsx` (screen parts it adds to slots) and/or a `server.ts`.
 
 ## Your own plugins
 

@@ -190,7 +190,7 @@ Every agent, coordinator or task agent, gets the same chat.
   the line between two panes to resize them (double-click shares the room evenly); each pane's header has **Make it
   the only one** and **Close pane**. Each device remembers its own; a phone or tablet shows one at a time, as always.
 - A task's chat has a side panel, like T3 Code's: on a desktop a column right of the chat, opened with the toggle at
-  the end of the task's header, resized by its edge, its tabs **Terminal**, **Files**, **Diff** and **Pull request**
+  the end of the task's header, resized by its edge, its tabs **Terminal**, **Files**, **Diff**, **Pull request**, **Merge log**, **Browser** and **Artifacts**
   (open or shut, width and tab remembered on the device); on a phone or tablet the same items in the task header's ⋯,
   each a full-screen sheet that Back closes (on a desktop its ⋯ lists them too). Every chat's ⋯, a task's or a
   coordinator's, starts with **Search in this chat**. All of it is read only. Terminal is the agent's live herdr terminal: click
@@ -198,9 +198,14 @@ Every agent, coordinator or task agent, gets the same chat.
   files and new ones git doesn't ignore), finds one by name and shows it highlighted. Diff shows what the task changed
   against where it left main, committed or not: its files as a tree with lines added and taken out, and each file's
   unified diff. Pull request shows the task's PR on GitHub (state, checks, a link), asked of `gh` on the remote's own
-  host; greyed out until one is open. The server reads only that worktree: a file is read only when git lists it
-  there and it really lies inside it (no `..`, no links out, nothing ignored, never `.git`). Coordinator chats have no
-  panel; their terminal flips the chat, from the ⋯ menu or `Ctrl+`` `.
+  host; greyed out until one is open. Merge log shows the live output of the task's merge run (its gate, or its
+  pre-flight), or the finished log of the last run: plain text, read only; a tail that follows while the run goes on, a
+  jump back to the end, older lines loaded on demand (never more than a window at a time), and a log that is gone
+  said to be gone. The line for the run going on in the task row (`Running the merge gate`, `Going in with …`,
+  `Refused by the…`) links straight to it. The server reads only the files a run wrote inside the gates folder
+  (`~/.shepherdr/gates/` by default): the log's name is parsed and checked, the file's path resolved, so nothing outside it is read. The server reads the worktree only
+  where git lists it, and reads a file only when it really lies inside it (no `..`, no links out, nothing ignored,
+  never `.git`). Coordinator chats have no panel; their terminal flips the chat, from the ⋯ menu or `Ctrl+`` `.
 
 Every agent learns the chat lines, cards, artifacts and the `shepherdr` command from
 [skill/shepherdr](../skill/shepherdr/SKILL.md); coordinators their tasks, news, merges and Autopilot from

@@ -7,10 +7,11 @@ import { notifies, waiting } from '../shared/alerts.ts'
 import { buildId } from '../shared/build.ts'
 import { DICTATE_CAP, DICTATE_TOO_LONG } from '../shared/dictate.ts'
 import { ATTACH_MAX, fileType, UPLOAD_TOO_LARGE } from '../shared/files.ts'
-import type { Action, AddSpace, ServerEvent, Snapshot, UpdateStatus, WorktreeAsk } from '../shared/types.ts'
+import type { Action, AddSpace, GateLogAsk, ServerEvent, Snapshot, UpdateStatus, WorktreeAsk } from '../shared/types.ts'
 import { frameResponse, wrapPage } from './frame.ts'
 import { hostAllowed, refusedHosts } from './hosts.ts'
 import { SnapshotRevisions, type Source } from './source.ts'
+import { parseGateLogName } from './live/engine/gate-log.ts'
 import { span } from './live/media.ts'
 import type { Push } from './push.ts'
 
@@ -265,6 +266,20 @@ export function startApp({ source, dist, push, port, host = '127.0.0.1', hosts =
           if (what !== 'files' && what !== 'file' && what !== 'diff' && what !== 'patch' && what !== 'pr') return json({ error: 'Ask for files, file, diff, patch or pr.' }, 400)
           const ask = { task: q.get('task') ?? '', what, path: q.get('path') ?? '' } as WorktreeAsk
           return json(await source.worktree(ask))
+        }
+        if (path === '/api/merge-log') {
+          if (!source.gateLog) return json({ error: 'Not possible here.' }, 404)
+          const task = q.get('task')?.trim() ?? ''
+          const log = q.get('log')?.trim() ?? ''
+          if (task && log) return json({ error: 'Ask for a task or a log.' }, 400)
+          if (!task && !log) return json({ error: 'Ask for a task or a log.' }, 400)
+          if (log && !parseGateLogName(log)) return json({ error: `Not a gate log's name: ${log}` }, 400)
+          const from = q.get('from')
+          const fromN = from === null || from === '' ? undefined : Number(from)
+          if (fromN !== undefined && (!Number.isInteger(fromN) || fromN < 0)) return json({ error: 'The from is a line index.' }, 400)
+          const ask: GateLogAsk = log ? { log } : { task }
+          if (fromN !== undefined) ask.from = fromN
+          return json(await source.gateLog(ask))
         }
         if (path === '/api/activity') {
           if (!source.activity) return json({ error: 'Not possible here.' }, 404)
@@ -616,6 +631,7 @@ export function sameSite(req: Request, path: string): boolean {
       path === '/api/folders' ||
       path === '/api/worktree' ||
       path === '/api/activity' ||
+      path === '/api/merge-log' ||
       path === '/api/chat')
   )
     return false

@@ -128,11 +128,11 @@ export function tasks(): Task[] {
       name: 'Rate limit the webhook',
       status: 'merging',
       place: GTM,
-      sub: 'Checks running · ~3m',
+      sub: 'Running the merge gate',
       age: '4m',
       branch: 'work/18-webhook-rate-limit',
       pr: { number: 49, url: 'https://github.com/eliasstravik/gtm/pull/49' },
-      agent: agent('GTM-18', 'Claude Code', 'merging', '4m', 'Checks running · ~3m', on('claude', 'Claude Code', 'claude-opus-5-5', 'high')),
+      agent: agent('GTM-18', 'Claude Code', 'merging', '4m', 'Running the merge gate', on('claude', 'Claude Code', 'claude-opus-5-5', 'high')),
       said: 'The webhook takes at most 20 calls a minute per sender; more get a 429 with Retry-After.',
     },
     {

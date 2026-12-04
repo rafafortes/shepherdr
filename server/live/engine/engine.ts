@@ -1144,6 +1144,25 @@ export class Engine extends Emitter<Events> {
     return held ? `Merge line ${held}` : landingLine(t.landing!, t.base, now)
   }
 
+  /**
+   * The log of the run going on for a task's merge (the gate, or the pre-flight before it), or undefined: the one the
+   * web app streams live. A rider of a train rides the head's run — the same log — so it looks at the head's run; a
+   * pre-flight's run is keyed by the task that asked for it, and a train's probes all ask from its head. Only the run
+   * going is here: a finished run's log is on disk, and the caller falls back to it.
+   */
+  liveGate(t: TaskRec): { kind: 'gate' | 'preflight'; log: string; at: number } | undefined {
+    const train = t.landing?.train
+    const head = train ? (this.tasks.find((x) => x.id === train) ?? t) : t
+    const g = head.gateRun
+    if (g && !fs.existsSync(g.exit) && alive(g.pid)) return { kind: 'gate', log: g.log, at: g.at }
+    const pre = this.preRuns.get(head.id)
+    if (pre?.size) {
+      const newest = [...pre].sort((a, b) => b.at - a.at)[0]
+      return newest ? { kind: 'preflight', log: newest.log, at: newest.at } : undefined
+    }
+    return undefined
+  }
+
   /** a worktree a run cut short by a restart left detached (a train's stack checked out for its pre-flight or gate): back on its branch */
   private async reattach(t: TaskRec) {
     if (!t.worktree || !t.branch) return

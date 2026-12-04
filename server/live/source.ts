@@ -27,6 +27,8 @@ import {
   type CardAsk,
   type Chat,
   type Folders,
+  type GateLogAsk,
+  type GateLogView,
   type LimitsView,
   type Machine,
   type ModelRanking,
@@ -148,6 +150,8 @@ import { providerOf, UsageLedger } from './usage-ledger.ts'
 import { startVoice } from './voice.ts'
 import { type Wait, WaitAlerts } from './wait-alerts.ts'
 import { diffFiles, diffPatch, listFiles, pullRequest, readFile } from './worktree.ts'
+import { findGateLog, readGateLog } from './gate-log-view.ts'
+import { parseGateLogName } from './engine/gate-log.ts'
 
 /** a coordinator that waits for room under the caps (source.ts capWaits): its start, or its takeover after the cut-off `r`
  *  on the model `on` */
@@ -2340,6 +2344,37 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     for (const [k, x] of this.prs) if (Date.now() - x.at > 300_000) this.prs.delete(k)
     this.prs.set(t.id, { at: Date.now(), v })
     return v
+  }
+
+  /* ---------- a task's merge log, for its side panel ---------- */
+
+  async gateLog(ask: GateLogAsk): Promise<GateLogView> {
+    if (!has('merge-log')) throw new Error('The merge log plugin is off.')
+    // a log named outright: read that name and nothing else, and only inside Shepherdr's gates folder
+    if ('log' in ask) {
+      const name = ask.log
+      if (!parseGateLogName(name)) throw new Error(`Not a gate log's name: ${name}`)
+      return readGateLog(join(home(), 'gates'), name, {
+        from: ask.from,
+        live: false,
+        kind: name.endsWith('.pre.log') ? 'preflight' : 'gate',
+      })
+    }
+    const peer = this.peers?.owner(ask.task)
+    if (peer) {
+      if (!peer.reachable) throw new Error(`Can't reach ${peer.rec.machine} right now.`)
+      const q = new URLSearchParams({ task: ask.task })
+      if (ask.from !== undefined) q.set('from', String(ask.from))
+      return this.onPeer(peer, `/api/merge-log?${q}`) as Promise<GateLogView>
+    }
+    const t = this.engine.tasks.find((x) => x.id === ask.task && this.places.space(x.project))
+    if (!t) throw new Error(`No task ${ask.task}.`)
+    const dir = join(home(), 'gates')
+    const live = this.engine.liveGate(t)
+    if (live) return readGateLog(dir, basename(live.log), { from: ask.from, live: true, kind: live.kind, at: live.at })
+    const found = findGateLog(dir, t.id)
+    if (!found) return { log: null, live: false, total: 0, from: 0, lines: [] }
+    return readGateLog(dir, found.name, { from: ask.from, live: false, kind: found.pre ? 'preflight' : 'gate' })
   }
 
   /* ---------- adding spaces ---------- */

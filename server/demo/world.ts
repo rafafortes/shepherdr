@@ -32,6 +32,7 @@ import {
   slugify,
   type Task,
   type TaskStatus,
+  type GateLogAsk,
   type TermScreen,
   type UpdateCard,
   type WorktreeAsk,
@@ -50,6 +51,7 @@ import { Emitter, type Source, type SourceEvents } from '../source.ts'
 import { demoActivity } from './activity.ts'
 import { ARTIFACT_DATA, ARTIFACT_HTML, thumb } from './artifacts.ts'
 import { DEMO_PRS, demoWorktree } from './code.ts'
+import { demoGateLog } from './gate-log.ts'
 import * as D from './data.ts'
 
 const DEFAULT_WAYS = {
@@ -371,6 +373,10 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       ask,
       this.tasks.some((t) => t.id === ask.task && t.agent),
     )
+  }
+
+  async gateLog(ask: GateLogAsk) {
+    return demoGateLog(ask)
   }
 
   async folders(machine: string, path: string): Promise<Folders> {
