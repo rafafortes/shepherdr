@@ -2,7 +2,7 @@
 // follows, a from-window for the lines above it, a missing or rotated file said to be gone, and anything outside
 // the gates folder refused. The endpoint is the same contract, through a route.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { startApp } from '../server/app.ts'
 import { gateName } from '../server/live/engine/gate-log.ts'
@@ -101,6 +101,18 @@ describe('the gate log reader', () => {
     expect(() => readGateLog(dir, 'lyvora-app.GTM-19-1700000000000-ab12cd34.log')).toThrow(/Not a gate log's name/)
     expect(() => readGateLog(dir, 'unrelated-file.log')).toThrow(/Not a gate log's name/)
     expect(name).toMatch(/^lyvora-app\.GTM-18-/)
+  })
+
+  test('a missing gates folder finds nothing, not an error', () => {
+    expect(findGateLog(join(tmp('merge-log-find-missing'), 'no-such-folder'), 'GTM-18')).toBeUndefined()
+  })
+
+  test('a log that is a directory reads as gone, never an error', () => {
+    const dir = tmp('merge-log-directory-file')
+    const name = logOf(dir, 'lyvora-app', 'GTM-18', 1_700_000_000_000, '')
+    rmSync(join(dir, name))
+    mkdirSync(join(dir, name))
+    expect(readGateLog(dir, name).log).toBeNull()
   })
 
   test('a file a rotated-away run left is found by task, newest first', () => {

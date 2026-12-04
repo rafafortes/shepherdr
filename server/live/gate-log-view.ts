@@ -95,7 +95,8 @@ function bodyOf(file: string): { stripped: string[]; total: number } | null {
   try {
     st = statSync(file)
   } catch {
-    return null // gone: the reader reports it as a log with nothing in it
+    // coverage-exempt: the existsSync and realpathSync guards above already refused this call; this catch is the race between them
+    return null
   }
   const hit = body.get(file)
   if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) return { stripped: hit.stripped, total: hit.total }
