@@ -326,6 +326,16 @@
     `shepherdr set models.maxAtOnce off --machine` gives this machine no cap at all, whatever Everywhere says, and
     `shepherdr unset models.maxAtOnce --machine` takes this machine's value away, back to Everywhere's. Profiles hold it
     with the limits.
+- **Models kept for a priority** (`models.minPriority`, the Machine section, next to the caps): a text in the same syntax
+  as `models.maxAtOnce`, each entry a provider or a model with `=high` or `=critical`: `claude/claude-haiku-5-5=high` keeps
+  Haiku 5.5 for High and Critical tasks, `pi.anthropic=critical` keeps every pi Anthropic model for Critical ones. A task
+  below the level never starts, resumes or takes over on a kept model, so it runs on its next backup; a task whose every
+  model is kept waits, and says why on its row. The rule is the human's: a coordinator's chat cannot set it, and a
+  coordinator's task add that names a kept model for a lower task is refused. The Priority tab of Settings → Models writes
+  it (its section, Kept for a priority); `shepherdr set models.minPriority "claude/claude-haiku-5-5=high" --machine`
+  writes it from the command, and `shepherdr set models.minPriority off` lifts every entry. A bad level, a bad pattern
+  or a pattern given twice is refused where it is set. [Models kept for a priority](#models-kept-for-a-priority) says
+  what the rule does.
 - Secrets (How Shepherdr runs) holds the keys, tokens and passwords agents use, by name: add, replace and remove them
   in masked boxes, Everywhere, for a machine or for a space; the most specific one wins. An agent that needs one asks
   with `shepherdr secret ask NAME --why "…"`: its chat shows a masked box, and the agent is told by name once it is
@@ -1221,6 +1231,34 @@ the same goes for the limit on what a coordinator may raise, `coordinator.maxPri
   to any other, and the way back ([When the primary is back](#when-the-primary-is-back)) keeps an outage per chain: a task
   on a priority's chain goes back to *that* chain's primary. Models → Matrix, Summary and Profiles still show Normal's
   rows and keys only; this section's are set on the Priority tab or with `shepherdr set`.
+
+### Models kept for a priority
+
+`models.minPriority` keeps a model for a level: a model kept for `high` runs only the tasks at `high` or `critical`, one
+kept for `critical` runs only the `critical` ones. It is enforced by the engine wherever a task's agent or reviewer gets a
+model: its start and resume, a backup taken after a cut-off, the way back to a primary, a priority move, and the reviewer's
+round. For a task below the model's level the model counts as blocked for that task alone, like a `0` in
+`models.maxAtOnce`: the chain skips to its next backup, and when no model of the chain is allowed the task waits, held as
+*blocked*. Its row, `task list`, `task show` and the Queue tab say so: `Haiku 5.5 is kept for high priority and above`
+(`kept for critical priority` for a `critical` entry). A task at or above the level runs on it as it always has; the caps,
+quotas and outages still apply on top.
+
+- **Only the task's own level.** The rule reads the task's priority (`normal`, `high`, `critical`), not its space's or its
+  coordinator's: a coordinator and the advisor have no priority and are outside it.
+- **Lowering a running task** moves nothing mid-turn; its next start, resume or backup obeys the rule. Raising it starts
+  the held task at its next start.
+- **The human's choice wins, with a warning.** Start with… (or Start now) on a kept model runs on it, and the dialog says
+  so; `shepherdr task add --agent/--model/--reviewer` by the human does the same. A coordinator's `task add` that names a
+  kept model for the task's level (its agent, its reviewer, or a backup it sets) is refused with the reason: the task's
+  priority is the human's to give.
+- **Where a kept model sits in a chain a lower level follows.** A kept model in Normal's Tasks or Reviewer rows is a risk
+  warning in the Summary, and in the Priority tab's section, naming the chain and the slot (`Tasks primary in the Normal
+  chain`). When High follows Normal's chain (it has none of its own), a model kept for `critical` is warned there too.
+- **Scope.** Set at Everywhere, this machine or a space like its neighbours: a space reads its own value, else the
+  machine's, else Everywhere's. Agents already running on a kept model keep running; the rule is read at each start.
+- **Each CLI names its models its own way**: `claude/claude-haiku-5-5` (Claude Code), `claude-ceo/claude-haiku-5-5` (a
+  Claude Code profile), `pi.anthropic/claude-haiku-5-5` (pi), `opencode.opencode-go/…` (OpenCode), `agy/…` (Antigravity),
+  `codex/…` (Codex). A provider or a single-account CLI names all of its models.
 
 ## When the primary is back
 

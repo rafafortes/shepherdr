@@ -35,6 +35,7 @@ import {
 } from '../../../shared/types.ts'
 import { BACKUP_KEYS, type WaitingKind } from '../../../shared/apply-waiting.ts'
 import { NO_MODELS, UNAVAILABLE } from '../../../shared/model-caps.ts'
+import { keptFor, keptLevelWords, mayRun } from '../../../shared/kept-models.ts'
 import { clockWords, startsLine } from '../../../shared/when.ts'
 import { Emitter } from '../../source.ts'
 import { spawn } from 'node:child_process'
@@ -203,6 +204,9 @@ export interface TaskRec {
   /** task add's --reviewer flags chose `reviewer`, not Settings: counted apart when Settings' reviewer is applied to the
    *  waiting tasks (retuneReviewers); a reviewer picked later clears it */
   reviewerChosen?: true
+  /** the model keys the human chose for this task's agent or reviewer itself (Start with…, task add, by the human) although
+   *  models.minPriority keeps them from its priority: they run on them, with a warning, and the rule does not stop them */
+  keptOk?: string[]
   /** Settings' reviewer changed while the task waited, and its agent already has its brief: the line its agent hears
    *  with its go, or with the first message that reaches it (takeNote) */
   reviewerNote?: string
@@ -751,6 +755,8 @@ const MACHINE_WIDE = new Set<HeldWhy>(['slots', 'machine', 'zero'])
 export interface ReviewStep {
   n: number
   h: Harness
+  /** the human chose this reviewer for the task (keptOk): models.minPriority does not stop it */
+  allow?: true
 }
 
 /** a round the agent counted, and the reviewer it runs with (leased until --done): `why` is the primary's block, when the
@@ -2471,11 +2477,11 @@ export class Engine extends Emitter<Events> {
   }
 
   /** a chain's items as the core reads them: each with its model key, and out when its provider is out now (outNow) */
-  chainOptions<T extends { h: Harness }>(items: T[]): Option<T>[] {
+  chainOptions<T extends { h: Harness; allow?: true }>(items: T[]): Option<T>[] {
     return items.map((harness) => {
       const key = keyOf(harness.h.kind, harness.h.model)
       const out = this.outNow?.(key)
-      return { harness, key, ...(out ? { out } : {}) }
+      return { harness, key, label: chainWords(harness.h), ...(harness.allow ? { allow: true as const } : {}), ...(out ? { out } : {}) }
     })
   }
 
@@ -2485,8 +2491,10 @@ export class Engine extends Emitter<Events> {
    *  start the first of them starts anyway, or waits, as quota.switchLast says), for the way back to a primary (strict: such
    *  an entry always waits, nothing is sent back to a provider at its switch point), or not at all (off: a start by hand, a
    *  relaunch, a restart sheet: the provider is the human's choice) */
-  decide<T>(space: string, options: Option<T>[], except?: string, plus: Run[] = [], pass?: Pass, quota: 'new' | 'strict' | 'off' = 'new'): Choice<T> {
+  decide<T>(space: string, options: Option<T>[], except?: string, plus: Run[] = [], pass?: Pass, quota: 'new' | 'strict' | 'off' = 'new', level?: PriorityLevel): Choice<T> {
     const held = quota === 'off' || !this.quotaNow ? options : options.map((o) => (o.quota ? o : this.withQuota(o, space)))
+    // models.minPriority: the models a task below `level` may not run on (a coordinator or the advisor passes no level)
+    const kept = this.settings.minPriority(space)
     return choose<T>({
       space,
       options: held,
@@ -2495,6 +2503,7 @@ export class Engine extends Emitter<Events> {
       own: this.settings.maxAtOnce(space),
       unavailable: excludedKey,
       noModels: noModelsKey,
+      ...(level !== undefined ? { level, kept: (key: string) => keptFor(kept, key) } : {}),
       ...(quota === 'strict' ? { last: 'wait' as const } : this.quotaLast ? { last: this.quotaLast(space) } : {}),
     })
   }
@@ -2522,16 +2531,19 @@ export class Engine extends Emitter<Events> {
    * priority's own backups where that priority has a chain, else its space's, machine's and Everywhere's).
    * After a cut-off that waits for a slot (held.takeover), only the backups past the place it was cut off.
    */
-  taskChain(t: TaskRec): { step: number; h: Harness }[] {
+  taskChain(t: TaskRec): { step: number; h: Harness; allow?: true }[] {
     const space = this.nameOf(t) ?? ''
     // one whose agent is there already goes on where it runs (a go, an answer: it resumes, no choice is made), or on the
     // worker you started it on (startNow's switch); a takeover that waits still chooses among its backups below
     const rec = t.worktree && !t.held?.takeover ? this.agents.record(this.key(t)) : undefined
-    if (t.switchTo && rec) return [{ step: 0, h: t.switchTo }]
-    if (rec) return [{ step: this.stepOf(t), h: { kind: rec.kind, model: rec.model, effort: rec.effort } }]
+    if (t.switchTo && rec) return [{ step: 0, h: t.switchTo, ...this.allowed(t, t.switchTo) }]
+    if (rec) {
+      const h = { kind: rec.kind, model: rec.model, effort: rec.effort }
+      return [{ step: this.stepOf(t), h, ...this.allowed(t, h) }]
+    }
     const level = priorityLevelOf(t.priorityLevel)
     const own = t.agent ?? this.settings.harness('task', space, level)
-    const chain = [{ step: 0, h: own }]
+    const chain: { step: number; h: Harness; allow?: true }[] = [{ step: 0, h: own, ...this.allowed(t, own) }]
     for (const p of this.backupsFor('task', space, t.set, level)) if (p.to) chain.push({ step: p.n, h: backupHarness(p.to, own) })
     const after = t.held?.takeover?.step
     return after === undefined ? chain : chain.filter((x) => x.step > after)
@@ -2540,7 +2552,41 @@ export class Engine extends Emitter<Events> {
   /** the harness a task starts on now, the first of its chain with room under the caps and not out; or the wait, each
    *  harness and why it cannot (choose.ts). Its own run is not held against it */
   taskChoice(t: TaskRec, plus: Run[] = [], pass?: Pass): Choice<{ step: number; h: Harness }> {
-    return this.decide(this.nameOf(t) ?? '', this.chainOptions(this.taskChain(t)), t.id, plus, pass)
+    return this.decide(this.nameOf(t) ?? '', this.chainOptions(this.taskChain(t)), t.id, plus, pass, 'new', priorityLevelOf(t.priorityLevel))
+  }
+
+  /** the flag that lets a model the human chose for this task past models.minPriority (keptOk), as a chain item carries it */
+  allowed(t: TaskRec, h: Harness): { allow?: true } {
+    return t.keptOk?.includes(keyOf(h.kind, h.model)) ? { allow: true } : {}
+  }
+
+  /** the priority a task runs at, for the models a rule keeps for one (choose.ts): normal unless raised */
+  levelOf(t: TaskRec): PriorityLevel {
+    return priorityLevelOf(t.priorityLevel)
+  }
+
+  /** a model the human picked for a task below the level its model is kept for (models.minPriority): recorded as keptOk so
+   *  the task runs on it, and the words the human is warned with (`Haiku 5.5 is kept for high priority and above`); none when
+   *  the model is not kept for this task, or the task is at or above its level */
+  keptChosen(t: TaskRec, h: Harness, space = this.nameOf(t) ?? ''): string | undefined {
+    const k = this.keptBy(space, h, this.levelOf(t))
+    if (!k) return undefined
+    this.keepOk(t, [keyOf(h.kind, h.model)])
+    return `${k.label} is kept for ${keptLevelWords(k.level)}: this task runs on it anyway, as you chose.`
+  }
+
+  /** the models.minPriority entry that keeps a harness from a task at `level` in a space, with the level and the model's words;
+   *  none when the harness may run there (or no entry keeps it) */
+  keptBy(space: string, h: Harness, level: PriorityLevel): { pattern: string; level: RaisedLevel; label: string } | undefined {
+    const keep = keptFor(this.settings.minPriority(space), keyOf(h.kind, h.model))
+    if (!keep || mayRun(level, keep)) return undefined
+    return { pattern: keep.pattern, level: keep.level, label: chainWords(h) }
+  }
+
+  /** the models the human chose for a task although they are kept from its level (keptOk): recorded once, and saved */
+  keepOk(t: TaskRec, keys: string[]) {
+    t.keptOk = [...new Set([...(t.keptOk ?? []), ...keys])]
+    this.save()
   }
 
   /** the entries a task waits for, by name (a full model or provider, or one that is out): what the summary counts as held
@@ -4358,7 +4404,7 @@ export class Engine extends Emitter<Events> {
     if (!t?.worktree || !this.mayRetry(this.key(t))) return false
     const { space, own, candidates } = this.backupsLeft(t)
     const options = candidates.flatMap((p) => (p.to ? [{ plan: p, h: backupHarness(p.to, own) }] : []))
-    return options.length > 0 && canTakeOver(this.decide(space ?? '', this.chainOptions(options), t.id))
+    return options.length > 0 && canTakeOver(this.decide(space ?? '', this.chainOptions(options), t.id, [], undefined, 'new', this.levelOf(t)))
   }
 
   /**
@@ -4396,7 +4442,7 @@ export class Engine extends Emitter<Events> {
     }
     // the first backup with room under the caps and not out (choose.ts); every one full or out: the task waits for a slot,
     // and release() takes the backup over once one is free (held.takeover)
-    const c = this.decide(space ?? '', this.chainOptions(candidates.map((p) => ({ plan: p, h: backupHarness(p.to!, own) }))), t.id)
+    const c = this.decide(space ?? '', this.chainOptions(candidates.map((p) => ({ plan: p, h: backupHarness(p.to!, own) }))), t.id, [], undefined, 'new', this.levelOf(t))
     if ('wait' in c) {
       // every backup blocked (0 allowed): it never starts until a limit changes; otherwise it waits for a slot
       this.hold(t, blockedOnly(c) ? 'blocked' : 'model')
@@ -4708,13 +4754,13 @@ export class Engine extends Emitter<Events> {
     const space = this.nameOf(t) ?? ''
     const level = priorityLevelOf(t.priorityLevel)
     const own = t.reviewer ?? this.settings.harness('reviewer', space, level)
-    return [{ n: 0, h: own }, ...this.settings.reviewerBackups(space, t.set, level).map((h, i) => ({ n: i + 1, h }))]
+    return [{ n: 0, h: own, ...this.allowed(t, own) }, ...this.settings.reviewerBackups(space, t.set, level).map((h, i) => ({ n: i + 1, h }))]
   }
 
   /** the reviewer a round would run with now, under the caps and out (choose.ts); the task's own run is the one asking, so
    *  it is not held against its reviewer */
   private reviewChoice(t: TaskRec): Choice<ReviewStep> {
-    return this.decide(this.nameOf(t) ?? '', this.chainOptions(this.reviewChain(t)), t.id)
+    return this.decide(this.nameOf(t) ?? '', this.chainOptions(this.reviewChain(t)), t.id, [], undefined, 'new', this.levelOf(t))
   }
 
   /** whether a task is still at the step its review belongs to: not ended, reported, stopped or archived. A merge

@@ -1525,3 +1525,13 @@ that records one. Nothing for this; the lesson it did learn is already in the le
 
 Not CLI-specific (AGENTS.md's "Every harness"): a task's close does not depend on the CLI of its agent; `test/engine-merge.test.ts` and
 `test/source.test.ts` ("closing from the command") run it with the engine's stand-in agent and the `shepherdr task close` command.
+
+## Not from upstream: models kept for a priority, built here (SHE-212)
+
+Checked on 2026-12-04 against `upstream/main` and `upstream/v2.0`, read only, after `git fetch upstream main v2.0 --tags`. Searched:
+`git grep -n -i 'minPriority\|kept for\|reserve'` on both refs over `server`, `shared`, `src` and `docs` (no reservation of a model
+by priority; the hits are the word "kept" in its ordinary sense and the spaces' priority order); `git log upstream/main -i
+--grep=priority` and `--grep=reserve` (the same four commits as above, none about a model's priority); the public issues, read
+only (`gh issue list -R eliasstravik/shepherdr --state all --search 'priority model reserve'`, nothing). Nothing to port: a model
+kept for a priority (`models.minPriority`), its skip-to-backup chain rule and the Priority tab's section are built here, on
+the priority levels of the section above.

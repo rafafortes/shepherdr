@@ -564,6 +564,28 @@ describe('the Limits providers that nothing uses yet: listed after the used ones
   })
 })
 
+// a task whose every model is kept for a higher priority (models.minPriority) waits in the blocked group under its own title, never
+// as 0 allowed: the Queue says what holds it (SHE-212)
+describe('models kept for a priority: the waiting group names them', () => {
+  test('every model kept: the group says so, and a mix with a 0 says both', () => {
+    const kept = waitingOf(
+      input(settings(), {
+        held: [held({ id: 'K-1', why: 'blocked', blockedBy: { zero: false, unavailable: false, kept: true }, words: 'Haiku 5.5 is kept for high priority and above' })],
+      }),
+    )
+    expect(kept.groups.find((g) => g.id === 'blocked')).toMatchObject({ title: 'Every model kept for a higher priority', tasks: [{ id: 'K-1' }] })
+    const mixed = waitingOf(
+      input(settings(), {
+        held: [
+          held({ id: 'K-2', why: 'blocked', blockedBy: { zero: false, unavailable: false, kept: true }, words: 'x' }),
+          held({ id: 'B-2', why: 'blocked', blockedBy: { zero: true, unavailable: false }, words: 'y' }),
+        ],
+      }),
+    )
+    expect(mixed.groups.find((g) => g.id === 'blocked')).toMatchObject({ title: 'Every model blocked or kept for a higher priority' })
+  })
+})
+
 describe('0 in the waiting groups: blocked, set to 0 tasks, and the rest unchanged', () => {
   test('a task every model of which is blocked waits in its own group, with the blocked entry named; 0 tasks groups by where they are set', () => {
     const w = waitingOf(

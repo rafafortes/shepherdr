@@ -227,6 +227,11 @@
     and the same priority again is offered only to take a move that waits. **Set priority** is the command with you as
     its author, never held to `coordinator.maxPriority`, and answers in the command's own words; a move the caps, a
     blocked CLI or a missing install refuse is said as the command says it, with nothing changed, and the dialog stays.
+- **Models kept for a priority.** A model can be kept for `high` or `critical` (Settings → Models → Priority, or
+  `models.minPriority`): a task below that level skips it to its next backup and, when every model of its chain is kept,
+  waits held as *blocked*, its row saying `Haiku 5.5 is kept for high priority and above`. Raise the task to start it on the
+  kept model; a human's Start with… picks it anyway, with a warning. [Settings](settings.md#models-kept-for-a-priority) has
+  the rule.
 - **Models by priority.** A priority picks the models: Settings → Models → Priority ([settings](settings.md#models-by-priority)) names, for
   `high` and `critical`, a whole chain for the tasks' agents and another for their reviewers (a primary and up to ten
   backups each), or say **Same as Normal**, which is every level's default and changes nothing: a task of that priority

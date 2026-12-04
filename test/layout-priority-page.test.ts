@@ -191,7 +191,8 @@ describe.skipIf(!browser)('Settings → Models → Priority', () => {
     const page = await ctx.newPage()
     try {
       await openPage(page, true)
-      const cards = page.locator('[data-priority-page] section[aria-label]')
+      // the section of models kept for a priority (KeptModels.tsx) is not a level's card
+      const cards = page.locator('[data-priority-page] section[aria-label]:not([data-kept-models])')
       expect(await cards.evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')))).toEqual(['Everywhere', 'vm-str', 'Spaces that set nothing'])
       const vmCard = page.getByRole('region', { name: 'vm-str', exact: true })
       expect(await vmCard.getByRole('heading', { level: 4 }).allTextContents()).toEqual(['Tasks · High', 'Tasks · Critical', 'Reviewer · High', 'Reviewer · Critical'])

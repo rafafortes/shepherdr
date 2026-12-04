@@ -5,6 +5,7 @@
 // (settings.ts) and the shared question that applies a change to waiting tasks (apply-waiting.ts) read their names from
 // here, so they cannot disagree on which key is which.
 import { MAX_BACKUPS } from './chain-length.ts'
+import { MIN_PRIORITY_KEY } from './kept-models.ts'
 import { RAISED_LEVELS, type RaisedLevel } from './priority.ts'
 
 /** the roles a level sets models for: a task's agent and its reviewer (not the coordinator, not the advisor) */
@@ -69,4 +70,4 @@ export const MAX_PRIORITY_KEY = 'coordinator.maxPriority'
 
 /** whether a Settings key is the human's alone: a coordinator's chat and a task's agent never set or unset it, as they never
  *  choose the models of a priority or their own limit on it */
-export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || levelKeyOf(key) !== undefined
+export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || levelKeyOf(key) !== undefined

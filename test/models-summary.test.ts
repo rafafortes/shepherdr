@@ -729,3 +729,29 @@ describe('a provider or a model named outside its harness group', () => {
     expect(patternName('pi.spark/qwen3.8-flash-next-mlx4-mtp-tensorfold')).toBe(keyWords('pi.spark/qwen3.8-flash-next-mlx4-mtp-tensorfold'))
   })
 })
+
+// models.minPriority in the Summary (models-summary.ts keptWarningsOf): a model kept for a level above Normal that sits in
+// Normal's chain is a risk warning naming the chain and the slot; kept for Critical, High's chain follows Normal and says so.
+describe('models.minPriority: a kept model in Normal’s chain is a warning, naming the chain and the slot', () => {
+  test('kept for High: Normal’s Tasks primary is named, and High (its own chain or not) is not in it', () => {
+    const s = settings({ everywhere: { 'task.agent': 'pi', 'task.model': GO_ID, 'models.minPriority': `pi.opencode-go=high` } })
+    const kept = modelsSummary(input(s, ledger('sum-kept-high'))).warnings.filter((w) => w.id.startsWith('kept:'))
+    expect(kept.length).toBeGreaterThan(0)
+    expect(kept[0]).toMatchObject({ level: 'risk', go: { slot: 'task.0' } })
+    expect(kept[0]?.words).toContain('is kept for high priority and above')
+    expect(kept[0]?.words).toContain('in the Normal chain: Normal tasks skip it and take the next backup.')
+  })
+
+  test('kept for Critical: High follows Normal’s chain, so the warning says High too', () => {
+    const s = settings({ everywhere: { 'task.agent': 'pi', 'task.model': GO_ID, 'models.minPriority': `pi.opencode-go=critical` } })
+    const kept = modelsSummary(input(s, ledger('sum-kept-critical'))).warnings.filter((w) => w.id.startsWith('kept:'))
+    expect(kept[0]?.words).toContain('is kept for critical priority')
+    expect(kept[0]?.words).toContain('which High follows too')
+    expect(kept[0]?.words).toContain('Normal and High tasks skip it')
+  })
+
+  test('no kept model, no warning', () => {
+    const s = settings({ everywhere: { 'task.agent': 'pi', 'task.model': GO } })
+    expect(modelsSummary(input(s, ledger('sum-kept-none'))).warnings.filter((w) => w.id.startsWith('kept:'))).toEqual([])
+  })
+})

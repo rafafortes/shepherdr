@@ -116,6 +116,8 @@ function roomNext(r: RestartRoom, start?: 'now' | 'later'): string {
 function Sheet({ chat, name, current, start }: Opening) {
   const [info, setInfo] = useState<RestartInfo | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // the warning of a start on a model kept for a higher priority (models.minPriority): shown, and Done closes the dialog
+  const [notice, setNotice] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [kind, setKind] = useState('')
   const [model, setModel] = useState('')
@@ -170,6 +172,8 @@ function Sheet({ chat, name, current, start }: Opening) {
     ).catch((e: Error) => ({ ok: false, error: e.message }))
     setBusy(false)
     if (r.ok === false) return setError(r.error || (live ? 'It could not be switched.' : 'It could not be restarted.'))
+    // the human's choice went through, but on a model kept for a higher priority: the dialog stays to say so (Done closes it)
+    if ('warning' in r && r.warning) return setNotice(r.warning)
     close()
   }
   const task = chat.includes('/')
@@ -208,20 +212,31 @@ function Sheet({ chat, name, current, start }: Opening) {
       title={start === 'later' ? `Start ${name} with?` : start ? `Start ${name} now?` : task ? `Restart ${name} agent?` : 'Restart coordinator?'}
       onCancel={close}
       buttons={
-        <>
-          {/* an explicit path: the same CLI's own switch keeps the turn, session, worktree and branch. Restart stays
-              the other button, and the only one where this CLI has no switch or the agent is busy. */}
-          {canLive ? (
-            <Primary autoFocus disabled={!info || busy || unavailable || held} onClick={() => go(true)}>
-              {busy ? 'Switching…' : 'Switch to'}
-            </Primary>
-          ) : null}
-          <Primary autoFocus={!canLive} disabled={!info || busy || unavailable || held} onClick={() => go(false)}>
-            {start === 'later' ? (busy ? 'Saving…' : 'Save') : start ? (busy ? 'Starting…' : 'Start now') : busy ? 'Restarting…' : 'Restart'}
+        notice ? (
+          <Primary autoFocus onClick={close}>
+            Done
           </Primary>
-        </>
+        ) : (
+          <>
+            {/* an explicit path: the same CLI's own switch keeps the turn, session, worktree and branch. Restart stays
+              the other button, and the only one where this CLI has no switch or the agent is busy. */}
+            {canLive ? (
+              <Primary autoFocus disabled={!info || busy || unavailable || held} onClick={() => go(true)}>
+                {busy ? 'Switching…' : 'Switch to'}
+              </Primary>
+            ) : null}
+            <Primary autoFocus={!canLive} disabled={!info || busy || unavailable || held} onClick={() => go(false)}>
+              {start === 'later' ? (busy ? 'Saving…' : 'Save') : start ? (busy ? 'Starting…' : 'Start now') : busy ? 'Restarting…' : 'Restart'}
+            </Primary>
+          </>
+        )
       }
     >
+      {notice ? (
+        <p role="status" className="text-pretty text-need-fg">
+          {notice}
+        </p>
+      ) : null}
       {info ? (
         <div data-restart className="flex flex-col gap-4">
           <div className="flex flex-col gap-2.5 text-fg">

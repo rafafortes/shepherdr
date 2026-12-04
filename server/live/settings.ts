@@ -11,6 +11,7 @@ import { cpus, totalmem } from 'node:os'
 import { NOTIFY, NOTIFY_DEFAULT, NOTIFY_KEY } from '../../shared/alerts.ts'
 import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/chain-length.ts'
 import type { SetBy } from '../../shared/brief.ts'
+import { formatMinPriority, MIN_PRIORITY_KEY, parseMinPriority, type KeptEntry } from '../../shared/kept-models.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
@@ -801,6 +802,15 @@ export const CATALOG: Section[] = [
         text: true,
         hint: `Most agents of one provider or model at once: pi.spark=4 caps every model of pi's spark provider, claude/claude-opus-5-5=2 one model (a model's own entry wins). Set at this machine or Everywhere it is the machine's total, for every space together; set for a space, that space's own sub-limit inside it (its own runs only). A task waits for a free slot of its model, and the others start past it. 0 blocks a model: nothing new starts on it, in any role, and a task whose every model is blocked is held until a limit changes. Agents already running on it keep running. Counts this machine's tasks and coordinators on it; requests from other apps on the same server are not seen. No entry: no cap per model (unlimited). Off: no caps at all.`,
       },
+      {
+        // a model kept for a priority: the tasks below that level never run on it (kept-models.ts, choose.ts); set in the
+        // Priority tab of Settings → Models, or here as claude/claude-haiku-5-5=high, pi.anthropic=critical
+        label: 'Models kept for a priority',
+        key: MIN_PRIORITY_KEY,
+        value: 'off',
+        text: true,
+        hint: "Keeps a model for the tasks at or above a priority: claude/claude-haiku-5-5=high keeps Haiku 5.5 for High and Critical tasks, pi.anthropic=critical keeps every pi Anthropic model for Critical ones. A provider (claude, pi.anthropic) or one model (claude/claude-haiku-5-5; its own entry wins over its provider's). A task below the level never starts, resumes or takes over on it: that model counts as blocked for that task alone, so its chain goes on to the next model, and a task whose every model is kept waits and says why. Agents already running on it keep running. Coordinators and the advisor are outside it. Off: no models kept.",
+      },
     ],
   },
   {
@@ -1320,7 +1330,10 @@ export class Settings {
       else if (key === 'heartbeat.when') value = timeRule(value)
       else if (key === 'heartbeat.on') value = eventsText(eventRules(value))
       else if (key === 'time.zone') value = value.trim()
-      else if (key === 'models.maxAtOnce') {
+      else if (key === MIN_PRIORITY_KEY) {
+        const p = parseMinPriority(value)
+        value = p.ok && p.entries.length ? formatMinPriority(p.entries) : 'off'
+      } else if (key === 'models.maxAtOnce') {
         // old provider names are written in the harness form, and a model's own limit above its provider's is lowered to it:
         // the note says what was kept instead
         const fit = fitCaps(value)
@@ -1728,6 +1741,13 @@ export class Settings {
    *  replaces the machine's total */
   maxAtOnce(space?: string): MaxEntry[] {
     const p = parseMaxAtOnce(this.pick('models.maxAtOnce', space ? { space } : 'machine').value)
+    return p.ok ? p.entries : []
+  }
+
+  /** the models kept for a priority (models.minPriority), as entries, read at this space (its own, else the machine's); none
+   *  while it is off or can't be read (kept-models.ts). The engine asks keptFor of them for a task's level (choose.ts) */
+  minPriority(space?: string): KeptEntry[] {
+    const p = parseMinPriority(this.pick(MIN_PRIORITY_KEY, space ? { space } : 'machine').value)
     return p.ok ? p.entries : []
   }
 
@@ -2239,6 +2259,10 @@ export function refuse(key: string, value: string): string | undefined {
   }
   if (key === 'models.maxAtOnce') {
     const p = parseMaxAtOnce(value)
+    if (!p.ok) return p.error
+  }
+  if (key === MIN_PRIORITY_KEY) {
+    const p = parseMinPriority(value)
     if (!p.ok) return p.error
   }
   // a space's extra launch flags (SHEP-266): checked against that CLI at set time, like a task's --flags. An empty
