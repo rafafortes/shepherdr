@@ -39,3 +39,36 @@ describe('models.minPriority names a model the way each CLI keys its runs', () =
     })
   }
 })
+
+describe('the kept-model picker builds CLI, provider and model choices from keepable', () => {
+  test('groups single-account CLIs and multi-provider harnesses, with readable labels', async () => {
+    const { buildKeptPicker } = await import('../shared/kept-models.ts')
+    const keepable = [
+      { pattern: 'claude', words: 'Claude Code' },
+      { pattern: 'claude/claude-haiku-5-5', words: 'Claude Code · Haiku 5.5' },
+      { pattern: 'claude-ceo', words: 'Claude Code (ceo)' },
+      { pattern: 'claude-ceo/claude-opus-5-5', words: 'Claude Code (ceo) · Opus 5.5' },
+      { pattern: 'pi.anthropic', words: 'pi · Anthropic API' },
+      { pattern: 'pi.anthropic/claude-haiku-5-5', words: 'pi · Anthropic API · Haiku 5.5' },
+      { pattern: 'pi.spark', words: 'pi · Spark (local)' },
+      { pattern: 'pi.spark/qwen3.8-flash', words: 'pi · Spark (local) · Qwen 3.8 Flash' },
+      { pattern: 'opencode.opencode-go', words: 'OpenCode · OpenCode Go' },
+      { pattern: 'opencode.opencode-go/deepseek-v4.1-flash', words: 'OpenCode · OpenCode Go · DeepSeek V4.1 Flash' },
+    ]
+    const clis = buildKeptPicker(keepable)
+    expect(clis.map((c) => c.id)).toEqual(['claude', 'claude-ceo', 'pi', 'opencode'])
+    expect(clis[0]).toMatchObject({ label: 'Claude Code', whole: 'claude' })
+    expect(clis[0].models).toEqual([{ pattern: 'claude/claude-haiku-5-5', label: 'Haiku 5.5' }])
+    expect(clis[1]).toMatchObject({ label: 'Claude Code (ceo)', whole: 'claude-ceo' })
+    const pi = clis[2]
+    expect(pi?.label).toBe('pi')
+    expect(pi?.providers?.map((p) => [p.pattern, p.label])).toEqual([
+      ['pi.anthropic', 'Anthropic API'],
+      ['pi.spark', 'Spark (local)'],
+    ])
+    expect(pi?.providers?.[0]?.models).toEqual([{ pattern: 'pi.anthropic/claude-haiku-5-5', label: 'Haiku 5.5' }])
+    const oc = clis[3]
+    expect(oc?.label).toBe('OpenCode')
+    expect(oc?.providers?.[0]).toMatchObject({ pattern: 'opencode.opencode-go', label: 'OpenCode Go' })
+  })
+})

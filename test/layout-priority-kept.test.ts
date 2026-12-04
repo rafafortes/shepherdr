@@ -1,10 +1,11 @@
 // Settings → Models → Priority, the section Models kept for a priority (src/KeptModels.tsx): it lists what is kept at the row
-// chosen (Everywhere, this machine or a space), adds a provider or model at a level, changes a level, removes one, and refuses a
-// text that is no pattern. On a desktop and on a phone, in a real browser (layout.ts) on the demo world.
+// chosen (Everywhere, this machine or a space), adds a model picked from the CLIs this machine offers (no free text) at a level,
+// changes a level, removes one, and never offers a model that is already kept. On a desktop and on a phone, in a real browser
+// (layout.ts) on the demo world.
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import type { Action } from '../shared/types.ts'
-import { layout, settled } from './layout.ts'
+import { layout, settled, until } from './layout.ts'
 
 const { browser, world, url } = await layout()
 const chrome = () => {
@@ -31,9 +32,20 @@ async function openPage(page: Page, phone = false) {
 
 const section = (page: Page) => page.getByRole('region', { name: 'Models kept for a priority' })
 const kept = (page: Page) => section(page).getByRole('list', { name: 'Kept models' })
+/** the option values of a native select */
+const values = (page: Page, name: string) =>
+  section(page)
+    .getByRole('combobox', { name })
+    .locator('option')
+    .evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))
+/** pick a native select value and let the save settle */
+const pick = async (page: Page, name: string, value: string) => {
+  await section(page).getByRole('combobox', { name }).selectOption(value)
+  await settled(page)
+}
 
 describe.skipIf(!browser)('Settings → Models → Priority: models kept for a priority', () => {
-  test('desktop: lists what is kept at the row chosen, adds one at a level, changes its level and removes it', async () => {
+  test('desktop: pick a CLI and a model and it is kept at once (no button), then change its level and remove it', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openPage(page)
@@ -42,49 +54,65 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
       expect(await section(page).getByRole('combobox', { name: 'Set for' }).inputValue()).toBeTruthy()
       expect(await kept(page).count()).toBe(0)
       expect(await section(page).textContent()).toContain('Nothing is kept')
-      // a model, kept for High and above: written at Everywhere, and listed with its words and its level
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('claude/claude-haiku-5-5')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      await settled(page)
+      // no free-text box, no separate "Keep for this level" button: the picks are selects
+      expect(await section(page).getByRole('textbox', { name: 'Model or provider to keep' }).count()).toBe(0)
+      expect(await section(page).getByRole('button', { name: 'Keep for this level' }).count()).toBe(0)
+      // a model, picked from the CLI's list: it is added to the list and saved at once (default High and above)
+      await pick(page, 'CLI to keep', 'claude')
+      expect((await values(page, 'Model to keep')).includes('claude/claude-haiku-5-5')).toBe(true)
+      await pick(page, 'Model to keep', 'claude/claude-haiku-5-5')
+      await until(
+        () => kept(page).getByRole('listitem').count(),
+        (n) => n === 1,
+      )
       const item = kept(page).getByRole('listitem')
       expect(await item.count()).toBe(1)
       expect(await item.getAttribute('data-kept')).toBe('claude/claude-haiku-5-5')
       expect(await item.getByRole('button', { name: 'high', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      // the model is no longer offered (already kept)
+      await pick(page, 'CLI to keep', 'claude')
+      expect((await values(page, 'Model to keep')).includes('claude/claude-haiku-5-5')).toBe(false)
       // its level moves to Critical, and back out of the list when removed
-      await item.getByRole('button', { name: 'critical', exact: true }).click()
+      await kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).click()
       await settled(page)
       expect(await kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).getAttribute('aria-pressed')).toBe('true')
       await kept(page)
         .getByRole('listitem')
         .getByRole('button', { name: /^Remove / })
         .click()
-      await settled(page)
-      expect(await kept(page).count()).toBe(0)
+      await until(
+        () => kept(page).count(),
+        (n) => n === 0,
+      )
     } finally {
       await page.close()
     }
   })
 
-  test('a text that is no pattern or level is refused where it is typed, and a model kept twice is refused', async () => {
+  test('a whole CLI can be picked, and an already-kept one is not offered twice', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openPage(page)
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('Haiku 5.5')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      expect(await section(page).getByRole('status').first().textContent()).toContain('is no provider or model')
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('pi.anthropic')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      await settled(page)
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('pi.anthropic')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      await settled(page)
-      expect(await section(page).textContent()).toContain('is kept already')
+      // Codex is a single-account CLI: pick it, then keep the whole CLI at once
+      await pick(page, 'CLI to keep', 'codex')
+      await pick(page, 'Model to keep', 'codex')
+      await until(
+        () => kept(page).locator('[data-kept="codex"]').count(),
+        (n) => n === 1,
+      )
+      expect(await kept(page).locator('[data-kept="codex"]').count()).toBe(1)
+      // kept already: the whole-CLI option is not offered again
+      await pick(page, 'CLI to keep', 'codex')
+      expect((await values(page, 'Model to keep')).includes('codex')).toBe(false)
       // the demo world is shared by the tests of this file: the entry this one keeps is taken out again
       await kept(page)
-        .locator('[data-kept="pi.anthropic"]')
+        .locator('[data-kept="codex"]')
         .getByRole('button', { name: /^Remove / })
         .click()
-      await settled(page)
+      await until(
+        () => kept(page).count(),
+        (n) => n === 0,
+      )
     } finally {
       await page.close()
     }
@@ -95,23 +123,28 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
     try {
       await openPage(page)
       // Codex is Normal's backup in the demo: kept for High, the section names the chain and the slot, and the Summary carries it
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('codex')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      await settled(page)
+      await pick(page, 'CLI to keep', 'codex')
+      await pick(page, 'Model to keep', 'codex')
+      await until(
+        () => kept(page).locator('[data-kept="codex"]').count(),
+        (n) => n === 1,
+      )
       expect(await section(page).getByRole('status').first().textContent()).toContain('is kept for high priority and above, but it is')
       expect(await section(page).getByRole('status').first().textContent()).toContain('in the Normal chain')
       await kept(page)
         .locator('[data-kept="codex"]')
         .getByRole('button', { name: /^Remove / })
         .click()
-      await settled(page)
-      expect(await kept(page).count()).toBe(0)
+      await until(
+        () => kept(page).count(),
+        (n) => n === 0,
+      )
     } finally {
       await page.close()
     }
   })
 
-  test('a phone gets the section in one column, with its buttons inside the page', async () => {
+  test('a phone gets the section in one column, with its picks inside the page', async () => {
     const ctx = await chrome().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     const page = await ctx.newPage()
     try {
@@ -119,12 +152,27 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
       const box = await section(page).boundingBox()
       expect(box).not.toBeNull()
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(390)
-      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('pi.anthropic')
-      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
-      await settled(page)
+      await pick(page, 'CLI to keep', 'claude')
+      await pick(page, 'Model to keep', 'claude/claude-haiku-5-5')
+      await until(
+        () => kept(page).getByRole('listitem').count(),
+        (n) => n === 1,
+      )
       expect(await kept(page).getByRole('listitem').count()).toBe(1)
-      const btn = await section(page).getByRole('button', { name: 'Keep for this level' }).boundingBox()
-      expect((btn?.x ?? 0) + (btn?.width ?? 0)).toBeLessThanOrEqual(390)
+      // the picks stay inside the page
+      for (const name of ['Set for', 'Keep for level', 'CLI to keep']) {
+        const b = await section(page).getByRole('combobox', { name }).boundingBox()
+        if (b) expect(b.x + b.width).toBeLessThanOrEqual(390)
+      }
+      // clean up the shared demo world
+      await kept(page)
+        .locator('[data-kept="claude/claude-haiku-5-5"]')
+        .getByRole('button', { name: /^Remove / })
+        .click()
+      await until(
+        () => kept(page).count(),
+        (n) => n === 0,
+      )
     } finally {
       await ctx.close()
     }
