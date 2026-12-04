@@ -62,14 +62,14 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
   test('scrolled up, a growing small log keeps growing below what is held', async () => {
     const b = browser
     if (!b || !world) return
-    // a log that is smaller than the window, growing a line a call: the tail grows below what is held, never a
-    // gap between the held lines and the lines appended to them
+    // a log that overflows the box but is smaller than the window, growing a line a call: the tail grows
+    // below what is held, never a gap between the held lines and the lines appended to them
     const original = world.gateLog.bind(world)
     let calls = 0
     world.gateLog = async () => {
       calls++
-      const total = 10 + calls
-      return { log: 'gtm.GTM-18-1733000000000-a1b2c3d4.log', live: false, total, from: 0, lines: Array.from({ length: total }, (_, i) => `line ${i + 1}`) }
+      const total = 50 + calls
+      return { log: 'gtm.GTM-18-1733000000000-a1b2c3d4.log', live: false, total, from: 0, lines: Array.from({ length: total }, (_, i) => `line ${i + 1} ${'x'.repeat(60)}`) }
     }
     const page = await b.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
     try {
@@ -89,7 +89,7 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
       // the run grows: the fresh line appears below what is held — well past the lines already on screen
       await until(
         () => log.textContent().then((t) => t ?? ''),
-        (t) => t.includes('line 13'),
+        (t) => t.includes('line 53'),
         15_000,
       )
     } finally {
