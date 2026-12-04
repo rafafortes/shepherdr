@@ -1,6 +1,8 @@
 // The demo world: each task has one agent, and tapping a task opens its chat; merging is asked in that chat.
 // A place's mode switches from the + menu of its coordinator's chat.
 import { describe, expect, test } from 'bun:test'
+import { queueFor, tasks } from '../server/demo/data.ts'
+import { Settings } from '../server/live/settings.ts'
 import { DemoWorld } from '../server/demo/world.ts'
 import { CODEX_WORDS, reviewerLineFor } from './reviewer-line.ts'
 
@@ -281,5 +283,18 @@ describe('priority-level, as the live source answers it', () => {
     const w = new DemoWorld()
     await w.act({ type: 'priority-level', chat: 'GTM-14/Agent', level: 'high', why: '  it   blocks\n three tasks ' })
     expect(w.priorityLogs['GTM-14']?.at(-1)).toMatchObject({ by: 'the human', from: 'normal', to: 'high', why: 'it blocks three tasks' })
+  })
+})
+
+describe('the queue of the demo', () => {
+  test("a To do task beside the demo's own is listed with its age, and its priority level when it has one", () => {
+    const at = { ...tasks()[0], status: 'todo' }
+    const high = { ...at, id: 'X-1', priorityLevel: 'high', age: '5m' }
+    const plain = { ...at, id: 'X-2', priorityLevel: undefined, age: '1m' }
+    const q = queueFor([...tasks(), high, plain] as never, new Settings({ everywhere: {}, machine: {}, spaces: {} }))
+    expect(q.todo.filter((t) => t.id.startsWith('X-')).map((t) => [t.id, t.level ?? null, t.words])).toEqual([
+      ['X-1', 'high', 'Added 5m ago'],
+      ['X-2', null, 'Added 1m ago'],
+    ])
   })
 })
