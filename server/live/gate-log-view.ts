@@ -91,7 +91,7 @@ function bodySize(file: string): number {
 
 /** the file's stripped lines and their total, kept per change — the byte bound keeps a many-MB log from growing memory */
 function bodyOf(file: string): { stripped: string[]; total: number } | null {
-  let st
+  let st: ReturnType<typeof statSync>
   try {
     st = statSync(file)
   } catch {

@@ -210,7 +210,7 @@ describe('the processed-line cache', () => {
     const dir = tmp('merge-log-cache-large')
     const name = logOf(dir, 'lyvora-app', 'GTM-18', 1_700_000_000_000, '')
     const before = cacheSize()
-    writeFileSync(join(dir, name), '\u00e0'.repeat(Math.floor(GATE_CACHE_MAX * 1.2)) + '\ntail\n')
+    writeFileSync(join(dir, name), `${'\u00e0'.repeat(Math.floor(GATE_CACHE_MAX * 1.2))}\ntail\n`)
     const v = readGateLog(dir, name)
     expect(v.total).toBeGreaterThan(1)
     expect(cacheSize().accounted).toBeLessThanOrEqual(before.accounted)
@@ -219,7 +219,7 @@ describe('the processed-line cache', () => {
   test('the eviction loop keeps the bound, evicting the oldest files', () => {
     const dir = tmp('merge-log-cache-eviction')
     for (let i = 0; i < 3; i++) {
-      const name = logOf(dir, 'lyvora-app', `GTM-${20 + i}`, 1_700_000_000_000 + i, 'x'.repeat(Math.floor(GATE_CACHE_MAX / 2.5)) + '\n')
+      const name = logOf(dir, 'lyvora-app', `GTM-${20 + i}`, 1_700_000_000_000 + i, `${'x'.repeat(Math.floor(GATE_CACHE_MAX / 2.5))}\n`)
       readGateLog(dir, name)
     }
     const size = cacheSize()
