@@ -95,9 +95,16 @@ describe('a read with the key', () => {
   test('a moment as a text number, a date, or nothing: the figure keeps what it can', async () => {
     const body = { windowLimits: { fiveHour: { used: 1, cap: 2, resetAt: '1794600000' }, weekly: { used: 1, cap: 2, resetAt: '' } } }
     const { fetchImpl } = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body } })
-    const got = await readCommandCode(KEY, () => NOW, { fetch: fetchImpl })
-    expect(got).toMatchObject({ figure: { windows: [{ name: '5 h', resetAt: 1794600000_000 }, { name: 'Week' }] } })
-    expect(got).not.toMatchObject({ figure: { windows: [{ name: 'Week', resetAt: expect.anything() }] } })
+    expect(await readCommandCode(KEY, () => NOW, { fetch: fetchImpl })).toEqual({
+      figure: {
+        windows: [
+          { name: '5 h', used: 1, cap: 2, usedPct: 50, resetAt: 1794600000_000 },
+          { name: 'Week', used: 1, cap: 2, usedPct: 50 },
+        ],
+        source: "from Command Code's API",
+        at: NOW,
+      },
+    })
   })
 
   test('a refill moment of 0, or a text "0", is none: a window that has not started stays, 0 of its cap and with no refill time; a real one is kept', async () => {
@@ -117,9 +124,16 @@ describe('a read with the key', () => {
     // a moment a few seconds past 1970, a date that is the epoch: epoch-ish is the same "not started", so also none
     const epoch = { windowLimits: { fiveHour: { used: 1, cap: 14, resetAt: 9_000 }, weekly: { used: 1, cap: 35, resetAt: '1970-01-01T00:00:00Z' } } }
     const second = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body: epoch } })
-    const got = await readCommandCode(KEY, () => NOW, { fetch: second.fetchImpl })
-    expect(got).toMatchObject({ figure: { windows: [{ name: '5 h' }, { name: 'Week' }] } })
-    expect(got).not.toMatchObject({ figure: { windows: [{ name: 'Week', resetAt: expect.anything() }] } })
+    expect(await readCommandCode(KEY, () => NOW, { fetch: second.fetchImpl })).toEqual({
+      figure: {
+        windows: [
+          { name: '5 h', used: 1, cap: 14, usedPct: (1 / 14) * 100 },
+          { name: 'Week', used: 1, cap: 35, usedPct: (1 / 35) * 100 },
+        ],
+        source: "from Command Code's API",
+        at: NOW,
+      },
+    })
     // a real moment, even one already past (the screen leaves a window that refilled out, not this read): kept as it is
     const real = { windowLimits: { fiveHour: { used: 2, cap: 14, resetAt: '2026-11-13T10:00:00Z' }, weekly: { used: 2, cap: 35, resetAt: 1794600000 } } }
     const third = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body: real } })
