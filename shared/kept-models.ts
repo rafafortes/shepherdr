@@ -5,7 +5,7 @@
 // The engine reads it at the task's space (choose.ts); the Priority tab of Settings → Models writes it.
 
 import { MAX_CAP_ENTRIES, MODEL_PATTERN, providerOfKey } from './model-caps.ts'
-import { type RaisedLevel, RAISED_LEVELS, priorityRank } from './priority.ts'
+import { priorityRank, RAISED_LEVELS, type RaisedLevel } from './priority.ts'
 
 /** the Settings key of the models kept for a priority */
 export const MIN_PRIORITY_KEY = 'models.minPriority'
@@ -60,3 +60,44 @@ export const mayRun = (level: RaisedLevel | 'normal', entry: KeptEntry): boolean
 
 /** the words of a level that a kept model names: `high priority and above`, `critical priority` */
 export const keptLevelWords = (level: RaisedLevel): string => (level === 'high' ? 'high priority and above' : 'critical priority')
+
+/** one model the picker can offer */
+export type KeptModelOpt = { pattern: string; label: string }
+/** one provider group in the picker (a multi-provider CLI) */
+export type KeptProviderOpt = { pattern: string; label: string; models: KeptModelOpt[] }
+/** one CLI choice in the picker: a single-account CLI with its models, or a harness with providers */
+export type KeptCliOpt = { id: string; label: string; whole?: string; providers?: KeptProviderOpt[]; models?: KeptModelOpt[] }
+
+/** the model's readable name: the keepable words with the provider/CLI words in front taken off */
+const modelLabel = (words: string, prefix: string) => (words.startsWith(`${prefix} · `) ? words.slice(prefix.length + 3) : words)
+
+/** the provider's readable name: the last part of "pi · Anthropic API" */
+const providerLabel = (words: string) => {
+  const i = words.lastIndexOf(' · ')
+  return i >= 0 ? words.slice(i + 3) : words
+}
+
+const HARNESS_NAME: Record<string, string> = { pi: 'pi', opencode: 'OpenCode' }
+
+/** the picker's choices, built from the same keepable list the server accepts (a CLI, then its provider/model, or the whole one) */
+export function buildKeptPicker(keepable: { pattern: string; words: string }[]): KeptCliOpt[] {
+  const wholeClis = keepable.filter((k) => !k.pattern.includes('.') && !k.pattern.includes('/'))
+  const providers = keepable.filter((k) => k.pattern.includes('.') && !k.pattern.includes('/'))
+  const models = keepable.filter((k) => k.pattern.includes('/'))
+  const clis: KeptCliOpt[] = []
+  for (const c of wholeClis) {
+    const ms = models.filter((m) => m.pattern.startsWith(`${c.pattern}/`)).map((m) => ({ pattern: m.pattern, label: modelLabel(m.words, c.words) }))
+    clis.push({ id: c.pattern, label: c.words, whole: c.pattern, models: ms })
+  }
+  const harnesses = [...new Set(providers.map((p) => p.pattern.slice(0, p.pattern.indexOf('.'))))]
+  for (const h of harnesses) {
+    const provs = providers
+      .filter((p) => p.pattern.startsWith(`${h}.`))
+      .map((p) => {
+        const ms = models.filter((m) => m.pattern.startsWith(`${p.pattern}/`)).map((m) => ({ pattern: m.pattern, label: modelLabel(m.words, p.words) }))
+        return { pattern: p.pattern, label: providerLabel(p.words), models: ms }
+      })
+    clis.push({ id: h, label: HARNESS_NAME[h] ?? h, providers: provs })
+  }
+  return clis
+}
