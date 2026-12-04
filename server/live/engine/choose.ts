@@ -14,6 +14,8 @@
 // of its entries; a model entry wins nothing, it adds its own limit.
 import { BLOCKED, NO_MODELS, providerOfKey, type MaxEntry, UNAVAILABLE } from '../../../shared/model-caps.ts'
 import { patternWords } from '../../../shared/harness.ts'
+import { type KeptEntry, keptLevelWords, mayRun } from '../../../shared/kept-models.ts'
+import { type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 
 /** a role that runs an agent on this machine: a task's, a coordinator's, and the headless runs (leases) of the advisor and
@@ -37,6 +39,10 @@ export interface Option<H> {
   out?: { until?: string; model?: true }
   /** its provider's usage is at or past the space's threshold (quota-switch.ts): a new start goes on to the next entry */
   quota?: QuotaHold
+  /** the words of its model for a row (`Claude Code · Haiku 5.5`), when the chain has them (chainOptions) */
+  label?: string
+  /** the human picked this model for this task (Start with…, task add by the human): models.minPriority does not apply to it */
+  allow?: true
 }
 
 /** a harness that cannot start now and why: out (its provider), full under the entry named (of the machine or of the
@@ -56,6 +62,9 @@ export interface Blocked<H> {
   /** unavailable because its CLI's list is none: the whole CLI offers no model, its own default included */
   noModels?: true
   quota?: QuotaHold
+  /** blocked by models.minPriority: a model kept for a priority the task is below (`level`): the level, the entry that keeps
+   *  it and its words. Blocked like a 0 for this task alone, so it is never waited for */
+  kept?: { level: RaisedLevel; pattern: string; label: string }
 }
 
 export interface ChooseInput<H> {
@@ -70,6 +79,11 @@ export interface ChooseInput<H> {
   /** whether a model key is not on its CLI's list of available models (models.ts excludedKey): such a model is blocked like
    *  a 0, after the caps' own 0 and before out and full. None: every model is available */
   unavailable?: (key: string) => boolean
+  /** the priority of the task choosing: with `kept`, a model kept for a higher priority is blocked for it. None for a
+   *  coordinator or the advisor, who are outside the rule */
+  level?: PriorityLevel
+  /** the entry of models.minPriority that keeps a model key, if any (read at the space; keptFor in shared/kept-models.ts) */
+  kept?: (key: string) => KeptEntry | undefined
   /** whether a model key's CLI offers no model at all (models.ts noModelsKey: its list is none): such a key is `unavailable` too,
    *  and the words say that the CLI offers no model, not that one model is off the list */
   noModels?: (key: string) => boolean
@@ -139,6 +153,12 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       skipped.push({ harness: o.harness, why: 'blocked', name: none ? cliOfKey(o.key) : o.key.toLowerCase(), unavailable: true, ...(none ? { noModels: true as const } : {}) })
       continue
     }
+    // a model kept for a higher priority than the task's: blocked for this task alone, the chain goes on to its next model
+    const keep = o.allow || input.level === undefined ? undefined : input.kept?.(o.key)
+    if (keep && !mayRun(input.level!, keep)) {
+      skipped.push({ harness: o.harness, why: 'blocked', name: keep.pattern, kept: { level: keep.level, pattern: keep.pattern, label: o.label ?? patternWords(keep.pattern) } })
+      continue
+    }
     if (o.out) {
       // a model held out names the model: its provider's other models are as free as they were
       skipped.push({ harness: o.harness, why: 'out', name: o.out.model ? o.key.toLowerCase() : providerOfKey(o.key.toLowerCase()), ...(o.out.until ? { until: o.out.until } : {}) })
@@ -199,6 +219,7 @@ export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
   if (b.why === 'out') return `${name} is out${b.until ? ` until ${b.until}` : ''}`
   if (b.noModels) return `${name} offers no model (its available models list is none)`
   if (b.unavailable) return `${name} is ${UNAVAILABLE}`
+  if (b.kept) return `${b.kept.label} is kept for ${keptLevelWords(b.kept.level)}`
   if (b.why === 'blocked') return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is blocked (0 allowed)`
   return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is at its limit (${b.cap?.count} of ${b.cap?.max} at once)`
 }
@@ -221,7 +242,14 @@ export const allBlocked = <H>(wait: Blocked<H>[]): boolean => wait.length > 0 &&
  *  where in Settings; `row`: the held row's line */
 export function blockedWords(wait: Blocked<unknown>[]): { is: string; fix: string; at: string; row: string } {
   const gone = wait.some((b) => b.unavailable)
-  const zero = wait.some((b) => !b.unavailable)
+  const zero = wait.some((b) => !b.unavailable && !b.kept)
+  // a model kept for a higher priority than the task's: the words name the models (capWords), as the row of a task that
+  // is kept from every model it may use says (`Haiku 5.5 is kept for high priority and above`)
+  if (wait.every((b) => b.kept)) return { is: 'kept for a higher priority', fix: 'raise the task, or change the models kept', at: ' in Settings → Models → Priority', row: wait.map((b) => capWords(b as Blocked<unknown>)).join('; ') }
+  if (wait.some((b) => b.kept)) {
+    const parts = [zero ? '0 allowed' : '', gone ? 'unavailable' : '', 'kept for a higher priority'].filter(Boolean).join(', or ')
+    return { is: `blocked (${parts})`, fix: 'change its agent, a limit, the models kept, or raise the task', at: ' in Settings', row: `Blocked: every model it may use is ${parts}` }
+  }
   // what the unavailable ones are: off their CLI's list, on a CLI that offers no model at all, or both
   const none = wait.some((b) => b.noModels)
   const off = none ? (wait.some((b) => b.unavailable && !b.noModels) ? `${UNAVAILABLE} or ${NO_MODELS}` : NO_MODELS) : UNAVAILABLE
@@ -247,6 +275,7 @@ export function waitWords<H>(wait: Blocked<H>[], o: { words?: (h: H) => string; 
       if (b.why === 'quota' && b.quota) return `${words(b.harness)} (${quotaWords(b.quota)}${untilWords(b.quota)})`
       if (b.why === 'out') return `${words(b.harness)} (out${b.until ? ` until ${b.until}` : ''})`
       if (b.unavailable) return `${words(b.harness)} (${b.noModels ? 'its CLI offers no model' : UNAVAILABLE})`
+      if (b.kept) return `${words(b.harness)} (kept for ${keptLevelWords(b.kept.level)})`
       const c = b.cap!
       const where = c.scope === 'space' ? ` in ${shown(c.space!)}` : ''
       if (b.why === 'blocked') return `${words(b.harness)}${where} (${BLOCKED})`
@@ -270,6 +299,7 @@ export function waitShort<H>(wait: Blocked<H>[], shown: (space: string) => strin
       if (b.why === 'out') return `${name(b)} out`
       if (b.unavailable) return `${name(b)} not available`
       const c = b.cap!
+      if (b.kept) return `${name(b)} kept for ${b.kept.level}`
       if (b.why === 'blocked') return `${name(b)} blocked${c.scope === 'space' ? ` in ${shown(c.space!)}` : ''}`
       return `${name(b)} ${c.count}/${c.max}${c.scope === 'space' ? ` in ${shown(c.space!)}` : ''}`
     })

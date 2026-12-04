@@ -10,7 +10,10 @@ import { covers } from './engine/choose.ts'
 import { fitHarness } from './restart.ts'
 import { agentRow, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
 import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
-import { keyOf } from './models-summary.ts'
+import { keyOf, keyWords, providerWords } from './models-summary.ts'
+import { MIN_PRIORITY_KEY } from '../../shared/kept-models.ts'
+import { isSingleAccount } from '../../shared/harness.ts'
+import { providerOfKey } from '../../shared/model-caps.ts'
 import { placeId } from './places.ts'
 import type { QuotaHold } from './quota-switch.ts'
 
@@ -36,6 +39,28 @@ export const PLAIN_COLUMNS: ModelsMatrix['plain'] = [
   { key: 'merge.train', title: 'Merge train', options: optionsOf('merge.train') },
   { key: 'backup.watchReturn', title: 'When the primary is back', options: optionsOf('backup.watchReturn'), aside: true },
 ]
+
+/**
+ * What the Priority tab offers to keep for a priority (models.minPriority): each single-account CLI of the table (`claude-ceo`),
+ * each model its CLIs offer (`claude-ceo/claude-haiku-5-5`, `pi.anthropic/claude-haiku-5-5`) and each provider of a multi-provider
+ * CLI (`pi.anthropic`), with its words. A pattern in it is one the parser takes (kept-models.ts).
+ */
+function keepableOf(s: Settings, slots: MatrixSlot[]): { pattern: string; words: string }[] {
+  const out = new Map<string, string>()
+  for (const x of slots)
+    for (const c of x.clis) {
+      const kind = kindOf(c)
+      if (!kind) continue
+      if (isSingleAccount(kind)) out.set(kind, CLI_NAME[kind] ?? kind)
+      for (const m of catalogOf(s, kind).models) {
+        const key = keyOf(kind, m.id)
+        out.set(key, keyWords(key))
+        const provider = providerOfKey(key)
+        if (provider.includes('.')) out.set(provider, providerWords(provider))
+      }
+    }
+  return [...out].map(([pattern, words]) => ({ pattern, words }))
+}
 
 /** the home space's key: its settings are the `~` level (places.ts placeId.home) */
 const HOME = '~'
@@ -161,7 +186,8 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
   const slots = priority ? prioritySlots() : matrixSlots()
   const roles = priority ? LEVEL_ROLES_TABLE : ROLES
   const plain = priority ? [] : PLAIN_COLUMNS
-  const keys = keysOfSlots(slots, plain)
+  // the priority table carries the models kept for a priority (models.minPriority) in every row: its Settings value and where it is set
+  const keys = [...keysOfSlots(slots, plain), ...(priority ? [MIN_PRIORITY_KEY] : [])]
   const levels = matrixLevels(s, machine, spaces, opts.include, keys)
   const rows: MatrixRow[] = levels.map(({ id, name, kind, level }) => {
     const values = Object.fromEntries(keys.map((k) => [k, valueAt(s, k, level, kind)]))
@@ -244,5 +270,5 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
       const kind = kindOf(c)
       if (kind && !catalog[CLI_NAME[kind] ?? kind]) catalog[CLI_NAME[kind] ?? kind] = catalogOf(s, kind)
     }
-  return { machine: { id: placeId.machine(machine.host), name: machine.name }, slots, plain, rows, catalog }
+  return { machine: { id: placeId.machine(machine.host), name: machine.name }, slots, plain, rows, catalog, ...(priority ? { keepable: keepableOf(s, slots) } : {}) }
 }

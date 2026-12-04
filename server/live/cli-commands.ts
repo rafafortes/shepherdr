@@ -49,7 +49,7 @@ import { accountIds } from './cli-accounts.ts'
 import { HELD_NAMED, HOME_NO_PLACE, minutesOf, statusLine } from './cli-shared.ts'
 import { swallowedReport } from './debug.ts'
 import type { Run } from './engine/choose.ts'
-import { age, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type LevelRuns, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
+import { age, backupHarness, checkTitle, type Engine, ended, fitStatus, type HeldWhy, type LevelRuns, type Retune, type TaskRec, waitingLine } from './engine/engine.ts'
 import { validateBase } from './engine/git.ts'
 import { clockOf, HOLD_DEFAULT, HOLD_MAX } from './engine/line-hold.ts'
 import type { LineView } from './engine/merge.ts'
@@ -62,7 +62,7 @@ import type { Machines } from './machines.ts'
 import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
 import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, noModels, scopeKeyOf, scopeView } from './models.ts'
-import { keyWords } from './models-summary.ts'
+import { keyOf, keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
 import { asMode, HOST, NAME, type Places, placeId, type Space, shortId } from './places.ts'
@@ -72,6 +72,7 @@ import { reviewerWords, reviewRunLine, settingsBlock } from './prompts.ts'
 import type { RequestedNewsMailbox } from './requested-news.ts'
 import { type Resources, lines as resourceLines } from './resources.ts'
 import { fitHarness, type Harness, harnessProblem, harnessWords } from './restart.ts'
+import { keptLevelWords } from '../../shared/kept-models.ts'
 import { readPromptFile, runReviewInPane } from './review-pane.ts'
 import { FINDINGS_MAX, keepFindings, reviewerPromptFile, reviewerPromptPath } from './reviewer-prompt.ts'
 import { SECRET_NAME, type Vault } from './secrets.ts'
@@ -281,6 +282,38 @@ export class CliCommands {
     throw new Error(
       `Not set: you may ${you} by yourself (${MAX_PRIORITY_KEY}), and ${level} is above it. Lowering is always yours. Tell the human why it should be ${level}: they can set it themselves (shepherdr task priority <id> ${level}), or raise your limit in Settings → Agents → Highest priority it may set.`,
     )
+  }
+
+  /**
+   * models.minPriority at task add: a model that the task's chain names (its agent, its reviewer and their backups) and that is
+   * kept for a level above the task's is refused to a coordinator, which gives a task no priority of its own, with the reason.
+   * The human's agent and reviewer run as typed (`ok`: their keys, recorded as keptOk) with a warning; a kept backup is
+   * skipped when its turn comes, and the warning says so.
+   */
+  private keptAtAdd(ctx: { chat?: string }, space: string, level: PriorityLevel, agent: Partial<Harness>, reviewer: Partial<Harness>, set: Record<string, string>) {
+    const coordinator = !!ctx.chat && !ctx.chat.includes('/')
+    const full = (x: Partial<Harness>, d: Harness): Harness => ({ kind: x.kind ?? d.kind, model: x.model ?? d.model, effort: x.effort ?? d.effort })
+    const own = full(agent, this.settings.harness('task', space, level))
+    const rev = full(reviewer, this.settings.harness('reviewer', space, level))
+    const named: { h: Harness; what: string; mine: boolean }[] = [
+      { h: own, what: 'its agent', mine: true },
+      ...this.engine.backupsFor('task', space, set, level).flatMap((p) => (p.to ? [{ h: backupHarness(p.to, own), what: 'a backup', mine: false }] : [])),
+      { h: rev, what: 'its reviewer', mine: true },
+      ...this.settings.reviewerBackups(space, set, level).map((b) => ({ h: backupHarness(b, rev), what: 'a reviewer backup', mine: false })),
+    ]
+    const ok: string[] = []
+    const warnings: string[] = []
+    for (const n of named) {
+      const k = this.engine.keptBy(space, n.h, level)
+      if (!k) continue
+      if (coordinator)
+        throw new Error(
+          `Not added: ${k.label} is kept for ${keptLevelWords(k.level)} (models.minPriority), and this task is ${level}: ${n.what} can't be it. Name another model, or have the human give the task the priority it needs.`,
+        )
+      if (n.mine) ok.push(keyOf(n.h.kind, n.h.model))
+      warnings.push(`${k.label} is kept for ${keptLevelWords(k.level)}: ${n.mine ? 'this task runs on it anyway, as you chose' : `${n.what} of this task skips it, as the rule says`}.`)
+    }
+    return { ok, warnings }
   }
 
   /**
@@ -1688,6 +1721,9 @@ export class CliCommands {
       // --flags (or --set flags=) is checked against the CLI this task will actually run, once, here
       const flags = flagsOf(p, this.settings, pr.name, reads.level)
       const reviewer = reviewerOf(p, this.settings, reads)
+      // models.minPriority: a model this task's chain names that is kept for a higher level than the task's (refused to a
+      // coordinator, warned to the human, who runs on what it typed)
+      const kept = this.keptAtAdd(ctx, pr.name, priorityLevelOf(level), agent, reviewer, set)
       // --pr: an open pull request this task takes. Resolved here, before the task and its worktree exist, so a wrong
       // number, a fork, another repo or base, or another task's pull request is refused before anything is pushed.
       const taken = one(p, 'pr') ? await this.engine.prToTake(pr.name, one(p, 'pr')!, one(p, 'base') ?? pr.base) : undefined
@@ -1709,8 +1745,9 @@ export class CliCommands {
         priority: p.flags.has('priority'),
         level: level ? { level, by: this.levelBy(ctx), why: one(p, 'why') } : undefined,
       })
+      if (kept.ok.length) this.engine.keepOk(t, kept.ok)
       // a task added at a level that is not normal says so at the end of its answer; a normal one's words stay as they were
-      const raised = t.priorityLevel ? ` Its priority is ${t.priorityLevel}${t.priorityLevel === 'critical' ? ', which is first in line as well' : ''}.` : ''
+      const raised = (t.priorityLevel ? ` Its priority is ${t.priorityLevel}${t.priorityLevel === 'critical' ? ', which is first in line as well' : ''}.` : '') + kept.warnings.map((w) => ` ${w}`).join('')
       // one added for a time has no agent yet: nothing of Settings is read until it starts
       if (t.scheduled) {
         const starts = startsWords(t.scheduled.at, Date.now(), this.settings.zone())

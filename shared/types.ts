@@ -957,6 +957,9 @@ export interface ModelsMatrix {
   rows: MatrixRow[]
   /** by the CLI's name (Codex, Claude Code, pi): what each one takes */
   catalog: Record<string, MatrixCatalog>
+  /** the priority table only: what models.minPriority can keep for a priority, each as its pattern and its words (a CLI, a model
+   *  key, a provider) */
+  keepable?: { pattern: string; words: string }[]
 }
 
 /** where a change of a task's priority would move its agent, once it has started (the Priority… dialog): the target as its row

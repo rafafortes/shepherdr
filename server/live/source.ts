@@ -2927,7 +2927,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     if (busy) return busy
     if (this.engine.machineryHoldsAgent(t)) return { why: 'a review round, or its way into main, is under way', until: 'that is over' }
     const space = this.places.space(t.project)?.name ?? ''
-    const c = this.engine.decide(space, this.engine.chainOptions([{ h: to }]), t.id, plus, undefined, 'strict')
+    const c = this.engine.decide(space, this.engine.chainOptions([{ h: to }]), t.id, plus, undefined, 'strict', this.engine.levelOf(t))
     if ('wait' in c) return { why: this.engine.capHoldWords(c.wait as unknown as Blocked<null>[]), until: `${harnessWords(fitHarness(to))} has room` }
     return undefined
   }
@@ -4032,7 +4032,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         // space does, and the runs this pass started count against it
         const space = this.places.space(t.project)?.name ?? ''
         // the primary's own outage is the one this pass is taking back: its answer is in, so only the caps count here
-        const to = this.engine.decide(space, [{ harness: primary, key: keyOf(primary.kind, primary.model) }], t.id, extraRuns, undefined, 'strict')
+        const to = this.engine.decide(space, [{ harness: primary, key: keyOf(primary.kind, primary.model) }], t.id, extraRuns, undefined, 'strict', this.engine.levelOf(t))
         if ('wait' in to) {
           // a blocked primary (0 allowed) takes nothing back, and it is not a cap that a start waits on (startsWait)
           for (const b of to.wait) if (b.why === 'full') cappedModels.add(b.name)
@@ -5070,9 +5070,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           const on: Harness = { kind, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) }
           const problem = harnessProblem(on)
           if (problem) return { ok: false, error: problem }
+          // a model kept for a higher priority than this task's: the human's choice runs on it, with a warning that says so
+          const warning = this.engine.keptChosen(t, on)
           this.engine.setWorker(t.id, on)
           this.emit('snapshot')
-          return { ok: true }
+          return { ok: true, ...(warning ? { warning } : {}) }
         } catch (e) {
           return { ok: false, error: (e as Error).message }
         }
@@ -5086,9 +5088,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           const on: Harness | undefined = kind ? { kind, ...(a.model ? { model: a.model } : {}), ...(a.effort ? { effort: a.effort } : {}) } : undefined
           const problem = on ? harnessProblem(on) : undefined
           if (problem) return { ok: false, error: problem }
+          const warning = on ? this.engine.keptChosen(t, on) : undefined
           const r = await this.engine.startNow(t.id, on)
           this.emit('snapshot')
-          return { ok: true, ...(r.held ? { held: this.heldWords(r.held, t) } : {}) }
+          return { ok: true, ...(r.held ? { held: this.heldWords(r.held, t) } : {}), ...(warning ? { warning } : {}) }
         } catch (e) {
           return { ok: false, error: (e as Error).message }
         }

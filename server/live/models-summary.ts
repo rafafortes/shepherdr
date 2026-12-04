@@ -7,6 +7,7 @@
 // with the input (quota), and a window at or over the share is a warning here.
 
 import { harnessGroups, inHarness } from '../../shared/harness.ts'
+import { keptFor, keptLevelWords } from '../../shared/kept-models.ts'
 import { type MaxEntry, NO_MODELS, parseMaxAtOnce, UNAVAILABLE } from '../../shared/model-caps.ts'
 import { shareOf } from '../../shared/quota-words.ts'
 import type { QuotaHold, SwitchLast } from './quota-switch.ts'
@@ -456,7 +457,7 @@ export function modelsSummary(f: SummaryInput): ModelsSummary {
   })
   // the providers in use first, by the week's tokens; then those nothing uses, by name
   rows.sort((a, b) => Number(a.idle) - Number(b.idle) || b.usage.d7.tokens - a.usage.d7.tokens || a.name.localeCompare(b.name))
-  const warnings = [...warningsOf(f, conf, rows), ...quotaWarningsOf(f, conf, rows), ...quotaChainWarningsOf(f, conf)]
+  const warnings = [...warningsOf(f, conf, rows), ...keptWarningsOf(f, conf), ...quotaWarningsOf(f, conf, rows), ...quotaChainWarningsOf(f, conf)]
   return { at: f.now, ...(f.usage.backfilled !== undefined ? { backfilled: f.usage.backfilled } : {}), providers: rows, spaces: spaceUsageOf(f), warnings, held: f.held ?? 0, caps: capsTextOf(f) }
 }
 
@@ -472,6 +473,31 @@ function capsTextOf(f: SummaryInput): ModelsSummary['caps'] {
     return { key: sp.key, name: sp.name, place: sp.key === '~' ? placeId.home(f.host) : placeId.space(sp.key, f.host), text: pick.from === 'space' ? pick.value : '' }
   })
   return { all: own('all'), machine: own('machine'), place: placeId.machine(f.host), spaces }
+}
+
+/**
+ * The models.minPriority warnings: a model kept for a level above Normal that sits in Normal's chain (Tasks or Reviewer, primary
+ * or backup), where the Normal tasks that follow the chain skip it, and High's too when High follows Normal and the model is
+ * kept for Critical. Each names the chain and the slot, and where to change it.
+ */
+function keptWarningsOf(f: SummaryInput, conf: ConfRec[]): SummaryWarning[] {
+  const out: SummaryWarning[] = []
+  for (const c of conf) {
+    if (c.role !== 'task' && c.role !== 'reviewer') continue
+    const keep = keptFor(f.settings.minPriority(c.spaceKey), c.key)
+    if (!keep) continue
+    // High follows Normal's chain unless it has one of its own: a model kept for Critical is in High's chain too then
+    const high = keep.level === 'critical' && !f.settings.levelOwns(c.role, 'high', c.spaceKey)
+    const slot = `${TITLE[c.role]} ${c.n === 0 ? 'primary' : `backup ${c.n}`}`
+    out.push({
+      id: `kept:${c.spaceKey}:${c.role}:${c.n}`,
+      level: 'risk',
+      words: `${keyWords(c.key)} is kept for ${keptLevelWords(keep.level)}, but it is ${c.space}'s ${slot} in the Normal chain${high ? ', which High follows too' : ''}: ${high ? 'Normal and High' : 'Normal'} ${c.role === 'task' ? 'tasks' : 'review rounds'} skip it and take the next backup.`,
+      fix: 'Pick another model for that slot in Settings → Models → Priority, or change the models kept for a priority there.',
+      go: { row: f.rows.includes(placeId.space(c.spaceKey, f.host)) ? placeId.space(c.spaceKey, f.host) : placeId.machine(f.host), slot: `${c.role}.${c.n}` },
+    })
+  }
+  return out
 }
 
 /** the rule-based warnings: each is a fact about the settings or a provider now, with its fix in words, and a button into
