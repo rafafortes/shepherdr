@@ -313,6 +313,54 @@ describe('the screen acts', () => {
     expect(src.limitsBuilds).toBe(builds + 1)
   })
 
+  test('a batch of settings at one place is one write: all of it lands or none, and a setting with its own action is refused', async () => {
+    const one = await space('batch-one')
+    const at = placeId.space(one.p.name)
+    // the copy's shape: several values at one space, written together
+    expect(
+      await src.act({
+        type: 'settings-at',
+        place: at,
+        writes: [
+          { key: 'task.agent', value: 'pi' },
+          { key: 'task.effort', value: 'low' },
+        ],
+      } as never),
+    ).toEqual({ ok: true })
+    expect([src.settings.get('task.agent', one.p.name), src.settings.get('task.effort', one.p.name)]).toEqual(['pi', 'low'])
+    // a value the settings refuse refuses the whole batch: the first value written before it is not left behind
+    expect(
+      await src.act({
+        type: 'settings-at',
+        place: at,
+        writes: [
+          { key: 'task.agent', value: 'Claude Code' },
+          { key: 'task.effort', value: 'nonsense' },
+        ],
+      } as never),
+    ).toMatchObject({ ok: false })
+    expect(src.settings.get('task.agent', one.p.name)).toBe('pi')
+    // a clear (null) is written the same way: back to the default it inherits
+    expect(await src.act({ type: 'settings-at', place: at, writes: [{ key: 'task.effort', value: null }] } as never)).toEqual({ ok: true })
+    expect(src.settings.get('task.effort', one.p.name)).toBe('default')
+    // a setting with its own action is refused whole, as is a place that is no space of this machine
+    expect(
+      await src.act({
+        type: 'settings-at',
+        place: at,
+        writes: [
+          { key: 'task.agent', value: 'Codex' },
+          { key: 'space.priority', value: '1' },
+        ],
+      } as never),
+    ).toEqual({
+      ok: false,
+      error: 'That setting is written alone.',
+    })
+    expect(src.settings.get('task.agent', one.p.name)).toBe('pi')
+    expect(await src.act({ type: 'settings-at', place: 'p:here:none', writes: [{ key: 'task.agent', value: 'Codex' }] } as never)).toEqual({ ok: false, error: 'No such space.' })
+  })
+
   test('a model chain moves and inserts at the named scope, and a bad place writes none', async () => {
     const sp = await space('chain-order')
     src.settings.set('task.agent', 'Claude Code', 'all')

@@ -408,9 +408,13 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
 
   test("Copy this space's models to…: the chosen spaces get its values, each slot of every role", async () => {
     await reset()
+    // gtm sets its primary, its effort and a backup of two roles: each is one slot the copy must carry
     vm().set('task.agent', 'pi', { space: 'gtm' })
     vm().set('task.effort', 'low', { space: 'gtm' })
+    vm().set('task.fallback', 'Codex', { space: 'gtm' })
+    vm().set('reviewer.fallback', 'pi', { space: 'gtm' })
     await emit()
+    expect([vm().get('task.fallback', 'gtm'), vm().get('reviewer.fallback', 'gtm')]).toEqual(['Codex', 'pi'])
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       const settings = await openModels(page)
@@ -423,6 +427,9 @@ describe.skipIf(!browser)('Settings → Models on a desktop', () => {
       await dlg.waitFor({ state: 'detached' })
       expect(vm().pick('task.agent', { space: 'herdr-projects' })).toEqual({ value: 'pi', from: 'space' })
       expect(vm().get('task.effort', 'herdr-projects')).toBe('low')
+      // every slot of every role (each CLI, model and effort, backups too) reads at herdr-projects what it reads at gtm
+      for (const k of CHAIN_KEYS) expect([k, vm().get(k, 'herdr-projects')]).toEqual([k, vm().get(k, 'gtm')])
+      expect(vm().get('task.fallback', 'herdr-projects')).toBe('Codex')
       await answerOnlyNew(page)
     } finally {
       await reset()

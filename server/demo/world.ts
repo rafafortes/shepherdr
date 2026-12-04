@@ -44,7 +44,7 @@ import { rebriefReviewer, settingsBlock } from '../live/prompts.ts'
 import { harnessProblem, harnessWords, type RestartAllRow, restartAllWords, restartClis } from '../live/restart.ts'
 import { type RoomInput, withRooms } from '../live/rooms.ts'
 import { secretPages, Vault } from '../live/secrets.ts'
-import { CLI_NAME, defaultOf, kindOf, type Level, repositorySection } from '../live/settings.ts'
+import { CLI_NAME, defaultOf, kindOf, type Level, ownAction, repositorySection } from '../live/settings.ts'
 import { nextWords } from '../live/trigger.ts'
 import { Emitter, type Source, type SourceEvents } from '../source.ts'
 import { demoActivity } from './activity.ts'
@@ -1136,6 +1136,20 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         const on = kind === 'all' ? Object.values(this.stores) : [this.stores[machine as keyof typeof this.stores]].filter(Boolean)
         for (const st of on) {
           const r = st.set(a.key, a.value, level)
+          if (!r.ok) return r
+        }
+        this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
+        this.emit('snapshot')
+        return { ok: true }
+      }
+      case 'settings-at': {
+        // Settings → Models' bulk writes, as the live server applies them: every value at one place as one write (setMany)
+        const [kind, machine, space] = (a.place ?? 'all').split(':')
+        const level = kind === 'p' ? { space } : kind === 'm' ? ('machine' as const) : ('all' as const)
+        if (a.writes.some((w) => ownAction(w.key))) return { ok: false, error: 'That setting is written alone.' }
+        const on = kind === 'all' ? Object.values(this.stores) : [this.stores[machine as keyof typeof this.stores]].filter(Boolean)
+        for (const st of on) {
+          const r = st.setMany(a.writes.map((w) => ({ key: w.key, value: w.value, level })))
           if (!r.ok) return r
         }
         this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)

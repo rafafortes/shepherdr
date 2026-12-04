@@ -1864,6 +1864,10 @@ export type Action =
   /** a space's move up or down the queue in Settings → Models → Limits & usage → Spaces: every value the move writes, at the space each
    *  names (null clears it). One action, so a move happens whole or not at all and two moves cannot interleave */
   | { type: 'space-order'; moves: { place: string; value: string | null }[] }
+  /** Settings → Models' bulk writes (a copy to spaces, Set for every space, a chain's edit): every value at one place (null
+   *  clears it) as one write, so it lands whole or not at all, and the screen is told once. A setting the setting action
+   *  handles on its own (see ownAction in settings.ts) is not in it */
+  | { type: 'settings-at'; place?: string; writes: { key: string; value: string | null }[] }
   /** Settings → Models: move a whole CLI/model/effort entry, or insert one on the row's CLI, at one scope in one write */
   | ({ type: 'model-chain'; role: ChainRole; place?: string } & ChainOp)
   /** a task agent, reviewer or backup Setting changed at a level (place: a space, this machine, or none for Everywhere):
