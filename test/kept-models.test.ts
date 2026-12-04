@@ -3,7 +3,7 @@
 // that task alone, and a task at or above the level, or one whose human picked the model, runs on it.
 import { describe, expect, test } from 'bun:test'
 import { formatMinPriority, keptFor, keptLevelWords, mayRun, parseMinPriority, type KeptEntry } from '../shared/kept-models.ts'
-import { choose, type Option } from '../server/live/engine/choose.ts'
+import { blockedWords, choose, type Blocked, type Option, waitShort, waitWords } from '../server/live/engine/choose.ts'
 import { MAX_CAP_ENTRIES } from '../shared/model-caps.ts'
 
 describe('models.minPriority reads a text of entries: provider or model, =high or =critical', () => {
@@ -127,5 +127,25 @@ describe('the chooser: a model kept for a higher level is blocked for a task bel
       kept: kept(entries),
     })
     expect('wait' in c && c.wait.map((b) => b.why)).toEqual(['full'])
+  })
+})
+
+describe('a model kept for a priority reads in the wait words, beside the caps', () => {
+  const keptB: Blocked<string> = { harness: 'a', why: 'blocked', name: 'claude/claude-haiku-5-5', kept: { level: 'high', pattern: 'claude/claude-haiku-5-5', label: 'Claude Code · Haiku 5.5' } }
+  const zeroB: Blocked<string> = { harness: 'b', why: 'blocked', name: 'codex', cap: { scope: 'machine', count: 0, max: 0 } }
+
+  test('one kept model: its label and level, in the wait list and the short line', () => {
+    expect(waitWords([keptB])).toBe('a (kept for high priority and above)')
+    expect(waitShort([keptB])).toBe('claude-haiku-5-5 kept for high')
+  })
+
+  test('kept beside a 0: the words say both, and the row is not "0 allowed" alone', () => {
+    expect(blockedWords([keptB, zeroB])).toEqual({
+      is: 'blocked (0 allowed, or kept for a higher priority)',
+      fix: 'change its agent, a limit, the models kept, or raise the task',
+      at: ' in Settings',
+      row: 'Blocked: every model it may use is 0 allowed, or kept for a higher priority',
+    })
+    expect(blockedWords([keptB]).row).toBe('Claude Code · Haiku 5.5 is kept for high priority and above')
   })
 })

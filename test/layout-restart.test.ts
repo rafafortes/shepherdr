@@ -586,3 +586,31 @@ describe.skipIf(!browser)('restarting an agent', () => {
     await page.close()
   }, 30_000)
 })
+
+// Start with… on a model kept for a higher priority (models.minPriority, SHE-212): the human's choice goes through, and the sheet
+// stays open with the warning the server sends back, until Done closes it.
+describe.skipIf(!browser)('Start with… on a model kept for a priority', () => {
+  test('the server answers with a warning: the sheet stays open to say so, and Done closes it', async () => {
+    const warning = 'Claude Code · Haiku 5.5 is kept for high priority and above: this task runs on it anyway, as you chose.'
+    const act = world.act
+    world.act = async (a) => (a.type === 'start-with' ? { ok: true, warning } : act(a))
+    const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await page.goto(`http://127.0.0.1:${server!.port}/?place=${encodeURIComponent('p:vm-str:herdr-projects')}`)
+      const row = page.locator('section[aria-label="Tasks"] li', { hasText: 'HP-203' })
+      await row.hover()
+      await row.getByRole('button', { name: 'More for this task' }).click()
+      await page.getByRole('menuitem', { name: 'Start with…' }).click()
+      const later = page.getByRole('alertdialog', { name: 'Start HP-203 with?' })
+      await later.locator('[data-restart]').waitFor()
+      await later.getByRole('button', { name: 'Save', exact: true }).click()
+      await settled(page)
+      expect(await later.getByRole('status').textContent()).toBe(warning)
+      await later.getByRole('button', { name: 'Done', exact: true }).click()
+      await later.waitFor({ state: 'detached' })
+    } finally {
+      world.act = act
+      await page.close()
+    }
+  }, 30_000)
+})

@@ -79,6 +79,33 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
       await section(page).getByRole('button', { name: 'Keep for this level' }).click()
       await settled(page)
       expect(await section(page).textContent()).toContain('is kept already')
+      // the demo world is shared by the tests of this file: the entry this one keeps is taken out again
+      await kept(page)
+        .locator('[data-kept="pi.anthropic"]')
+        .getByRole('button', { name: /^Remove / })
+        .click()
+      await settled(page)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a kept model sitting in Normal’s chain is named in the section, with its chain and slot', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openPage(page)
+      // Codex is Normal's backup in the demo: kept for High, the section names the chain and the slot, and the Summary carries it
+      await section(page).getByRole('combobox', { name: 'Model or provider to keep' }).fill('codex')
+      await section(page).getByRole('button', { name: 'Keep for this level' }).click()
+      await settled(page)
+      expect(await section(page).getByRole('status').first().textContent()).toContain('is kept for high priority and above, but it is')
+      expect(await section(page).getByRole('status').first().textContent()).toContain('in the Normal chain')
+      await kept(page)
+        .locator('[data-kept="codex"]')
+        .getByRole('button', { name: /^Remove / })
+        .click()
+      await settled(page)
+      expect(await kept(page).count()).toBe(0)
     } finally {
       await page.close()
     }
