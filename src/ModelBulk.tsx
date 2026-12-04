@@ -9,15 +9,16 @@ import { Editor, Refused } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
 import { Primary, Small } from './ui.tsx'
 
-/** writes a row's settings at its place, in order, stopping at the first refusal: the keys that went through, and why it stopped */
+/** writes a row's settings at its place as one write (the settings-at action): every value lands or none does, so a refusal
+ *  says why and writes no key; the keys written come back, for the question about the waiting tasks */
 export async function writeAt(place: string, writes: Write[]): Promise<{ keys: string[]; error?: string }> {
-  const keys: string[] = []
-  for (const [key, value] of writes) {
-    const r = (await act({ type: 'setting', key, value, place }).catch((e: Error) => ({ ok: false, error: e.message }))) as { ok?: boolean; error?: string }
-    if (!r?.ok) return { keys, error: r?.error ?? "That didn't go through." }
-    keys.push(key)
+  if (!writes.length) return { keys: [] }
+  const r = (await act({ type: 'settings-at', place, writes: writes.map(([key, value]) => ({ key, value })) }).catch((e: Error) => ({ ok: false, error: e.message }))) as {
+    ok?: boolean
+    error?: string
   }
-  return { keys }
+  if (!r?.ok) return { keys: [], error: r?.error ?? "That didn't go through." }
+  return { keys: writes.map(([key]) => key) }
 }
 
 /** Set for every space…: one slot's CLI, model and effort, either at each space's own level, or Everywhere with the spaces

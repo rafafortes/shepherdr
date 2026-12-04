@@ -137,7 +137,7 @@ import { backCard, canProbe, FIRST_WAIT, FRESH, type Outage, type Probe, QUIET, 
 import { Revivals, type Wrong } from './revive.ts'
 import { type RoomInput, withRooms } from './rooms.ts'
 import { SECRET_NAME, secretPages, Vault } from './secrets.ts'
-import { type Chain, CLI_NAME, EXECUTABLE_KEYS, kindOf, type Level, MAX_BACKUPS, repositorySection, Settings } from './settings.ts'
+import { type Chain, CLI_NAME, EXECUTABLE_KEYS, kindOf, type Level, MAX_BACKUPS, ownAction, repositorySection, Settings } from './settings.ts'
 import { StallWatch } from './stall.ts'
 import { RESUME_SETTLE, type StartStep, Starts } from './start.ts'
 import { taskIdsSection } from './task-ids.ts'
@@ -4752,6 +4752,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           this.emit('snapshot')
         }
         return r
+      }
+      case 'settings-at': {
+        // Settings → Models' bulk writes (a copy, Set for every space, a chain's edit): every value at one place as one write
+        // (settings.ts setMany), so it lands whole or not at all; the waiting tasks are asked about once, the screen told once
+        const pr = a.place?.startsWith('p:') ? this.spaceKey(a.place) : undefined
+        if (a.place?.startsWith('p:') && !pr) return { ok: false, error: 'No such space.' }
+        if (a.writes.some((w) => ownAction(w.key))) return { ok: false, error: 'That setting is written alone.' }
+        const level: Level = pr ? { space: pr } : a.place?.startsWith('m:') ? 'machine' : 'all'
+        const r = this.settings.setMany(a.writes.map((w) => ({ key: w.key, value: w.value, level })))
+        if (!r.ok) return r
+        for (const key of new Set(a.writes.map((w) => w.key))) this.settingChanged(key)
+        this.emit('snapshot')
+        return { ok: true }
       }
       case 'model-chain': {
         // the row's own scope only; Settings writes the whole chain after every entry has passed validation

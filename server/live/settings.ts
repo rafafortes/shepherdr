@@ -209,6 +209,10 @@ export function rolePairs(c: ChainRole): { name: PairName; cli: string; model: s
 const chainKeys = (c: Chain) => chainNames(c).map((n) => PAIRS[n].cli)
 /** every key of a role's chain, Primary first: each position's CLI, model and effort */
 export const roleKeys = (c: ChainRole): string[] => rolePairs(c).flatMap((p) => [p.cli, p.model, p.effort])
+/** a setting the one-at-a-time setting action handles on its own (a task ID prefix, a space's base branch, a plugin's switch
+ *  (plugin. is PLUGIN_KEY in plugins.ts), a HEARTBEAT.md file, a space's queue place): a batch of settings (settings-at)
+ *  leaves these to it */
+export const ownAction = (key: string) => key.startsWith('taskIds.') || key.startsWith('plugin.') || key === 'space.base' || key === 'heartbeat.md' || key === 'space.priority'
 /** the backup reviewers' CLI keys: off, or one of the CLIs Shepherdr runs headless */
 const REVIEWER_BACKUP_KEYS = chainKeys('reviewer')
 /** the advisor's CLI keys, its backups' too: off (no advisor), or one of the CLIs Shepherdr runs headless */
