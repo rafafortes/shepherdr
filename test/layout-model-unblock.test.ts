@@ -205,3 +205,38 @@ describe.skipIf(!browser)('Unblock, in Available models', () => {
     }
   })
 })
+
+describe.skipIf(!browser)('Unblock: what it refuses and what it leaves alone', () => {
+  test('0 is no block to lift (Unblock is off), and Cancel writes nothing', async () => {
+    await reset()
+    vm().set('models.maxAtOnce', 'claude/claude-haiku-5-5=0', 'machine')
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const settings = await openModels(page, /^Available models/)
+      const section = settings.locator('section[aria-label="Available models"]')
+      await section
+        .getByRole('button', { name: /^Claude Code/ })
+        .first()
+        .click()
+      const line = section.locator('[data-blocked-row="claude/claude-haiku-5-5"]')
+      await line.waitFor()
+      await line.locator('[data-unblock]').click()
+      const pop = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
+      const save = pop.getByRole('button', { name: 'Unblock', exact: true })
+      // 0 is no block to lift: Unblock is off until a number from 1 is there
+      await pop.getByRole('textbox', { name: /at once/ }).fill('0')
+      expect(await save.isDisabled()).toBe(true)
+      await pop.getByRole('textbox', { name: /at once/ }).fill('2')
+      expect(await save.isDisabled()).toBe(false)
+      // Cancel writes nothing: the block stays where it was
+      await pop.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await pop.waitFor({ state: 'detached' })
+      expect(caps()).toBe('claude/claude-haiku-5-5=0')
+      await line.waitFor()
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+})
