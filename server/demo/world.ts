@@ -253,8 +253,9 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   pluginsOff: string[] = []
   /** Settings → Models → profiles: kept in memory, as the demo's settings are (profiles.ts) */
   private profileStore = new ProfileStore(true)
-  /** Settings → Models → Summary: a week of usage, in memory (usage.ts) */
-  private usage = demoUsage()
+  /** Settings → Models → Summary: a week of usage, in memory (usage.ts); a test seeds a provider's quota figure here, as a
+   *  read would leave it */
+  usage = demoUsage()
   profiles = new Profiles(
     this.profileStore,
     () => this.profileSite(),

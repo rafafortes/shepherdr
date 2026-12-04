@@ -94,16 +94,19 @@ export function demoUsage(now = Date.now()): UsageLedger {
 }
 
 /** the demo's quota side (quotas.ts's summary): OpenCode Go's estimate from the demo ledger on both of its rows, and each read
- *  as it stands: Claude Code's read seven minutes ago, Command Code with no key yet (its hint asks for one), the warning share
- *  at its default */
+ *  as it stands: Claude Code's read seven minutes ago, Command Code with no key yet (its hint asks for one, unless the demo
+ *  ledger holds a figure of its own, as a key's read would leave), the warning share at its default */
 export function demoQuota(usage: UsageLedger, now = Date.now()): QuotaInput {
   const est = opencodeEstimate(usage, now)
+  const commandCode = usage.quota('pi.commandcode')
   return {
     figures: est ? Object.fromEntries(OPENCODE_ROWS.map((p) => [p, est])) : {},
     reads: {
       // Claude Code's last try failed two minutes ago; its figure is the one read seven minutes ago, kept
       claude: { on: true, tried: now - 2 * 60_000, failed: 'Claude Code took longer than a minute to answer.' },
-      'pi.commandcode': { on: true, tried: now - 7 * 60_000, hint: "Add COMMANDCODE_API_KEY in Settings → Secrets to read Command Code's quota." },
+      'pi.commandcode': commandCode
+        ? { on: true, tried: now - 7 * 60_000 }
+        : { on: true, tried: now - 7 * 60_000, hint: "Add COMMANDCODE_API_KEY in Settings → Secrets to read Command Code's quota." },
       ...Object.fromEntries(OPENCODE_ROWS.map((p) => [p, { on: true }])),
     },
     alertAt: 80,

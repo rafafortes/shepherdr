@@ -99,6 +99,39 @@ describe('a read with the key', () => {
     expect(got).toMatchObject({ figure: { windows: [{ name: '5 h', resetAt: 1794600000_000 }, { name: 'Week' }] } })
     expect(got).not.toMatchObject({ figure: { windows: [{ name: 'Week', resetAt: expect.anything() }] } })
   })
+
+  test('a refill moment of 0, or a text "0", is none: a window that has not started stays, 0 of its cap and with no refill time; a real one is kept', async () => {
+    // the API's answer for a window with nothing used yet: resetAt 0, as a number or as text
+    const idle = { windowLimits: { fiveHour: { used: 0, cap: 14, resetAt: 0 }, weekly: { used: 0, cap: 35, resetAt: '0' } } }
+    const { fetchImpl } = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body: idle } })
+    expect(await readCommandCode(KEY, () => NOW, { fetch: fetchImpl })).toEqual({
+      figure: {
+        windows: [
+          { name: '5 h', used: 0, cap: 14, usedPct: 0 },
+          { name: 'Week', used: 0, cap: 35, usedPct: 0 },
+        ],
+        source: "from Command Code's API",
+        at: NOW,
+      },
+    })
+    // a moment a few seconds past 1970, a date that is the epoch: epoch-ish is the same "not started", so also none
+    const epoch = { windowLimits: { fiveHour: { used: 1, cap: 14, resetAt: 9_000 }, weekly: { used: 1, cap: 35, resetAt: '1970-01-01T00:00:00Z' } } }
+    const second = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body: epoch } })
+    const got = await readCommandCode(KEY, () => NOW, { fetch: second.fetchImpl })
+    expect(got).toMatchObject({ figure: { windows: [{ name: '5 h' }, { name: 'Week' }] } })
+    expect(got).not.toMatchObject({ figure: { windows: [{ name: 'Week', resetAt: expect.anything() }] } })
+    // a real moment, even one already past (the screen leaves a window that refilled out, not this read): kept as it is
+    const real = { windowLimits: { fiveHour: { used: 2, cap: 14, resetAt: '2026-11-13T10:00:00Z' }, weekly: { used: 2, cap: 35, resetAt: 1794600000 } } }
+    const third = fakeFetch({ '/alpha/whoami': { status: 200, body: WHO }, '/alpha/billing/credits': { status: 200, body: real } })
+    expect(await readCommandCode(KEY, () => NOW, { fetch: third.fetchImpl })).toMatchObject({
+      figure: {
+        windows: [
+          { name: '5 h', resetAt: Date.parse('2026-11-13T10:00:00Z') },
+          { name: 'Week', resetAt: 1794600000_000 },
+        ],
+      },
+    })
+  })
 })
 
 describe('the answers that are not a figure', () => {
