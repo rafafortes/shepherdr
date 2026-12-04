@@ -55,7 +55,7 @@ Every agent, coordinator or task agent, gets the same chat.
 - Changing Settings never restarts a running agent: it goes on the CLI, model and effort it started with, and the
   restart sheet opens with what it runs on beside what Settings say now. A restart is one you run: its ⋯ (Restart
   agent…) or `shepherdr restart <space|task id>` — the same CLI resumes its session, another takes the chat over with
-  the chat so far, a working agent's turn is interrupted first (with the keys its CLI needs: one Esc, and for OpenCode two, since its first only arms the interrupt), and a card in the chat says what it is on. A model at its
+  the chat so far, a working agent's turn is interrupted first (with the keys its CLI needs: one Esc, and for OpenCode two, since its first only arms the interrupt), and a card in the chat says what it is on. A task held for room (Queued) that you restart leaves the hold: its new agent counts as a run where it runs and hears what its coordinator said while it waited, once, after the restart line. A model at its
   limit or blocked under [Most agents at once](settings.md#models) is refused before anything stops or is saved, with
   the reason. The sheet shows it before you pick: each CLI and model in its lists says its room under Settings → Models → Limits & usage
   for this chat's space (`1 of 2`, `2 running`, faint and marked `Full 2 of 2`, `Blocked` or `Out until 17:00`, and a

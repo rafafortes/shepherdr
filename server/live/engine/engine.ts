@@ -4218,6 +4218,11 @@ export class Engine extends Emitter<Events> {
     const words = harnessWords(h)
     this.handing.add(t.id)
     this.claim(key, { key: keyOf(h.kind, h.model), space: this.nameOf(t) ?? '', role: 'task', id: t.id })
+    // a restart that goes ahead takes it out of the hold it waited in (the machine's room, a model's slot): the agent it
+    // starts is a run of its own, counted where it runs, not a task still in line; and what its hold kept to say to it (its
+    // coordinator's go) goes to that agent with its first message, once, as the go itself would have
+    const held = t.held
+    t.held = undefined
     try {
       // what it is told, read once its turn has stopped: what it did meanwhile counts
       const first = async () => {
@@ -4225,12 +4230,14 @@ export class Engine extends Emitter<Events> {
         // a reviewer Settings changed meanwhile: the same CLI, which reads its brief from its session, is told it now;
         // another CLI reads the brief as it is now (taskFirst), which has it
         const reviewer = this.takeNote(t)
-        if (from === h.kind) return hidden([resumedLine(words, back, moved), reviewer].filter(Boolean).join('\n\n'), 'restart')
-        return hidden(`${taskFirst(t)}\n\n${restartLine({ from: name(from), to: words, back: !!back, ...(moved ? { moved } : {}), ...(await this.soFar(t, key, name(from))) })}`, 'restart')
+        const said = held?.go ? (held.plain ? held.go : hidden(held.go, 'go')) : undefined
+        if (from === h.kind) return [hidden([resumedLine(words, back, moved), reviewer].filter(Boolean).join('\n\n'), 'restart'), said].filter(Boolean).join('\n\n')
+        return [hidden(`${taskFirst(t)}\n\n${restartLine({ from: name(from), to: words, back: !!back, ...(moved ? { moved } : {}), ...(await this.soFar(t, key, name(from))) })}`, 'restart'), said]
+          .filter(Boolean)
+          .join('\n\n')
       }
       await this.launch(t, undefined, undefined, { ...h, model: h.model ?? '', effort: h.effort ?? '' }, first)
       // a pause or a stop is over: it carries on; and it is no start on a backup by the caps any more
-      t.held = undefined
       t.onBackup = undefined
       t.stopped = undefined
       t.paused = undefined
@@ -4246,6 +4253,15 @@ export class Engine extends Emitter<Events> {
       if (t.levelMove && (moved || !back || !target || sameHarness(h, target))) delete t.levelMove
       const card = `restart:${t.id}:${Date.now()}`
       this.chats.post(key, { id: card, card: { id: card, restart: true, text: moved ? movedCardWords(words, moved) : back ? wentBackCardWords(words, back) : `Restarted on ${words}` } })
+      // the words its hold kept reached it: a small card says why it started, as the go's does
+      if (held?.go) {
+        const id = `go:${t.id}:${Date.now()}`
+        this.chats.post(key, { id, card: { id, task: t.id, status: 'work', text: `started: ${held.goWhy ?? 'its hold ended'} · restarted` } })
+      }
+    } catch (e) {
+      // nothing started: it waits as it did, with what it was to be told
+      if (held && !t.held) t.held = held
+      throw e
     } finally {
       this.handing.delete(t.id)
       this.unclaim(key)

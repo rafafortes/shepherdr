@@ -263,6 +263,55 @@ describe('stale t.held never leaves an active or ready task stuck queued', () =>
     }
   })
 
+  test('a restart takes a held task out of the hold, counts it where it runs, and gives its agent the held go once', async () => {
+    for (const kind of ['claude', 'codex', 'pi', 'opencode', 'agy'] as const) {
+      const w = fresh('off')
+      const dir = repo()
+      const s1 = await running(w, dir, `restart-held-${kind}`, `Held ${kind}`)
+      // its coordinator said go while the machine had no room: the words wait with the hold, and it reads Queued
+      s1.t.held = { why: 'machine', since: Date.now() - 1000, go: 'Go: blocker merged', goWhy: 'its coordinator said go', plain: true }
+      expect(w.engine.statusOf(s1.t)).toBe('queued')
+      // what the restart finds while it starts the new agent: out of the hold, and one of the machine's runs
+      const during: { held?: unknown; working?: number } = {}
+      const restart = w.agents.restart
+      w.agents.restart = ((...args: Parameters<typeof restart>) => {
+        Object.assign(during, { held: s1.t.held, working: w.engine.working() })
+        return restart(...args)
+      }) as typeof restart
+      await w.engine.restart(s1.t.id, { kind })
+      expect(during).toEqual({ held: undefined, working: 1 })
+      expect(s1.t.held).toBeUndefined()
+      // the agent it started hears the restart, then the coordinator's words as they were said, once
+      const first = (w.started.filter((x) => x.key === s1.key).at(-1) as { first?: string }).first ?? ''
+      expect(first.split('Go: blocker merged')).toHaveLength(2)
+      expect(first.endsWith('\n\nGo: blocker merged')).toBe(true)
+      expect(first.indexOf('<restart')).toBeGreaterThanOrEqual(0)
+      expect(cards(w, s1.key)).toContain('started: its coordinator said go · restarted')
+      w.agentIs(s1.key, 'working')
+      expect(w.engine.statusOf(s1.t)).toBe('work')
+      expect(w.engine.working()).toBe(1)
+      // nothing is left to say when the machine has room: the words were given, not kept
+      w.engine.release()
+      expect(s1.t.held).toBeUndefined()
+    }
+  })
+
+  test('a restart that fails leaves the task held with what it was to be told', async () => {
+    const w = fresh('off')
+    const dir = repo()
+    const s1 = await running(w, dir, 'restart-held-fails', 'Held fails')
+    const held = { why: 'machine' as const, since: Date.now() - 1000, go: 'Go: blocker merged', goWhy: 'its coordinator said go', plain: true }
+    s1.t.held = { ...held }
+    // the machine has no room, so nothing lets the hold go meanwhile
+    w.settings.set('machine.maxTasks', '0', 'machine')
+    w.agents.restart = async () => {
+      throw new Error('boom')
+    }
+    await expect(w.engine.restart(s1.t.id, { kind: 'pi' })).rejects.toThrow('boom')
+    expect(s1.t.held).toMatchObject({ go: held.go, goWhy: held.goWhy, plain: true })
+    expect(w.engine.statusOf(s1.t)).toBe('queued')
+  })
+
   test('done() clears a stale t.held so statusOf becomes ready', async () => {
     const w = fresh('off')
     const dir = repo()
