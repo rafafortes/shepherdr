@@ -157,7 +157,7 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
       scope: cap.scope,
       at: cap.level,
       ...(space ? { space } : {}),
-      ...(cap.own ? { broader: true as const } : {}),
+      ...(cap.broader ? { broader: true as const } : {}),
     }
     return (
       <UnblockMark info={info} caps={m.caps} phone={phone} inline={inline} extraScope={cap.scope === 'space' ? { scope: 'machine', at: 'this machine' } : undefined} onSaved={() => setM({ ...m })} />

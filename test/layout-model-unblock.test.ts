@@ -112,6 +112,35 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
     }
   })
 
+  test('a block set at Everywhere says Everywhere, and its Unblock writes there, leaving this machine as it was', async () => {
+    await reset()
+    // Claude Code blocked whole at Everywhere, its plain profile on Haiku (the operator's case), and nothing of this machine's own
+    vm().set('coordinator.agent', 'Claude Code', 'all')
+    vm().set('coordinator.model', 'claude-haiku-5-5', 'all')
+    vm().set('models.maxAtOnce', 'claude=0', 'all')
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openModels(page)
+      // the Everywhere row's own step: its mark names Everywhere, not this machine
+      const everywhere = page.locator('[data-cell="all|coordinator"]')
+      await everywhere.locator('[data-step="coordinator.0"] [data-mark="blocked"]').waitFor()
+      await everywhere.locator('[data-step="coordinator.0"] [data-unblock]').click()
+      const pop = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
+      expect(await pop.locator('[data-blocked-by]').textContent()).toContain('claude = 0, set at Everywhere')
+      // one level only: the block's own, so no choice of where
+      expect(await pop.getByRole('radio').count()).toBe(0)
+      await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
+      await pop.waitFor({ state: 'detached' })
+      // the write lands at Everywhere, and this machine is left with none of its own (no copy of Everywhere's entries)
+      expect(vm().pick('models.maxAtOnce', 'all').value).toBe('claude=0, claude/claude-haiku-5-5=1')
+      expect(vm().pick('models.maxAtOnce', 'machine').from).toBe('all')
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
   test("a space's own block offers this machine too, and the write keeps the space's other entries", async () => {
     await reset()
     vm().set('task.agent', 'Codex', { space: 'gtm' })

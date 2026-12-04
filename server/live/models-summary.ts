@@ -742,9 +742,9 @@ function warningsOf(f: SummaryInput, conf: ConfRec[], rows: SummaryProvider[]): 
 /** the entry that blocks a model key for a space (0 allowed): the machine's, else the space's own sub-limit (the one the
  *  engine's choice reads too, choose.ts); none when nothing blocks it */
 export function blockingEntry(f: SummaryInput, spaceKey: string, key: string): MaxEntry | undefined {
-  const pick = f.settings.pick('models.maxAtOnce', { space: spaceKey })
-  const p = pick.from === 'space' ? parseMaxAtOnce(pick.value) : undefined
-  return [...capsOf(f.settings).entries, ...(p?.ok ? p.entries : [])].find((e) => e.max === 0 && covers(e.pattern, key))
+  // the engine's own rule (choose.ts, blockIn): a model's own entry holds over a broader 0 at the same level, so one already
+  // unblocked that way is not blocked here either — a mark, a warning and a start never disagree
+  return blockIn(capsOf(f.settings).entries, f.settings.maxAtOnce(spaceKey), key)?.entry
 }
 
 /** what is left of a window in words: its share used against 100 (an estimate past its learned limit is over it) */

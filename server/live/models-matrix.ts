@@ -212,8 +212,10 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
     // what each role's chain is, step by step: the steps that are on, which keys the row sets, and what cannot start now
     const val = (key: string): MatrixValue => values[key] ?? { value: 'default', from: 'default', set: false }
     // what blocks a step at this row: this machine's entries and the row's own space's, as the choice that starts a task here
-    // reads them (choose.ts); Everywhere, the base of them all, reads this machine's
+    // reads them (choose.ts); Everywhere, the base of them all, reads this machine's. `atAll`: this machine sets no caps of
+    // its own, so what holds the row is Everywhere's, and that is the level its Unblock writes (not a machine copy of it)
     const caps = level === 'all' ? { machine: s.maxAtOnce(), own: [] } : { machine: s.maxAtOnce(), own: typeof level === 'object' ? s.maxAtOnce(level.space) : [] }
+    const atAll = s.pick('models.maxAtOnce', 'machine').from === 'all'
     const blockedAt = (key: string) => blockIn(caps.machine, caps.own, key)
     const chains = Object.fromEntries(
       roles.map(({ role }): [ChainRole, MatrixChain] => {
@@ -247,7 +249,11 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
                       ? {
                           blocked: blockedMark(
                             block.entry,
-                            { scope: block.scope, at: block.scope === 'space' && typeof level === 'object' ? name : 'this machine', ...(typeof level === 'object' ? { space: level.space } : {}) },
+                            {
+                              scope: block.scope === 'space' ? 'space' : atAll ? 'all' : 'machine',
+                              at: block.scope === 'space' && typeof level === 'object' ? name : atAll ? 'Everywhere' : 'this machine',
+                              ...(typeof level === 'object' ? { space: level.space } : {}),
+                            },
                             key,
                             caps[block.scope === 'space' ? 'own' : 'machine'],
                           ),

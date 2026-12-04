@@ -4,7 +4,7 @@
 // editors write from are the setting's own text at each level.
 import { describe, expect, test } from 'bun:test'
 import { placeId } from '../server/live/places.ts'
-import { capsOf, modelsSummary, type LiveAgent, type SummaryInput } from '../server/live/models-summary.ts'
+import { blockingEntry, capsOf, modelsSummary, type LiveAgent, type SummaryInput } from '../server/live/models-summary.ts'
 import { atOnceWords, spaceCapWords } from '../shared/model-caps.ts'
 import { Settings } from '../server/live/settings.ts'
 import { UsageLedger } from '../server/live/usage-ledger.ts'
@@ -30,6 +30,7 @@ function input(s: Settings, u: UsageLedger, over: Partial<SummaryInput> = {}): S
 const provider = (sum: ReturnType<typeof modelsSummary>, name: string) => sum.providers.find((p) => p.provider === name)!
 const model = (sum: ReturnType<typeof modelsSummary>, name: string, key: string) => provider(sum, name).models.find((m) => m.key === key)!
 const warn = (sum: ReturnType<typeof modelsSummary>, prefix: string) => sum.warnings.filter((w) => w.id.startsWith(prefix))
+
 /** runs of model keys in the home space (the runs a summary counts: each on its key and its space) */
 const runsOf = (...keys: string[]) => keys.map((key) => ({ key, space: '~' }))
 
@@ -228,6 +229,16 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
       broader: true,
       caps: { machine: 'pi.spark=0' },
     })
+  })
+
+  test('a model its own entry lifts over a broader 0 is not blocked here either: no warning, no mark (the engine starts it)', () => {
+    // claude=0, claude/claude-haiku-5-5=1: Haiku starts, so a role whose only model is Haiku is not one that can never start
+    const s = settings({ machine: { 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1', 'task.agent': 'Claude Code', 'task.model': 'claude-haiku-5-5', 'task.fallback': 'off' } })
+    expect(blockingEntry(input(s, ledger('blk-lifted')), '~', 'claude/claude-haiku-5-5')).toBeUndefined()
+    expect(warn(modelsSummary(input(s, ledger('blk-lifted-w'), { providers: ['claude'] })), 'blocked:~:task')).toEqual([])
+    // the rest of the CLI is blocked, and a role on one of its other models is still a risk
+    const other = settings({ machine: { 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1', 'task.agent': 'Claude Code', 'task.model': 'claude-opus-5-5', 'task.fallback': 'off' } })
+    expect(warn(modelsSummary(input(other, ledger('blk-lifted-other'), { providers: ['claude'] })), 'blocked:~:task').length).toBe(1)
   })
 
   test('a role with one model left free is not a risk: only a role every model of which is blocked is', () => {

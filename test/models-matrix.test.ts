@@ -271,6 +271,21 @@ describe("the matrix's chains: each role's steps that are on, as a row reads the
     }
   })
 
+  test('a block set at Everywhere says so (and its Unblock writes there); one set at this machine says this machine', () => {
+    // Everywhere: claude=0, and no cap of this machine's own, so that is the level the block is set at
+    const all = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code', 'models.maxAtOnce': 'claude=0' } }))
+    expect(chainsOf(all, 'all').steps[0]?.mark).toEqual({
+      why: 'blocked',
+      blocked: { pattern: 'claude', level: 'Everywhere', scope: 'all', broader: true },
+    })
+    // this machine sets its own: the same block is its own, and the mark says this machine
+    const machine = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code' }, machine: { 'models.maxAtOnce': 'claude=0' } }))
+    expect(chainsOf(machine, 'all').steps[0]?.mark).toMatchObject({ blocked: { level: 'this machine', scope: 'machine', broader: true } })
+    // a model already given its own entry over the broader 0 is no blocked step at all
+    const lifted = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code', 'task.model': 'claude-haiku-5-5', 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1' } }))
+    expect(chainsOf(lifted, 'all').steps[0]?.mark).toBeUndefined()
+  })
+
   test('a row whose own chain is the very one it would inherit says so; one that differs, or sets nothing, does not', () => {
     const chain = { 'task.agent': 'Codex', 'task.model': 'gpt-6-sol' }
     const s = fresh({ everywhere: { ...chain }, machine: { 'task.effort': 'high' }, spaces: { gtm: { ...chain }, docs: { 'task.model': 'gpt-6-luna' }, web: { 'task.effort': 'high' } } })

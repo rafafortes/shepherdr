@@ -149,7 +149,7 @@ export function blockedMark(entry: MaxEntry, where: BlockWhere, key: string, lev
     level: where.at,
     scope: where.scope,
     ...(where.scope === 'space' && where.space ? { space: where.space } : {}),
-    ...(entry.pattern !== k && !level.some((e) => e.pattern === k) ? { own: true as const } : {}),
+    ...(entry.pattern !== k && !level.some((e) => e.pattern === k) ? { broader: true as const } : {}),
   }
 }
 

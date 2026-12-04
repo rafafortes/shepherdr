@@ -108,6 +108,13 @@ export function Unblock({
         />
         <span className="text-fg2">at once</span>
       </label>
+      {/* this machine sets no caps of its own: a write here makes them, from Everywhere's (the cap editor's own write, and
+          what the level above gives stays as it is there) */}
+      {level.scope === 'machine' && !caps.machine ? (
+        <Small data-override className="text-pretty">
+          This machine sets no cap of its own: saving makes its own entries, Everywhere's kept as they are.
+        </Small>
+      ) : null}
       {error ? (
         <Small role="status" className="text-pretty text-need-fg!">
           {error}

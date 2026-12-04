@@ -870,8 +870,9 @@ export interface BlockedCap {
   scope: 'all' | 'machine' | 'space'
   /** the space's key when the entry is a space's, for the write's place */
   space?: string
-  /** a broader entry blocks it and the model has none of its own at that level: giving it one lifts the block */
-  own?: true
+  /** a broader entry blocks it (its CLI's or its provider's) and the model has none of its own at that level: giving it
+   *  one lifts the block */
+  broader?: true
 }
 /** a step, a cap row or a held task the screen can unblock: what blocks it (in words, with the level it is set at), the entry
  *  that does, the model key the marks are about (its own entry lifts the block), and where a write goes */

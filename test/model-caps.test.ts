@@ -536,7 +536,7 @@ describe('the entry that blocks a model, and what Unblock writes', () => {
       pattern: 'claude',
       level: 'this machine',
       scope: 'machine',
-      own: true,
+      broader: true,
     })
     // its own 0: nothing broader is in the way, and the mark does not offer its own entry
     expect(blockedMark({ pattern: KEY, max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
