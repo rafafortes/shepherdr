@@ -1,8 +1,10 @@
 // A turn cut off by the model's provider: the agent did not stop, its provider did. Errors that pass by themselves
-// (overloaded, at capacity, a rate limit, a dropped connection, a server error) are waited out: the agent is told to
-// carry on after 1, 2, 4 and 8 minutes, so five tries over fifteen minutes, and only then does the human hear. Errors
-// waiting can't fix (signed out, out of allowance, a model that isn't there, anything not recognised) go to a task's or
-// a coordinator's backup agent at once where one is set (engine.ts cantGoOn, source.ts cannotGoOn), and otherwise to the
+// (overloaded, at capacity, a rate limit, a dropped connection, a server error) are waited out. With a backup that can
+// take the agent over (engine.ts cantGoOn, source.ts cannotGoOn), the wait is one minute and one "carry on", and the second
+// cut of that model in that chat within half an hour hands it over: a model that keeps cutting a chat off is not insisted
+// on. With no backup, the agent is told to carry on after 1, 2, 4 and 8 minutes, so five tries over fifteen minutes, and
+// only then does the human hear. Errors waiting can't fix (signed out, out of allowance, a model that isn't there,
+// anything not recognised) go to a task's or a coordinator's backup agent at once where one is set, and otherwise to the
 // human. A content or safety filter refusing one response is different: the provider is fine for every other chat, so
 // that one task goes to its backup but no outage is kept and no provider is marked out (return.ts). Each CLI's log
 // records the error (readers/), and this decides what it means. From herdr-projects' docs/provider-errors.md, without
@@ -339,8 +341,18 @@ export function providerError(words: string, code = '', status = 0, resetAt?: nu
   return said ? { passing: true, reason: said } : { passing: false, reason: 'Provider error' }
 }
 
-/** the waits before each try: after the fifth cut-off turn in a row, it gives up */
+/** the waits before each try: after the fifth cut-off turn in a row, it gives up. Where a backup can take over, the first
+ *  alone is waited out (QUICK) */
 export const WAITS = [1, 2, 4, 8].map((m) => m * 60_000)
+
+/** where a backup can take the agent over, the second cut of the same model in a chat within this long hands it over (the
+ *  first is waited out for the first of WAITS); a cut older than this no longer counts */
+export const CUT_WINDOW = 30 * 60_000
+
+/** how long a model an error that passes by itself was handed over from stays out of every new start, and of the way
+ *  back, on this machine (return.ts Returns.hold): so the tasks that start meanwhile go on their backup instead of each
+ *  spending its own tries on it. Longer where the provider said to wait longer */
+export const HOLD = 15 * 60_000
 
 export interface Retry {
   /** the cut-off turn last seen (its log event's id) */
@@ -363,6 +375,8 @@ export interface Retry {
   /** one response was refused by a filter: its chat goes to its backup, but there is no outage to watch, so this
    *  takeover must not be adopted as one by the way back (unlike a passing error's five tries) */
   blocked?: boolean
+  /** it passes by itself and a backup takes it over: the model it leaves is held out until then (return.ts Returns.hold) */
+  holdUntil?: number
   /** read while the turn was still running, from a CLI's own retry state rather than a log's cut-off */
   inTurn?: boolean
   /** the CLI's own attempt number, while it retries inside the turn */
@@ -385,10 +399,14 @@ export const inMins = (due: number, now = Date.now()) => (due - now < 60_000 ? '
 
 /**
  * Every agent's cut-off turns: seen() after each turn ends (with its log's cut, or none), it waits and nudges, or
- * gives up. A turn that ends well, or anything written to the agent, starts the count again. Kept across a restart.
+ * gives up. A turn that ends well, or anything written to the agent, starts the count again, except that each cut of
+ * an error that passes by itself is also kept for CUT_WINDOW (per chat and model): where a backup can take the agent
+ * over, the second of them hands it over, however a turn or a message came between. Kept across a restart.
  */
 export class Retries {
   private data = readJson<Record<string, Retry>>('retries.json', {})
+  /** the cuts of errors that passed by themselves, per chat: which model, and when it was seen (CUT_WINDOW) */
+  private cuts = readJson<Record<string, { id: string; at: number; model: string }[]>>('retry-cuts.json', {})
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
 
   constructor(
@@ -400,11 +418,19 @@ export class Retries {
       changed: (key: string) => void
       /** a new cut-off turn that is a provider's run-out (runOutOf): its log's cut, once (usage-ledger.ts keeps it) */
       runOut?: (key: string, cut: Cut, reason: string) => void
+      /** a backup can take this agent over now, or once it has room (engine.ts canHandOver, source.ts): then an error that
+       *  passes by itself is waited out once, not four times. None: it can't, as for an agent with no backup left */
+      backup?: (key: string) => boolean
+      /** the model key the chat's agent runs on: the cuts of another model say nothing of this one */
+      model?: (key: string) => string | undefined
+      /** the zone a reset in the provider's words is read in (Settings') */
+      zone?: () => string
     },
     private waits = WAITS,
   ) {
     // after a restart, once herdr has told which agents run
     for (const [key, r] of Object.entries(this.data)) if (r.due) this.arm(key, Math.max(r.due, Date.now() + 30_000))
+    this.pruneCuts(Date.now())
   }
 
   get(key: string): Retry | undefined {
@@ -421,8 +447,18 @@ export class Retries {
     const e = providerError(cut.text, cut.code, cut.status, cut.retryAfterMs ? cut.at + cut.retryAfterMs : undefined)
     const tries = (was?.tries ?? 0) + 1
     const words = cut.text.replace(/\s+/g, ' ').trim().slice(0, 300)
-    if (e.passing && tries <= this.waits.length) {
-      const r: Retry = { cut: cut.id, tries, reason: e.reason, words, due: now + this.waits[tries - 1] }
+    // every cut that passes is kept, a backup to take it over or none: the next one may find one
+    const earlier = e.passing ? this.keepCut(key, cut.id, now) : 0
+    const asked = e.passing ? this.asked(cut, now) : 0
+    // a backup can take it over: one short wait, and a second cut of this model in this chat within the window, or a wait
+    // the provider says is longer than that one, hands it over, however a turn that ended well or a message came between
+    const quick = e.passing && !!this.hooks.backup?.(key)
+    if (quick && (earlier > 0 || asked > this.waits[0])) {
+      const reason = earlier > 0 ? `${e.reason} ${earlier === 1 ? 'twice' : `${earlier + 1} times`} in ${CUT_WINDOW / 60_000} min` : `${e.reason}, asks for a ${inMins(now + asked, now)} wait`
+      return this.end(key, cut, { cut: cut.id, tries: earlier + 1, reason, words, over: true, holdUntil: now + Math.max(HOLD, asked) })
+    }
+    if (e.passing && (quick || tries <= this.waits.length)) {
+      const r: Retry = { cut: cut.id, tries, reason: e.reason, words, due: now + (quick ? this.waits[0] : this.waits[tries - 1]) }
       this.set(key, r)
       this.arm(key, r.due!)
       this.hooks.changed(key)
@@ -438,15 +474,47 @@ export class Retries {
       over: true,
       ...(e.passing || e.blocked ? {} : { lasting: true }),
       ...(e.blocked ? { blocked: true } : {}),
+      ...(e.passing ? { holdUntil: now + Math.max(HOLD, asked) } : {}),
     }
     this.end(key, cut, r)
   }
 
+  /** how many cuts of this chat's model that passed by themselves came within the window before this one, and this one
+   *  kept with them (once, whatever the times it is seen). Only age takes one away: a turn that ended well or a message
+   *  written to the agent leaves the count as it is */
+  private keepCut(key: string, id: string, now: number): number {
+    const model = this.hooks.model?.(key) ?? ''
+    this.pruneCuts(now)
+    const kept = this.cuts[key] ?? []
+    const earlier = kept.filter((c) => c.model === model && c.id !== id).length
+    if (!kept.some((c) => c.id === id)) kept.push({ id, at: now, model })
+    this.cuts[key] = kept
+    writeJson('retry-cuts.json', this.cuts)
+    return earlier
+  }
+
+  /** the cuts older than the window no longer count */
+  private pruneCuts(now: number) {
+    for (const [key, list] of Object.entries(this.cuts)) {
+      const live = list.filter((c) => now - c.at < CUT_WINDOW)
+      if (live.length) this.cuts[key] = live
+      else delete this.cuts[key]
+    }
+  }
+
+  /** how long the provider or its CLI says to wait, where it says: the cut's own retryAfterMs, or the reset its words name */
+  private asked(cut: Cut, now: number): number {
+    const reset = resetOf(cut.text, now, this.hooks.zone?.())?.at
+    return Math.max(cut.retryAfterMs ?? 0, reset !== undefined ? reset - now : 0)
+  }
+
   /**
    * Its CLI is retrying inside its turn. This is the cut the log never records: the same windows (1, 2, 4, 8 minutes)
-   * count from when the loop was first seen, and a next try the CLI says is beyond that window is a cut now. A quota
-   * (or anything waiting can't fix) goes straight to the backup. Until then the retry is kept for the status line,
-   * never a plain "Working", and the ordinary cut-off rules take over if the turn does end later.
+   * count from when the loop was first seen, and a next try the CLI says is beyond that window is a cut now. Where a
+   * backup can take the agent over, the window is the one short wait (the first of them): a loop past it, or one whose
+   * next try is beyond it, is a cut now. A quota (or anything waiting can't fix) goes straight to the backup. Until then
+   * the retry is kept for the status line, never a plain "Working", and the ordinary cut-off rules take over if the turn
+   * does end later.
    */
   loop(key: string, state: LoopState, now = Date.now()) {
     const was = this.data[key]
@@ -455,9 +523,12 @@ export class Retries {
     const words = state.message.replace(/\s+/g, ' ').trim().slice(0, 300)
     const since = was?.inTurn && was.loopSince !== undefined ? was.loopSince : now
     const window = this.waits.reduce((total, w) => total + w, 0)
-    const past = now - since >= window || (state.next !== undefined && state.next > since + window)
+    const beyond = (w: number) => now - since >= w || (state.next !== undefined && state.next > since + w)
+    const past = beyond(window) || (e.passing && beyond(this.waits[0]) && !!this.hooks.backup?.(key))
     const cut: Cut = { id: `loop-${state.attempt}-${since}`, at: now, text: state.message }
     if (!e.passing || past) {
+      // a loop that went on is a cut of that model like the others: the next one within the window counts it
+      if (e.passing) this.keepCut(key, cut.id, now)
       const r: Retry = {
         cut: cut.id,
         tries: was?.tries ?? 0,
@@ -466,6 +537,7 @@ export class Retries {
         over: true,
         // a loop that outlasted its window holds the primary out: like a lasting cut, the watch asks it again (SHE-174)
         ...(e.blocked ? { blocked: true } : { lasting: true }),
+        ...(e.passing ? { holdUntil: now + Math.max(HOLD, state.next !== undefined ? state.next - now : 0) } : {}),
         inTurn: true,
         attempt: state.attempt,
         loopSince: since,

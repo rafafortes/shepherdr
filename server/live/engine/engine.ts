@@ -91,7 +91,7 @@ import { andWords, keyOf, providerName } from '../models-summary.ts'
 import { type EvalReviewerRun, type EvalLedger, type EvalTaskRecord, gateCounts } from '../eval-ledger.ts'
 import { comparePlace, placeOrder } from '../../../shared/space-order.ts'
 import { firstInLine, PRIORITY_LEVELS, PRIORITY_LOG_MAX, priorityLevelOf, raisedLevelOf, type PriorityChange, type PriorityLevel, type RaisedLevel } from '../../../shared/priority.ts'
-import { allBlocked, blockedOnly, blockedWords, capWords, choose, quotaWords, waitShort, waitWhy, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
+import { allBlocked, blockedOnly, blockedWords, canTakeOver, capWords, choose, quotaWords, waitShort, waitWhy, waitWords, type Blocked, type Choice, type Option, type Run } from './choose.ts'
 import type { QuotaHold, SwitchLast } from '../quota-switch.ts'
 import { chainWords, fitHarness, harnessWords, recentChat, sameHarness } from '../restart.ts'
 import { modelKey, type UsageLedger } from '../usage-ledger.ts'
@@ -168,7 +168,7 @@ export interface TaskRec {
   /** held by Shepherdr until this machine has room for it (Settings → the machine's limits): why it waits (all its
    *  slots are taken, or the machine is too loaded) and since when. go: the message its agent gets then, and why it
    *  starts (none: it has no agent yet, and starts then on its brief). Anything you write to it lets it go at once */
-  held?: { why: HeldWhy; since: number; go?: string; goWhy?: string; plain?: boolean; takeover?: { why: string; step: number; lasting?: boolean } }
+  held?: { why: HeldWhy; since: number; go?: string; goWhy?: string; plain?: boolean; takeover?: { why: string; step: number; lasting?: boolean; holdUntil?: number } }
   /** a start, not a cut-off, put it on a backup of its chain: its primary was at its cap (or out), and this is that backup
    *  (its place in the chain). The way back moves it to its primary once idle and the primary has room (source.ts backFromCap) */
   onBackup?: { step: number; kind: string; at: number }
@@ -249,7 +249,7 @@ export interface TaskRec {
   /** a takeover on its way (cantGoOn): why its agent couldn't go on, whether that lasts, and its takeover before this one.
    *  Kept until the backup is up or the takeover failed: a restart of Shepherdr in between finds it, and takes it again
    *  (resumeTakeovers) */
-  handover?: { why: string; lasting: boolean; prior?: TaskRec['tookOver']; at: number }
+  handover?: { why: string; lasting: boolean; holdUntil?: number; prior?: TaskRec['tookOver']; at: number }
   /** why its last merge stopped, in words its row shows until the next one starts: the gate's refusal with its last
    *  line ("Refused by the gate: …") */
   mergeStop?: string
@@ -1179,6 +1179,9 @@ export class Engine extends Emitter<Events> {
   /** its agent was cut off for good and waits for the human (no backup, one that couldn't start, or the backup cut off
    *  too): what started again once its provider answers (source.ts, return.ts) */
   noteStuck?: (t: TaskRec, ran: Harness, why: string) => void
+  /** its backup took over for an error that passes by itself: the model it left is held out until then, for every new start
+   *  and every way back on this machine (source.ts, return.ts Returns.hold) */
+  holdModel?: (ran: Harness, until: number) => void
   /** its space waits before a task starts: every model ran out, or its cut-off tasks go back to work first */
   startsWait?: (t: TaskRec) => 'models' | 'resume' | undefined
   /** it was cut off and the way back takes it again (source.ts goingBack): once a slot is free, or once its model answers */
@@ -1201,7 +1204,7 @@ export class Engine extends Emitter<Events> {
   installed = (kind: string) => !!Bun.which(baseKind(kind))
   /** the provider of a model key is out now (its run-outs, or the return watch's outage: source.ts): a harness out is not
    *  chosen, the next of its chain is (choose.ts). Unset: nothing is out */
-  outNow?: (key: string) => { until?: string } | undefined
+  outNow?: (key: string) => { until?: string; model?: true } | undefined
   /** the usage of the provider of a model key is at or past the quota switch of a space now (quota-switch.ts; source.ts): a
    *  new start skips that entry of its chain. Unset, or off at that space: nothing is held by it */
   quotaNow?: (key: string, space: string) => QuotaHold | undefined
@@ -2948,10 +2951,10 @@ export class Engine extends Emitter<Events> {
         }[t.held!.why]
         // a cut-off that waited for a backup with room takes it over now, as cantGoOn would (the caps are read again there)
         if (t.held!.takeover) {
-          const { why: cut, lasting } = t.held!.takeover
+          const { why: cut, lasting, holdUntil } = t.held!.takeover
           t.held = undefined
           this.saveNow()
-          this.cantGoOn(t.id, cut, lasting).catch(() => undefined)
+          this.cantGoOn(t.id, cut, lasting, false, holdUntil).catch(() => undefined)
           continue
         }
         if (t.held!.go) this.go(t, t.held!.go, `${t.held!.goWhy ?? why} · ${why}`, t.held!.plain)
@@ -4290,32 +4293,57 @@ export class Engine extends Emitter<Events> {
       t.tookOver = h.prior
       this.saveNow()
       if (ended(t) || t.archived || t.stopped) continue
-      void this.cantGoOn(t.id, h.why, h.lasting).catch(() => undefined)
+      void this.cantGoOn(t.id, h.why, h.lasting, false, h.holdUntil).catch(() => undefined)
     }
   }
 
   /**
-   * Its agent can't go on (retry.ts): out of allowance, signed out, or its provider still down after the last try. The
-   * next backup of its chain (Settings' task.fallback on backup.model and backup.effort, then the 2nd to the 10th, of its
-   * space) takes over, each once: the same CLI starts again and resumes its own session, so nothing is lost; another CLI
-   * takes over in the same worktree and branch, with the brief and what was done so far. Once the last one can't go on
-   * either, or none is set, it waits for you.
+   * The backups a task's agent may go to now: what this task keeps for itself (task add --set) first, then its space's
+   * settings, its machine's and Everywhere's, the ones after the one it is on now (all of them, while none took over), and
+   * the harness its agent runs on, its own (task add --agent) where it has one, else what Settings name
    */
-  async cantGoOn(id: string, why: string, lasting = false, blocked = false) {
+  private backupsLeft(t: TaskRec) {
+    const space = this.nameOf(t)
+    // its priority level's chain (Settings → Models by priority): the backups of the level it runs at
+    const level = priorityLevelOf(t.priorityLevel)
+    const at = this.stepOf(t)
+    const later = this.backupsFor('task', space, t.set, level).filter((p) => p.n > at)
+    const own = t.agent ?? this.settings.harness('task', space, level)
+    // each backup goes in once: past the last one, a takeover that keeps failing is the human's, not a loop
+    return { space, at, later, own, candidates: later.filter((p) => p.to) }
+  }
+
+  /**
+   * Whether a backup can take this task's agent over now, or once a slot of its model is free: what retry.ts asks before it
+   * waits out an error that passes by itself only once (then the second cut hands over) instead of four times. Not when it
+   * has no backup left, or when every one is blocked, out or held out for a while (cantGoOn's own choice, choose.ts)
+   */
+  canHandOver(id: string): boolean {
+    const t = this.task(id)
+    if (!t?.worktree || !this.mayRetry(this.key(t))) return false
+    const { space, own, candidates } = this.backupsLeft(t)
+    const options = candidates.flatMap((p) => (p.to ? [{ plan: p, h: backupHarness(p.to, own) }] : []))
+    return options.length > 0 && canTakeOver(this.decide(space ?? '', this.chainOptions(options), t.id))
+  }
+
+  /**
+   * Its agent can't go on (retry.ts): out of allowance, signed out, or its provider still down after the last try, or a
+   * model that keeps cutting it off (an error that passes by itself, twice within half an hour). The next backup of its
+   * chain (Settings' task.fallback on backup.model and backup.effort, then the 2nd to the 10th, of its space) takes over,
+   * each once: the same CLI starts again and resumes its own session, so nothing is lost; another CLI takes over in the
+   * same worktree and branch, with the brief and what was done so far. Once the last one can't go on either, or none is
+   * set, it waits for you. `holdUntil`: it was an error that passes by itself, so once the backup is up the model it left
+   * is held out of every new start and way back until then (return.ts Returns.hold).
+   */
+  async cantGoOn(id: string, why: string, lasting = false, blocked = false, holdUntil?: number) {
     const t = this.task(id)
     if (!t || !this.mayRetry(this.key(t)) || this.handing.has(t.id)) return
     const key = this.key(t)
     const rec = this.agents.record(key)
     const from = rec?.kind ?? t.agent?.kind ?? ''
-    const space = this.nameOf(t)
+    const { space, at, later, own, candidates } = this.backupsLeft(t)
     // the harness its agent really ran on: its own (task add --agent) where it has one, else what Settings name
-    const level = priorityLevelOf(t.priorityLevel)
-    const ran: Harness = rec ? { kind: rec.kind, model: rec.model, effort: rec.effort } : (t.agent ?? this.settings.harness('task', space, level))
-    // what this task keeps for itself (task add --set) first, then its space's settings, its machine's and Everywhere's:
-    // the backups after the one it is on now (all of them, while none took over), the first that can go in
-    const at = this.stepOf(t)
-    const later = this.backupsFor('task', space, t.set, level).filter((p) => p.n > at)
-    const own = t.agent ?? this.settings.harness('task', space, level)
+    const ran: Harness = rec ? { kind: rec.kind, model: rec.model, effort: rec.effort } : own
     // waits for the human from here: one cut off for good is started again once its provider answers (return.ts). A
     // note that can't be written never changes what happens to the task
     const stuck = () => {
@@ -4327,8 +4355,6 @@ export class Engine extends Emitter<Events> {
       }
     }
     if (!t.worktree) return this.settle(t)
-    // each backup goes in once: past the last one, a takeover that keeps failing is the human's, not a loop
-    const candidates = later.filter((p) => p.to)
     if (!candidates.length) {
       stuck()
       return this.noBackup(key, later.find((p) => p.why)?.why)
@@ -4339,7 +4365,7 @@ export class Engine extends Emitter<Events> {
     if ('wait' in c) {
       // every backup blocked (0 allowed): it never starts until a limit changes; otherwise it waits for a slot
       this.hold(t, blockedOnly(c) ? 'blocked' : 'model')
-      t.held!.takeover = { why: why.charAt(0).toLowerCase() + why.slice(1), step: at, lasting }
+      t.held!.takeover = { why: why.charAt(0).toLowerCase() + why.slice(1), step: at, lasting, ...(holdUntil ? { holdUntil } : {}) }
       this.saveNow()
       stuck()
       return this.settle(t)
@@ -4358,7 +4384,7 @@ export class Engine extends Emitter<Events> {
     const rec0 = rec ? { ...rec } : undefined
     this.handing.add(t.id)
     // on its way from here: a restart before the backup is up takes it again (resumeTakeovers)
-    t.handover = { why, lasting, ...(prior ? { prior } : {}), at: Date.now() }
+    t.handover = { why, lasting, ...(holdUntil ? { holdUntil } : {}), ...(prior ? { prior } : {}), at: Date.now() }
     // kept on the mark: the way back adopts an open takeover as an outage, but a one-response filter refusal is none
     t.tookOver = { from, to, why: why.charAt(0).toLowerCase() + why.slice(1), at: Date.now(), step: plan.n, ...(blocked ? { blocked: true } : {}) }
     this.saveNow()
@@ -4391,10 +4417,13 @@ export class Engine extends Emitter<Events> {
       const text = backupCardWords({ from: name(from), to: name(to), words, same, why: t.tookOver.why })
       this.chats.post(key, { id: card, card: { id: card, text } })
       // a lasting one: the primary it ran out of is what the watch asks about later (return.ts). A note that can't be
-      // written must never undo the takeover that just went in
-      if (lasting)
+      // written must never undo the takeover that just went in. An error that passes by itself (holdUntil) is no outage
+      // yet: the model it left is held out for a while, so the tasks that start meanwhile go on their backups too instead
+      // of each spending its own tries on it, and the watch takes the takeover in once that is over (source.ts adopt)
+      if (holdUntil || lasting)
         try {
-          this.noteTookOver?.(t, ran, h, t.tookOver.why)
+          if (holdUntil) this.holdModel?.(ran, holdUntil)
+          else this.noteTookOver?.(t, ran, h, t.tookOver.why)
         } catch (e) {
           console.error(`shepherdr: couldn't keep that ${t.id} runs on a backup: ${(e as Error).message}`)
         }

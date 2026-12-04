@@ -225,10 +225,13 @@ export const keyOf = (role: ReturnRole, space: string, level?: RaisedLevel) => (
 
 /**
  * What ran out, per role and space, until its primary answers again. Written by a lasting takeover (never by one that
- * retries could have waited out), read by the watch that probes.
+ * retries could have waited out), read by the watch that probes; and the models held out for a while after an error that
+ * passes by itself handed an agent over (hold).
  */
 export class Returns {
   private data = readJson<Record<string, Outage>>('returns.json', {})
+  /** the models an error that passes by itself was handed over from, by model key, held out until then (hold) */
+  private holds = readJson<Record<string, number>>('holds.json', {})
   /** ask a harness's CLI one trivial thing (a test puts its own here) */
   probe: (h: Harness, timeoutMs?: number) => Promise<Probe> = probeHarness
 
@@ -238,6 +241,23 @@ export class Returns {
 
   get(role: ReturnRole, space: string, level?: RaisedLevel): Outage | undefined {
     return this.data[keyOf(role, space, level)]
+  }
+
+  /** a task's or a coordinator's agent was handed over from this model for an error that passes by itself (a rate limit,
+   *  overloaded): it is held out until then, for every new start and every way back on this machine, whichever space or
+   *  role asks (a model is the machine's). Only that model, never its provider: an allowance that ran out is an outage
+   *  (note), a hold is a few minutes of the model's own. A later hold of it only ever lengthens this one */
+  hold(model: string, until: number, now = Date.now()) {
+    if (until <= now) return
+    this.holds[model] = Math.max(this.holds[model] ?? 0, until)
+    for (const [m, u] of Object.entries(this.holds)) if (u <= now) delete this.holds[m]
+    writeJson('holds.json', this.holds)
+  }
+
+  /** until when a model is held out (hold), none once it has passed */
+  heldUntil(model: string, now = Date.now()): number | undefined {
+    const until = this.holds[model]
+    return until !== undefined && until > now ? until : undefined
   }
 
   /** a backup took that role's agent over for a reason waiting can't fix: from now on, until it answers, its primary is

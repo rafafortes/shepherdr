@@ -1445,3 +1445,27 @@ Per CLI (AGENTS.md's "Every harness"): the move onto a priority's models is made
 and Antigravity, each with the flags its CLI takes, in `test/priority-move-launch.test.ts` (the engine's and the watcher's
 waits are in `test/engine-priority-move.test.ts` and `test/source-priority-move.test.ts`); the limit and the human-only keys
 are a command's refusals, the same for any CLI that runs a coordinator or a task, in `test/cli-priority-limit.test.ts`.
+
+## Backups: a faster handover on an error that passes by itself
+
+Checked on 2026-12-03 against `upstream/main` (`e727b5d9`) and `upstream/v2.0` (`ebb17d58`), read only, after a fresh fetch.
+Searched: `git grep -i` on `v2.0` for `WAITS`, `handover`, `twice` and `held out` in `server/live/retry.ts`; on `main` for
+`rate limit`, `overloaded` and `passing` in `core/`, `mods/`, `web/` and `service/`; `git log -i --grep` for `rate limit`,
+`overload`, `handover` and `backup` on both lines; the public issues and pull requests (`gh issue list` and `gh pr list`
+with `rate limit backup` and `backup model handover`, read only). Found `9b8b0a5e` (#41, "Auto-retry reviews cut off by
+provider errors") and 3.x's `mods/tasks/bin/shepherdr_task/provider.py` and `core/tasks.js`: the same sorting of passing and
+lasting errors and the same tries (a line `Provider overloaded · Retry in 2m`, Needs you once the tries are used up), and no
+quick handover for a model that keeps cutting an agent off, no hold of the model it left, nothing for an error's stated wait.
+Upstream: nothing for this.
+
+| Improvement | What it does | Verdict | Why | Risk to our flow | Size |
+| --- | --- | --- | --- | --- | --- |
+| **A model that keeps cutting an agent off with an error that passes by itself hands it to its backup** (none: upstream's passing errors are waited out 1, 2, 4 and 8 minutes, then the human) | Nothing in upstream | **not from upstream** (ours: `Retries.seen` and `loop` with the `backup` hook, `CUT_WINDOW` and `HOLD` in `server/live/retry.ts`; `engine.canHandOver`, `cantGoOn` with `holdUntil`; `Returns.hold` in `server/live/return.ts`; [docs/tasks.md](tasks.md), [docs/settings.md](settings.md#backup-agents)) | POL-1097's OpenCode agent on `opencode-go/beam-contributor` was cut off by HTTP 429 six times and never went to its backup: five tries of 1, 2, 4 and 8 minutes, each reset by a turn that ended well or a message. Where a backup can take over now or once a slot is free, a first cut is waited out once and the second of the same model in that chat within 30 minutes hands it over; a stated wait longer than a minute, and a CLI retrying inside its turn past the minute, hand over at once. The model it left is held out for 15 minutes, by its own key (a same-provider backup still takes over), for every new start and way back; it is no outage and no run-out of the provider's allowance | With no backup that can take it over nothing changes: the same waits, the same human. A hold ends by itself and the way back asks the primary as before. Two new stores (`retry-cuts.json`, `holds.json`), read back across a restart | L |
+
+Per CLI (AGENTS.md's "Every harness"): `test/retry-handover.test.ts` and `test/engine-handover.test.ts` run each of Claude Code, Codex, pi,
+OpenCode and Antigravity on its own cut as its reader reads it from an ending (`test/samples/endings`): the wait and "carry on", the
+second cut handing over, a turn and a message in between, a cut older than 30 minutes, no backup, a backup that is full, out or
+blocked, a stated wait. The in-turn loop is tested for Claude Code, pi, OpenCode and Antigravity (Codex's screen has no retry loop line);
+`retryAfterMs` is read from OpenCode's log only. Codex's passing cut is its capacity error (its rate limits are allowance errors), and
+Antigravity's overload ending is hand-made in the shape of its recorded quota ending. `test/handover-hold.test.ts` holds the source's
+side for a task and a coordinator.

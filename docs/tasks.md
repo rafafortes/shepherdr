@@ -154,11 +154,21 @@
   for you: Shepherdr waits and tells the agent, task or coordinator, to carry on, after 1, 2, 4 and 8 minutes. Meanwhile
   a task stays Working, its line saying why and when (`Provider overloaded · retry in 2m`). Only when the fifth try is
   cut off too does it need you (`Provider overloaded, still after 5 tries`); a coordinator says so in its chat, with an
-  alert. Errors waiting can't fix (signed out, out of allowance, a model that isn't there) go in at once to the backup
+  alert. Where a backup agent can take the agent over (below: one that can start, or is only waiting for a slot; not one
+  that is out, blocked or held out), the first cut is waited out once, for a minute, and the second cut of the same
+  model in that chat within 30 minutes hands it over (`Rate limited twice in 30 min`), whatever turn ended well or message
+  came between. A wait the provider states that is longer than the minute (OpenCode's `retryAfterMs`, a retry loop's
+  `next`, a reset in its words) hands it over at once, and so does a CLI retrying inside its turn once it has gone past
+  the minute. The model it left is held out for 15 minutes (or the provider's stated wait, if longer) for every new start
+  and every way back on this machine, in every space and role, and only that model: a backup of the same provider
+  still takes over. It is no outage and no run-out of the provider's allowance; once the hold is over, the way back asks
+  it as it always does. With no backup that can take it over the schedule above is the whole policy. Errors waiting
+  can't fix (signed out, out of allowance, a model that isn't there) go in at once to the backup
   agent, a task's or a coordinator's, where one is set (below), and otherwise to you, with the reset the log names in
   its line where it says one (OpenCode's free models' `retryAfterMs` counts too). A failure its log writes a moment
   after the turn ended still counts: Shepherdr looks again for a while. Anything written to the agent
-  starts the count again. Each CLI's log says what cut it off (`server/live/retry.ts` decides).
+  starts the count again, except that the cuts of the last 30 minutes are kept. Each CLI's log says what cut it off
+  (`server/live/retry.ts` decides).
 - **First in line.** A coordinator marks a task with `shepherdr task priority <id>` (or adds it with `--priority`), as
   for a fix of a red main or merge gate: it goes ahead of the other held tasks and past the machine's load, pressure
   and spacing, never past its slots, its space's own cap (Settings → Space) or a herdr that doesn't answer; what it is

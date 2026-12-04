@@ -70,7 +70,7 @@ import { SECRET as COMMANDCODE_KEY, readCommandCode as readCommandCodeQuota } fr
 import { followCommand, isCommand } from './commands.ts'
 import { dictate as dictation } from './dictate.ts'
 import { DISMISSED, dismissKind, dismissWords } from './dismiss.ts'
-import { allBlocked, type Blocked, blockedOnly, blockedWords, quotaWords, type Run, untilWords, waitWhy, waitWords } from './engine/choose.ts'
+import { allBlocked, type Blocked, blockedOnly, blockedWords, canTakeOver, quotaWords, type Run, untilWords, waitWhy, waitWords } from './engine/choose.ts'
 import { age, askOf, type BackupPlan, backupHarness, capWords, checkTitle, Engine, ended, type HeldWhy, type Retune, type StartLine, type TaskRec, waitingLine } from './engine/engine.ts'
 import { sh } from './engine/git.ts'
 import { type BackfillAgent, type BackfillGate, type BackfillTask, EvalLedger } from './eval-ledger.ts'
@@ -224,6 +224,13 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       this.emit('snapshot')
     },
     runOut: (key, cut, reason) => this.ranOut(key, cut, reason),
+    // a backup that can take the agent over makes a passing error a short wait and a second cut a handover (retry.ts)
+    backup: (key) => (key.includes('/') ? this.engine.canHandOver(key.split('/')[0]) : this.coordinatorCanHandOver(key)),
+    model: (key) => {
+      const rec = this.agents.record(key)
+      return rec ? keyOf(rec.kind, rec.model) : undefined
+    },
+    zone: () => this.settings.zone(),
   })
   /** how long after its turn ended an agent's log may still name the provider cut that ended it: OpenCode's mirror writes
    *  the failure a moment later (WEB-137: 7 s), so the cut is looked for again that long */
@@ -492,6 +499,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       if (sameHarness(ran, primary))
         this.returns.note({ role: 'task', space, primary, to, why, at: Date.now(), ...(level ? { level } : {}) }, { key: `${t.id}/Agent`, allOut: false, resetAt: this.resetOfTakeover(why, primary) })
     }
+    // an error that passes by itself handed a task over: its model is held out for a while (return.ts Returns.hold)
+    this.engine.holdModel = (ran, until) => this.holdModel(ran, until)
     // a task cut off for good waits for the human: started again once its provider answers (return.ts)
     this.engine.noteStuck = (t, ran, why) => {
       const space = this.places.space(t.project)?.name
@@ -2683,8 +2692,24 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *  model of the provider) and the return watch's outage that has not seen its primary back yet. A primary that answered
    *  a probe (`ok`, with no cut on it since) is back for new starts while the chats still on its backup go back, so an
    *  outage cannot keep itself open through the tasks it put there. The choice skips the provider only when it is out. */
-  private outNow(key: string): { until?: string } | undefined {
+  private outNow(key: string): { until?: string; model?: true } | undefined {
     const now = Date.now()
+    // a model an error that passes by itself handed an agent over from is held out for a while: only that model, not its
+    // provider's others (a backup of the same provider may be the one that takes over), whatever the run-outs say
+    const held = this.returns.heldUntil(key, now)
+    const out = this.providerOut(key, now)
+    return out ?? (held ? { until: clockWords(held, now, this.settings.zone()), model: true } : undefined)
+  }
+
+  /** an error that passes by itself handed an agent over from this model: it is held out of every new start and of the way
+   *  back for a while (return.ts Returns.hold, outNow, returnPass), and its chats' wait goes on with the screen */
+  private holdModel(h: { kind: string; model?: string }, until: number) {
+    this.returns.hold(keyOf(h.kind, h.model), until)
+    this.emit('snapshot')
+  }
+
+  /** whether the provider of a model key is out: its run-outs and the return watch's outage (outNow) */
+  private providerOut(key: string, now: number): { until?: string } | undefined {
     const provider = providerOf(key)
     // a stale open outage (its primary was changed since it was kept) is not an answer about this model either: it is
     // forgotten by reconcileReturns, and ignored here for a Settings write that bypassed it
@@ -3453,8 +3478,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** an agent can't go on by itself: its backup agent takes over once (a task's engine.ts cantGoOn, a coordinator's
    *  below), or it waits for you in its chat, with an alert */
   private cannotGoOn(key: string, r: Retry) {
-    if (key.includes('/')) return void this.engine.cantGoOn(key.split('/')[0], r.reason, r.lasting, r.blocked).catch(() => undefined)
+    if (key.includes('/')) return void this.engine.cantGoOn(key.split('/')[0], r.reason, r.lasting, r.blocked, r.holdUntil).catch(() => undefined)
     void this.coordinatorCantGoOn(key, r).catch(() => undefined)
+  }
+
+  /** whether a backup can take a coordinator over now, or once it has room: what retry.ts asks before it waits out an error
+   *  that passes by itself only once (the tasks' is engine.ts canHandOver) */
+  private coordinatorCanHandOver(key: string) {
+    const { chosen } = this.coordinatorBackup(key)
+    return !!chosen && canTakeOver(chosen)
   }
 
   /**
@@ -3488,14 +3520,19 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       this.agents.markTookOver(key, { from, to: plan.to.kind, why, at: Date.now(), step: plan.n, ...(r.blocked ? { blocked: true } : {}) })
       // on its way from here: a restart of Shepherdr before the backup is up takes it again (resumeHandovers)
       this.agents.markHandover(key, { r, ...(prior ? { prior } : {}), at: Date.now() })
+      // the model it leaves, as it ran before the backup's start writes its own record over it
+      const left: Harness = { kind: rec.kind, model: rec.model, effort: rec.effort }
       try {
         await this.restartCoordinator(key, on, why)
         this.agents.markHandover(key, undefined)
-        // a lasting one: the primary it ran out of is what the watch asks about later (return.ts), and only while it ran
-        // what Settings name. A note that can't be written must never undo the takeover that just went in
+        // an error that passes by itself is no outage yet: the model it left is held out for a while (return.ts Returns.hold)
+        // and the watch takes the takeover in once that is over (adopt). A lasting one: the primary it ran out of is what
+        // the watch asks about later (return.ts), and only while it ran what Settings name. A note that can't be written
+        // must never undo the takeover that just went in
         const space = this.spaceKey(key) ?? ''
         const primary = this.settings.harness('coordinator', space || undefined)
-        if (r.lasting && sameHarness({ kind: rec.kind, model: rec.model, effort: rec.effort }, primary))
+        if (r.holdUntil) this.holdModel(left, r.holdUntil)
+        else if (r.lasting && sameHarness(left, primary))
           try {
             this.returns.note({ role: 'coordinator', space, primary, to: on, why, at: Date.now() }, { resetAt: this.resetOfTakeover(why, primary) })
           } catch (e) {
@@ -3668,6 +3705,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const cappedModelsResuming = new Set<string>()
     for (const o of this.returns.list()) {
       if (o.back) continue
+      // its primary was handed over from for an error that passes by itself a moment ago: held out until then, so nothing is
+      // asked of it and no work on it counts as its answer before. After the hold the way back asks it as it always does
+      if (this.returns.heldUntil(keyOf(o.primary.kind, o.primary.model), now)) continue
       const mode = returnMode(this.settings.get('backup.watchReturn', o.space || undefined))
       if (mode === 'off') continue
       const to = this.backTo(o)
@@ -3846,6 +3886,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     if (!rec) return
     const ran: Harness = { kind: rec.kind, model: rec.model, effort: rec.effort }
     const primary = this.settings.harness(role, space || undefined, level)
+    // the primary was handed over from for an error that passes by itself a moment ago: it is held out by its model alone
+    // until then (outNow), and taken in after that, so an outage does not hold its provider's other models off meanwhile
+    if (this.returns.heldUntil(keyOf(primary.kind, primary.model), now)) return
     const r = this.retries.get(key)
     const onBackup = backups.some((b) => !sameHarness(b, primary) && sameHarness(ran, b))
     const cut = !!r?.over && !!r.lasting && (sameHarness(ran, primary) || onBackup)

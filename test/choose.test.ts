@@ -1,7 +1,7 @@
 // The cap-aware choice (server/live/engine/choose.ts): the first harness of a chain that is not out and has room under every
 // entry that applies to it, at this machine's total and at its space's own sub-limit. Each combination of the brief.
 import { describe, expect, test } from 'bun:test'
-import { allBlocked, blockedOnly, choose, covers, waitShort, waitWords, type ChooseInput, type Option, type Run } from '../server/live/engine/choose.ts'
+import { allBlocked, blockedOnly, canTakeOver, choose, covers, waitShort, waitWords, type ChooseInput, type Option, type Run } from '../server/live/engine/choose.ts'
 import type { MaxEntry } from '../shared/model-caps.ts'
 
 const SPARK = 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold'
@@ -242,5 +242,34 @@ describe('0 blocks a model: skipped as blocked, never waited for', () => {
     expect(waitWords([{ harness: 'a', why: 'blocked', name: 'spark', cap: { scope: 'machine', count: 0, max: 0 } }], { words: (h) => h })).toBe('a (blocked · 0 allowed)')
     expect(waitShort([{ harness: 'a', why: 'blocked', name: SPARK, cap: { scope: 'machine', count: 0, max: 0 } }])).toBe('qwen3.8-flash-next-mlx4-mtp-tensorfold blocked')
     expect(waitShort([{ harness: 'a', why: 'blocked', name: 'spark', cap: { scope: 'space', space: 'app', count: 0, max: 0 } }], (s) => `${s}!`)).toBe('spark blocked in app!')
+  })
+})
+
+describe('a model held out after an error that passes by itself (out.model)', () => {
+  const held = (name: string, key: string, until?: string): Option<string> => ({ harness: name, key, out: { model: true, ...(until ? { until } : {}) } })
+
+  test('it skips that model only: the wait names the model, where an outage names the provider', () => {
+    const c = pick([held('primary', CODEX, '17:00')])
+    expect(c).toMatchObject({ wait: [{ harness: 'primary', why: 'out', name: CODEX, until: '17:00' }] })
+    if (!('wait' in c)) throw new Error('expected a wait')
+    expect(waitShort(c.wait)).toBe('gpt-5.5 out')
+    // the provider's outage, as before: the provider's name
+    const out = pick([opt('primary', CODEX, { until: '17:00' })])
+    if (!('wait' in out)) throw new Error('expected a wait')
+    expect(waitShort(out.wait)).toBe('openai out')
+  })
+
+  test('a backup of the same provider is not skipped with it', () => {
+    expect(pick([held('primary', CODEX), opt('sibling', 'openai/gpt-5.5-mini')])).toMatchObject({ harness: 'sibling', index: 1 })
+  })
+
+  test('canTakeOver: one that can start, or is only full; never one out or blocked', () => {
+    expect(canTakeOver(pick([opt('a', SPARK)]))).toBe(true)
+    expect(canTakeOver(pick([opt('a', SPARK)], { machine: [e('spark', 1)], runs: [run(SPARK)] }))).toBe(true)
+    expect(canTakeOver(pick([held('a', SPARK)]))).toBe(false)
+    expect(canTakeOver(pick([opt('a', SPARK, { until: '17:00' })]))).toBe(false)
+    expect(canTakeOver(pick([opt('a', SPARK)], { machine: [e('spark', 0)] }))).toBe(false)
+    // one out and one full: the full one is someone to wait for
+    expect(canTakeOver(pick([held('a', CODE), opt('b', SPARK)], { machine: [e('spark', 1)], runs: [run(SPARK)] }))).toBe(true)
   })
 })

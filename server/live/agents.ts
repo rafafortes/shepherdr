@@ -188,7 +188,7 @@ export interface AgentRecord {
   tookOver?: { from: string; to: string; why: string; at: number; step?: number; blocked?: boolean }
   /** a coordinator's takeover on its way (source.ts coordinatorCantGoOn): the cut-off it answers and its takeover before
    *  this one. Kept until the backup is up or it failed: a restart of Shepherdr in between takes it again */
-  handover?: { r: { cut: string; tries: number; reason: string; words: string; over?: boolean; lasting?: boolean }; prior?: AgentRecord['tookOver']; at: number }
+  handover?: { r: { cut: string; tries: number; reason: string; words: string; over?: boolean; lasting?: boolean; holdUntil?: number }; prior?: AgentRecord['tookOver']; at: number }
 }
 
 export interface OutItem {

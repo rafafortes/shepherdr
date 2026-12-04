@@ -29,11 +29,12 @@ export interface Run {
   id?: string
 }
 
-/** one harness of a chain, primary first: its model key, and `out` when its provider is out now (until when, if known) */
+/** one harness of a chain, primary first: its model key, and `out` when its provider is out now (until when, if known);
+ *  `model`: only this model is held out, not its provider (a model a passing error was handed over from, return.ts) */
 export interface Option<H> {
   harness: H
   key: string
-  out?: { until?: string }
+  out?: { until?: string; model?: true }
   /** its provider's usage is at or past the space's threshold (quota-switch.ts): a new start goes on to the next entry */
   quota?: QuotaHold
 }
@@ -139,7 +140,8 @@ export function choose<H>(input: ChooseInput<H>): Choice<H> {
       continue
     }
     if (o.out) {
-      skipped.push({ harness: o.harness, why: 'out', name: providerOfKey(o.key.toLowerCase()), ...(o.out.until ? { until: o.out.until } : {}) })
+      // a model held out names the model: its provider's other models are as free as they were
+      skipped.push({ harness: o.harness, why: 'out', name: o.out.model ? o.key.toLowerCase() : providerOfKey(o.key.toLowerCase()), ...(o.out.until ? { until: o.out.until } : {}) })
       continue
     }
     if (full) {
@@ -201,6 +203,11 @@ export function capWords(b: Blocked<unknown>, shown = (s: string) => s) {
   return `${name}${b.cap?.scope === 'space' ? ` in ${shown(b.cap.space ?? '')}` : ''} is at its limit (${b.cap?.count} of ${b.cap?.max} at once)`
 }
 
+/** whether a chain's choice can take an agent over now or once a slot is free: one can start, or one is only full. An
+ *  entry that is out (its provider's allowance, a model held out for a while) or blocked is no one to wait for: a quick
+ *  handover for an error that passes by itself (retry.ts) is only worth it where a backup can really go in */
+export const canTakeOver = <H>(c: Choice<H>): boolean => 'harness' in c || c.wait.some((b) => b.why === 'full')
+
 /** whether a choice found nothing to start on and nothing that can free up: every option of the chain is blocked (0
  *  allowed), so it never starts until a limit changes (the wait holds the blocked ones only) */
 export const blockedOnly = <H>(c: Choice<H>): boolean => 'wait' in c && allBlocked(c.wait)
@@ -260,7 +267,7 @@ export function waitShort<H>(wait: Blocked<H>[], shown: (space: string) => strin
         const q = b.quota
         return `${patternWords(b.name)} at ${Math.round(q.share)}% (${q.window}, switch ${Math.round(q.at)}%)${q.until ? ` until ${q.until.replace(/^Today /, '')}` : ''}`
       }
-      if (b.why === 'out') return `${patternWords(providerOfKey(b.name))} out`
+      if (b.why === 'out') return `${name(b)} out`
       if (b.unavailable) return `${name(b)} not available`
       const c = b.cap!
       if (b.why === 'blocked') return `${name(b)} blocked${c.scope === 'space' ? ` in ${shown(c.space!)}` : ''}`

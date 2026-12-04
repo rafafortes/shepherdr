@@ -1083,9 +1083,14 @@ Settings → Agents shows each role's chain, the backups with the primary, under
 sub-block (indented, under its own small heading): the tasks' under Tasks, the coordinators' under Coordinators, the
 advisor's under Advisor, the reviewer's on How tasks work. It opens into the chain editor Models → Routing has, at the
 level the page edits. Each backup is a CLI with its own Model and Effort — the coordinators' pair reads the tasks' pair until you set its own.
-They go in when an agent can't go on (signed out, out of allowance, its provider still down after the retries): a
+They go in when an agent can't go on (signed out, out of allowance, its provider still down after the retries, or a
+model that keeps cutting it off with an error that passes by itself: a rate limit or an overload twice in 30 minutes,
+or once with a wait stated longer than a minute; only where a backup can take over, otherwise the retries run their
+1, 2, 4 and 8 minutes as before): a
 task's agent keeps its worktree and branch, a coordinator's tasks go on as they are, and either way it happens once,
-so a backup that keeps failing waits for you.
+so a backup that keeps failing waits for you. After a handover for an error that passes by itself the model it left is
+held out for 15 minutes (longer if the provider stated a longer wait), by its own name, for every new start and every way
+back on this machine: its chain's wait says `<model> out`, and a backup of the same provider is not held with it.
 
 - **Backup** under Tasks (`task.fallback`, Codex unless set, or off): the CLI a task's backup goes in on — the task's own
   `task add --set task.fallback=…` first, then its space's, this machine's and Everywhere's.
@@ -1258,7 +1263,8 @@ itself; going back undoes it once the primary answers. A role whose Settings nam
 nothing to come back to, and is never asked.
 
 - **When it asks.** After a takeover for a reason waiting can't fix (out of allowance, signed out, a model that is not
-  there, a provider's refusal — never an error that passes by itself), the primary is first asked three minutes later
+  there, a provider's refusal — never an error that passes by itself, whose handover holds only the model for 15 minutes
+  and is taken in as an outage once that is over), the primary is first asked three minutes later
   (a burst, such as a free-usage 429, often clears in minutes), and while it still doesn't answer each wait doubles — six
   minutes, twelve, twenty-four — up to four hours, the longest — with a fifth of the wait either way at random, so two
   roles rarely fall due together and a provider that is out for good is never hammered. A reset the provider named for its
