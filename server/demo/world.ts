@@ -3,6 +3,7 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
+import { unblockOfEntry } from '../../shared/model-caps.ts'
 import { DICTATE_CAP, DICTATE_TOO_LONG } from '../../shared/dictate.ts'
 import { isPriorityLevel, NOT_A_PRIORITY, type PriorityChange, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { type Picks, pickKey, picksIn, withPin, withRecent } from '../../shared/picks.ts'
@@ -79,7 +80,7 @@ import { findModel, TABLE } from '../live/models.ts'
 import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
 import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
-import { keyOf, type LiveAgent, modelsSummary, patternName, type TaskFact } from '../live/models-summary.ts'
+import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
 import { providerOf } from '../live/usage-ledger.ts'
@@ -862,6 +863,12 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       out: (key) => this.outNow(key),
       quota: (provider) => quotas.get(provider),
       alertAt: demoQuota(this.usage, now).alertAt,
+      // a blocked model's Unblock in the sheet: the entry at 0, at its level, with the level's own text to write it with
+      unblockAt: (key) => {
+        const shown = this.places.find((p) => p.id === `p:${D.DEMO_HOST}:${space}`)?.name ?? space
+        const entry = unblockOfEntry(s, shown, space, key)
+        return entry ? { ...entry, caps: capsTextOf(s, this.matrixSpaces(), D.DEMO_HOST) } : undefined
+      },
     }
   }
 

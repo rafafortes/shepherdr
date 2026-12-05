@@ -233,6 +233,29 @@ describe('0 blocks a model: skipped as blocked, never waited for', () => {
     expect(pick([opt('p', SPARK2)], { machine, runs: [run(SPARK2)] })).toEqual({ harness: 'p', index: 0, skipped: [] })
   })
 
+  test("a model's own number at a level lifts its provider's 0 there: the narrower entry holds it, never the broader", () => {
+    // the operator unblocks Haiku under a Claude Code at 0: claude=0, claude/claude-haiku-5-5=1
+    const KEY = 'claude/claude-haiku-5-5'
+    const machine = [e('claude', 0), e(KEY, 1)]
+    expect(pick([opt('p', KEY)], { machine })).toEqual({ harness: 'p', index: 0, skipped: [] })
+    // ...and the rest of the provider stays blocked
+    expect(pick([opt('p', 'claude/claude-opus-5-5')], { machine })).toMatchObject({ wait: [{ why: 'blocked', name: 'claude' }] })
+    // the same at a space's own level: its own model entry lifts its own provider's 0
+    const own = [e('claude', 0), e(KEY, 1)]
+    expect(pick([opt('p', KEY)], { own })).toEqual({ harness: 'p', index: 0, skipped: [] })
+  })
+
+  test("a model's own number at one level does not lift a 0 at another: the machine's 0 still blocks it", () => {
+    // each level is fitted and read on its own: a number in a space's text never raises the machine's block
+    expect(pick([opt('p', 'claude/claude-haiku-5-5')], { machine: [e('claude', 0)], own: [e('claude/claude-haiku-5-5', 1)] })).toMatchObject({
+      wait: [{ why: 'blocked', name: 'claude', cap: { scope: 'machine' } }],
+    })
+  })
+
+  test("a machine's 0 on a model and a space's 0 on its provider: the model's own 0 (at the machine) is the narrower one", () => {
+    expect(pick([opt('p', SPARK)], { machine: [e(SPARK, 0)], own: [e('spark', 0)] })).toMatchObject({ wait: [{ why: 'blocked', name: SPARK, cap: { scope: 'machine' } }] })
+  })
+
   test('the words: blocked reads as blocked · 0 allowed in a wait, and in one short line as blocked', () => {
     const c = pick([opt('primary', SPARK), opt('backup', CODE)], { machine: [e('spark', 0), e('commandcode', 1)], runs: [run(CODE)] })
     if (!('skipped' in c) && !('wait' in c)) throw new Error('expected a wait')

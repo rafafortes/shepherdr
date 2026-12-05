@@ -610,6 +610,38 @@ describe('0 in the waiting groups: blocked, set to 0 tasks, and the rest unchang
     expect(w.held).toBe(4)
   })
 
+  test('a group of tasks every one of which the same 0 holds gets its Unblock, at the level that entry is set at', () => {
+    const entry = { blocked: 'Spark = 0, set at this machine', key: 'spark', scope: 'machine' as const }
+    const one = waitingOf(
+      input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), {
+        held: [
+          held({ id: 'U-1', why: 'blocked', blockedBy: { zero: true, unavailable: false }, blockedEntry: entry, words: 'x' }),
+          held({ id: 'U-2', why: 'blocked', space: 'gtm', spaceName: 'gtm', blockedBy: { zero: true, unavailable: false }, blockedEntry: entry, words: 'y' }),
+        ],
+      }),
+    )
+    const u = one.groups.find((g) => g.id === 'blocked')?.unblock
+    expect(u).toMatchObject({ blocked: 'Spark = 0, set at this machine', key: 'spark', scope: 'machine' })
+    // with the caps texts its write needs (the cap editors' own)
+    expect(u?.caps.machine).toBe('pi.spark=0')
+    // another entry, or another level, holds the other: one write cannot lift them both, so no Unblock
+    const two = waitingOf(
+      input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), {
+        held: [
+          held({ id: 'U-3', why: 'blocked', blockedBy: { zero: true, unavailable: false }, blockedEntry: entry, words: 'x' }),
+          held({
+            id: 'U-4',
+            why: 'blocked',
+            blockedBy: { zero: true, unavailable: false },
+            blockedEntry: { blocked: 'Radeon = 0, set at this machine', key: 'radeon', scope: 'machine' },
+            words: 'y',
+          }),
+        ],
+      }),
+    )
+    expect(two.groups.find((g) => g.id === 'blocked')?.unblock).toBeUndefined()
+  })
+
   test('a machine at 0 tasks holds no slot count: its table reads 0 working, and off reads no limit at all', () => {
     const at0 = limitsView(input(settings({ machine: { 'machine.maxTasks': '0' } }), { working: 0 }))
     expect(at0.machineTable.rows[1]!.cells['machine.maxTasks']).toMatchObject({ from: 'machine', set: true, row: { value: '0' } })

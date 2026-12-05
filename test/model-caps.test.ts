@@ -6,6 +6,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { home } from '../server/store.ts'
 import {
+  blockIn,
+  blockInLevel,
   capFor,
   fitToProviders,
   formatMaxAtOnce,
@@ -17,6 +19,8 @@ import {
   parseMaxAtOnce,
   providerOfKey,
   toHarnessPatterns,
+  unblockInfo,
+  unblockOfEntry,
   withEntry,
 } from '../shared/model-caps.ts'
 import { fitCaps, Settings } from '../server/live/settings.ts'
@@ -485,5 +489,84 @@ describe('an old provider name set while a CLI lists its models', () => {
     expect(capFor([{ pattern: 'pi.spark', max: 4 }], Q)).toEqual({ pattern: 'pi.spark', max: 4 })
     expect(capFor([{ pattern: 'opencode.opencode-go', max: 0 }], 'opencode.opencode-go/deepseek-v4.1-flash')).toEqual({ pattern: 'opencode.opencode-go', max: 0 })
     expect(capFor([{ pattern: 'pi.spark', max: 4 }], 'spark/qwen')).toBeUndefined()
+  })
+})
+
+describe('the entry that blocks a model, and what Unblock writes', () => {
+  const KEY = 'claude/claude-haiku-5-5'
+  const OPUS = 'claude/claude-opus-5-5'
+
+  test('a model’s own entry holds its provider’s: at 0 it blocks it, above 0 it lifts a 0 of the broader entry at that level', () => {
+    // nothing blocks it
+    expect(blockInLevel([], KEY)).toBeUndefined()
+    expect(blockInLevel([{ pattern: 'claude', max: 2 }], KEY)).toBeUndefined()
+    // its provider's 0 blocks it
+    expect(blockInLevel([{ pattern: 'claude', max: 0 }], KEY)).toEqual({ pattern: 'claude', max: 0 })
+    // its own 0 blocks it, and is the entry named
+    expect(
+      blockInLevel(
+        [
+          { pattern: 'claude', max: 0 },
+          { pattern: KEY, max: 0 },
+        ],
+        KEY,
+      ),
+    ).toEqual({ pattern: KEY, max: 0 })
+    // its own number lifts the provider's 0 (what Unblock writes from a broader block)
+    expect(
+      blockInLevel(
+        [
+          { pattern: 'claude', max: 0 },
+          { pattern: KEY, max: 1 },
+        ],
+        KEY,
+      ),
+    ).toBeUndefined()
+  })
+
+  test('the machine’s entries are read before a space’s: a space never lifts a 0 set at the machine', () => {
+    expect(blockIn([{ pattern: 'claude', max: 0 }], [{ pattern: KEY, max: 2 }], KEY)).toEqual({ entry: { pattern: 'claude', max: 0 }, scope: 'machine' })
+    expect(blockIn([], [{ pattern: 'claude', max: 0 }], KEY)).toEqual({ entry: { pattern: 'claude', max: 0 }, scope: 'space' })
+    expect(blockIn([{ pattern: 'codex', max: 0 }], [], KEY)).toBeUndefined()
+  })
+
+  test('an Unblock writes the key the screen shows at the level the block is set at, and a broader block says so', () => {
+    expect(unblockInfo({ pattern: KEY, max: 0 }, { scope: 'machine', at: 'this machine' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
+      blocked: 'claude/claude-haiku-5-5 = 0, set at this machine',
+      key: KEY,
+      scope: 'machine',
+    })
+    expect(unblockInfo({ pattern: 'claude', max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: 'claude', max: 0 }])).toEqual({
+      blocked: 'claude = 0, set at gtm',
+      key: KEY,
+      scope: 'space',
+      space: 'gtm',
+      broader: true,
+    })
+    // the write is the cap editors' own: the model's entry beside the broader 0, every other entry kept
+    expect(withEntry('claude=0, pi.spark=3', KEY, 1)).toBe('claude=0, pi.spark=3, claude/claude-haiku-5-5=1')
+    void OPUS
+  })
+})
+
+describe('the entry a group of held tasks, or a sheet, names for its Unblock (unblockOfEntry)', () => {
+  const KEY = 'claude/claude-haiku-5-5'
+  /** the settings it reads: models.maxAtOnce at this machine and at the level its text sits at */
+  const s = (machine: string, from: 'machine' | 'all' = 'machine', own = '') =>
+    ({
+      maxAtOnce: (space?: string) =>
+        space ? (own ? [{ pattern: own.split('=')[0] ?? '', max: Number(own.split('=')[1]) }] : []) : machine ? [{ pattern: machine.split('=')[0] ?? '', max: Number(machine.split('=')[1]) }] : [],
+      pick: () => ({ from }),
+    }) as never
+
+  test('it says the entry and its level, at Everywhere where this machine sets none, and a space entry at that space', () => {
+    // (a CLI at 0 holds its models: the model's own entry at that level would lift it)
+    expect(unblockOfEntry(s('claude=0'), 'gtm', 'gtm', KEY)).toEqual({ blocked: 'claude = 0, set at this machine', key: KEY, scope: 'machine', broader: true })
+    // this machine sets no caps of its own (`from` is Everywhere): the block is Everywhere's, and so is its write
+    expect(unblockOfEntry(s('claude=0', 'all'), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'all', blocked: 'claude = 0, set at Everywhere' })
+    // a space's own entry: at that space, and nothing broader is in the way (it is the model's own key)
+    expect(unblockOfEntry(s('', 'machine', `${KEY}=0`), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'space', space: 'gtm', blocked: `${KEY} = 0, set at gtm` })
+    // nothing blocks it: no control
+    expect(unblockOfEntry(s('claude=2'), 'gtm', 'gtm', KEY)).toBeUndefined()
   })
 })

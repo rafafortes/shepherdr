@@ -5,11 +5,11 @@
 // runs now as a parameter, and a plan that only ever runs when the human asks (applyMove).
 import { patternOf } from '../../shared/available-models.ts'
 import { SINGLE_ACCOUNT } from '../../shared/harness.ts'
-import { parseMaxAtOnce, withEntry, type MaxEntry } from '../../shared/model-caps.ts'
+import { blockIn, type MaxEntry, parseMaxAtOnce, unblockInfo, withEntry } from '../../shared/model-caps.ts'
 import type { AvailableCli, AvailableModel, AvailableMove, MatrixRole, ModelsAvailable } from '../../shared/types.ts'
 import { accounts, baseKind } from './cli-accounts.ts'
-import { configuredOf, harnessName, keyOf } from './models-summary.ts'
-import { patternsOrAll, rawOf, SCOPED_CLIS, scopeKeyOf, scopeViewOf, type Model, type ScopeView } from './models.ts'
+import { type Model, patternsOrAll, rawOf, SCOPED_CLIS, type ScopeView, scopeKeyOf, scopeViewOf } from './models.ts'
+import { capsTextOf, configuredOf, harnessName, keyOf } from './models-summary.ts'
 import { placeId } from './places.ts'
 import type { Settings } from './settings.ts'
 import { harnessOf, providerOf } from './usage-ledger.ts'
@@ -61,6 +61,21 @@ function pointingAt(kind: string, conf: ReturnType<typeof configuredOf>, running
   return [...slotsNaming(conf, mine), ...(n ? [`${n} running`] : [])]
 }
 
+/** a 0 in the caps that blocks a model here (this machine's entries, else Everywhere's), and where it is set: what its
+ *  Unblock writes */
+function blockOf(f: AvailableInput, key: string): AvailableModel['block'] {
+  const pick = f.settings.pick(CAPS, 'machine')
+  const parsed = parseMaxAtOnce(pick.value)
+  const entries = parsed.ok ? parsed.entries : []
+  const hit = blockIn(entries, [], key)
+  if (!hit) return undefined
+  const atAll = pick.from === 'all'
+  return {
+    ...unblockInfo(hit.entry, { scope: atAll ? 'all' : 'machine', at: atAll ? 'Everywhere' : 'this machine' }, key, entries),
+    caps: capsTextOf(f.settings, f.spaces, f.host),
+  }
+}
+
 /** where a model is named, in words: its slots, its caps, and the agents running on it */
 function usedOf(key: string, conf: ReturnType<typeof configuredOf>, caps: ReturnType<typeof capLevels>, running: string[]): string[] {
   const lower = key.toLowerCase()
@@ -84,15 +99,18 @@ export function availableView(f: AvailableInput): ModelsAvailable {
     const view = scopeViewOf(kind, patternsOrAll(pick.value))
     if (!view) return []
     const out = new Set(view.excluded.map((m) => m.id))
-    const models = view.universe.map(
-      (m): AvailableModel => ({
+    const models = view.universe.map((m): AvailableModel => {
+      const key = keyOf(kind, m.id)
+      const block = blockOf(f, key)
+      return {
         id: m.id,
         label: m.label,
         ...(m.id.includes('/') ? { provider: m.id.slice(0, m.id.indexOf('/')) } : {}),
         available: !out.has(m.id),
-        used: usedOf(keyOf(kind, m.id), conf, caps, f.running),
-      }),
-    )
+        used: usedOf(key, conf, caps, f.running),
+        ...(block ? { block } : {}),
+      }
+    })
     const names = kind === 'claude' ? accounts().map((a) => a.label) : []
     return [
       {

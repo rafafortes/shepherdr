@@ -4,18 +4,19 @@
 // backup, reset the whole chain, make it the default. Also here, the line that folds the spaces that set nothing, and the
 // two dialogs that write across levels in one save: "Make this the default" and "Replace a model…". chain-view.ts keeps the
 // words and the rules; ModelsPage.tsx writes.
-import clsx from 'clsx'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+
 import { levelChainOf } from '@shared/priority-keys.ts'
-import type { ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
+import type { ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix, UnblockInfo } from '@shared/types.ts'
+import clsx from 'clsx'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Pop } from './cell-pop.tsx'
-import { aboveOf, controlsOf, followsNormal, foldWords, isOn, listedSlots, markWords, ownsChain, pickable, quotaMarkTitle, sourceOf, withValues, writesOf, type Target } from './chain-view.ts'
+import { aboveOf, controlsOf, foldWords, followsNormal, isOn, listedSlots, markWords, ownsChain, pickable, quotaMarkTitle, sourceOf, type Target, withValues, writesOf } from './chain-view.ts'
 import { press } from './drag.ts'
 import { act } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
 import { Control, Pick, Refused, shown } from './settings-parts.tsx'
-import { CopyIcon, DeleteIcon, DownIcon, Ghost, GripIcon, Menu, MenuItem, MoreIcon, PlusIcon, Primary, Small, UpIcon, ic } from './ui.tsx'
+import { CopyIcon, DeleteIcon, DownIcon, Ghost, GripIcon, ic, Menu, MenuItem, MoreIcon, PlusIcon, Primary, Small, UpIcon } from './ui.tsx'
 
 /** a dragged entry lifts; the line marks the position it will take */
 const dragged = 'data-dragging:z-10 data-dragging:bg-bg data-dragging:shadow-menu'
@@ -28,8 +29,9 @@ function Part({ on, children }: { on: boolean; children: ReactNode }) {
 }
 
 /** a chain's steps as an ordered list: a faint number (1 is the primary) hangs in the margin, so a step that wraps is told
- *  from the next one, and its lines wrap inside the cell, so ten backups never widen the table */
-export function ChainSteps({ chain, label }: { chain: MatrixChain; label: string }) {
+ *  from the next one, and its lines wrap inside the cell, so ten backups never widen the table. A step blocked by a 0 in the
+ *  caps says so as a control: `unblock`: its Unblock, opened where it shows (the cell's own mark is not a link) */
+export function ChainSteps({ chain, label, unblock }: { chain: MatrixChain; label: string; unblock?: (info: UnblockInfo) => ReactNode }) {
   return (
     <ol aria-label={label} className="flex list-decimal flex-col gap-0.5 pl-5 marker:text-[0.75rem] marker:text-fg3 marker:tabular-nums">
       {chain.steps.length ? (
@@ -48,7 +50,12 @@ export function ChainSteps({ chain, label }: { chain: MatrixChain; label: string
                 <Part on={st.set.effort}>{st.effort}</Part>
               </>
             ) : null}
-            {st.mark ? (
+            {st.mark?.blocked && unblock ? (
+              <span data-mark={st.mark.why} className="text-need-fg">
+                {' '}
+                · {unblock(st.mark.blocked)}
+              </span>
+            ) : st.mark ? (
               <span data-mark={st.mark.why} title={quotaMarkTitle(st.mark)} className="text-need-fg">
                 {' '}
                 · {markWords(st.mark)}
@@ -76,6 +83,7 @@ export function ChainCell({
   onOpen,
   onClose,
   onReset,
+  unblock,
   children,
 }: {
   m: ModelsMatrix
@@ -87,6 +95,8 @@ export function ChainCell({
   onOpen: () => void
   onClose: () => void
   onReset: () => void
+  /** the Unblock a blocked step shows (its own control, above the cell's opening button) */
+  unblock?: (info: UnblockInfo) => ReactNode
   children: ReactNode
 }) {
   const chain = row.chains[role] as MatrixChain
@@ -110,7 +120,7 @@ export function ChainCell({
           Same as Normal
         </span>
       ) : (
-        <ChainSteps chain={chain} label={`${row.name} · ${title}`} />
+        <ChainSteps chain={chain} label={`${row.name} · ${title}`} {...(unblock ? { unblock } : {})} />
       )}
       <button type="button" aria-label={`Edit ${row.name} · ${title}`} aria-haspopup="dialog" aria-expanded={open} onClick={onOpen} className="press-dim absolute inset-0 rounded-row" />
     </div>
@@ -173,6 +183,7 @@ export function ChainEditor({
   focus,
   error,
   api,
+  unblock,
 }: {
   m: ModelsMatrix
   row: MatrixRow
@@ -182,6 +193,8 @@ export function ChainEditor({
   focus?: string
   error?: string
   api: ChainApi
+  /** a blocked entry's Unblock, which the editor's own line shows too (the control there is the mark itself) */
+  unblock?: (info: UnblockInfo) => ReactNode
 }) {
   const [menu, setMenu] = useState<number | null>(null)
   const listed = listedSlots(m, row, role)
@@ -248,7 +261,10 @@ export function ChainEditor({
                   <GripIcon aria-hidden="true" className={clsx(ic, 'text-fg3')} />
                   <span className="shrink-0 font-medium">{name}</span>
                   {off ? <span className="text-fg3">off</span> : null}
-                  {step?.mark ? (
+                  {step?.mark?.blocked && unblock ? (
+                    // the mark is the control: the entry's own Unblock, opened here
+                    unblock(step.mark.blocked)
+                  ) : step?.mark ? (
                     <span title={quotaMarkTitle(step.mark)} className="min-w-0 truncate text-need-fg">
                       {markWords(step.mark)}
                     </span>

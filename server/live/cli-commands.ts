@@ -13,7 +13,7 @@ import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
 import { firstInLine, maxPriorityOf, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
-import { humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
+import { CAPS_KEY, humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
 import { placeOrder } from '../../shared/space-order.ts'
 import {
   type Action,
@@ -1159,7 +1159,9 @@ export class CliCommands {
           throw new Error(
             a1 === MAX_PRIORITY_KEY
               ? `${a1} is the human's: it is the highest priority a coordinator may set by itself, so no coordinator changes its own limit. Ask the human, who sets it in Settings → Agents or in a terminal (shepherdr set ${a1} <critical|high|normal>).`
-              : `${a1} is the human's: the models a priority runs on are set in Settings → Models → Priority, or by the human in a terminal (shepherdr ${a0} ${a1}…). A coordinator or a task's agent never changes them: tell the human what you would change and why.`,
+              : a1 === CAPS_KEY
+                ? `${a1} is the human's: a cap says how many run at once, and a 0 blocks a model, so a coordinator or a task's agent never writes one. The human sets it in Settings → Models → Limits & usage, or lifts it where a model shows as blocked (its Unblock), or in a terminal (shepherdr ${a0} ${a1}…). Tell the human what you would change and why.`
+                : `${a1} is the human's: the models a priority runs on are set in Settings → Models → Priority, or by the human in a terminal (shepherdr ${a0} ${a1}…). A coordinator or a task's agent never changes them: tell the human what you would change and why.`,
           )
         // A browser page that got past same-site rules would send an Origin on its POST to /api/cli, so `local` is
         // false there. A shell running shepherdr (the operator, their alert installer) sends none and keeps working;

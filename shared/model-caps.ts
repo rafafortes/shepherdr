@@ -6,7 +6,10 @@
 // model, so nothing starts on it (never waits for it either); no entry is no cap (unlimited), and off is no caps at all.
 
 import { patternWords } from './harness.ts'
-import type { SummaryAtOnce, SummarySpaceCap } from './types.ts'
+import type { SummaryAtOnce, SummarySpaceCap, UnblockInfo } from './types.ts'
+
+/** the setting the caps are kept in (models.maxAtOnce): every screen's write names it */
+export const CAP_KEY = 'models.maxAtOnce'
 
 /** the most entries one setting holds: every provider and model of the CLIs (five of them, each with many models) can
  *  have its own limit; the bound only keeps a runaway text out */
@@ -102,6 +105,81 @@ export function fitToProviders(entries: MaxEntry[]): { entries: MaxEntry[]; lowe
 /** the models a write lowers to their provider's limit, in words: `pi · spark/qwen… from 3 to 2 (pi · spark allows 2 at once)` */
 export const loweredWords = (lowered: Lowered[]) =>
   lowered.map((l) => `${patternWords(l.pattern)} from ${l.from} to ${l.to} (${patternWords(providerOfKey(l.pattern))} allows ${l.to} at once)`).join(', ')
+
+/** the entry of one list that blocks a model key (0 allowed): the model's own entry when it has one — at 0 it blocks the
+ *  model, above 0 it lifts a 0 of its provider's at the same level (unblocking a model under a blocked CLI writes
+ *  `claude=0, claude/claude-haiku-5-5=1`) — else the broader entry that covers it; none when nothing blocks it. The engine's
+ *  own choice reads it (choose.ts), so a mark and a start never disagree */
+export function blockInLevel(entries: MaxEntry[], key: string): MaxEntry | undefined {
+  const k = key.toLowerCase()
+  const own = entries.find((e) => e.pattern === k)
+  if (own) return own.max === 0 ? own : undefined
+  return entries.find((e) => e.max === 0 && coversKey(e.pattern, k))
+}
+
+/** the entry that blocks a model key, and the level it is set at: the machine's entries first (its total holds every space,
+ *  so no space entry lifts a 0 set there), then a space's own */
+export function blockIn(machine: MaxEntry[], own: MaxEntry[], key: string): { entry: MaxEntry; scope: 'machine' | 'space' } | undefined {
+  const m = blockInLevel(machine, key)
+  if (m) return { entry: m, scope: 'machine' }
+  const s = blockInLevel(own, key)
+  return s ? { entry: s, scope: 'space' } : undefined
+}
+
+/** whether a cap pattern covers a model key: a model entry its whole key, a provider entry every model of that provider
+ *  (the engine's covers, choose.ts, in the caps' own shared file so a screen can read it too) */
+export const coversKey = (pattern: string, key: string) => {
+  const k = key.toLowerCase()
+  return pattern.includes('/') ? k === pattern : providerOfKey(k) === pattern
+}
+
+/** where a block is set, in words, and as the cap editors name its level: `at` names the writing place */
+export interface BlockWhere {
+  scope: 'all' | 'machine' | 'space'
+  /** the level as its row names it: Everywhere, this machine's name, or the space's */
+  at: string
+  /** the space's key when the entry is a space's */
+  space?: string
+}
+
+/** a block in words, for the control's own line: "pi.spark = 0, set at this machine" */
+export const blockWords = (entry: MaxEntry, at: string) => `${patternWords(entry.pattern)} = 0, set at ${at}`
+
+/** the caps level a block is set at, in words and as a write names it: `atAll` is where this machine sets no caps of its own,
+ *  so what holds it is Everywhere's (a write there, never a machine copy of it) */
+export function blockWhere(scope: 'machine' | 'space', atAll: boolean, at: string, space?: string): BlockWhere {
+  return { scope: scope === 'space' ? 'space' : atAll ? 'all' : 'machine', at: scope === 'space' ? at : atAll ? 'Everywhere' : 'this machine', ...(space ? { space } : {}) }
+}
+
+/** the level a block is set at, a write in words, and whether a broader entry does it: what a group of held tasks, or a
+ *  sheet, says of one (the same reading a chain step's mark makes, modelsMatrix) */
+export function unblockOfEntry(
+  settings: { maxAtOnce(space?: string): MaxEntry[]; pick(key: string, level: 'machine'): { from: string } },
+  spaceName: string,
+  space: string,
+  key: string,
+): UnblockInfo | undefined {
+  const machine = settings.maxAtOnce()
+  const own = space ? settings.maxAtOnce(space) : []
+  const hit = blockIn(machine, own, key)
+  if (!hit) return undefined
+  const atAll = hit.scope === 'machine' && settings.pick('models.maxAtOnce', 'machine').from === 'all'
+  return unblockInfo(hit.entry, blockWhere(hit.scope, atAll, spaceName, hit.scope === 'space' ? space : undefined), key, hit.scope === 'space' ? own : machine)
+}
+
+/** what a screen's Unblock writes: the key it writes at the level the block is set at (the model's own, which then holds
+ *  over a broader 0), and what blocks it in words. `level`: the entries of that level, which say whether the key has one of
+ *  its own there (`broader`: it does not, and a broader entry — its provider's — is what blocks it) */
+export function unblockInfo(entry: MaxEntry, where: BlockWhere, key: string, level: MaxEntry[]): UnblockInfo {
+  const k = key.toLowerCase()
+  return {
+    blocked: blockWords(entry, where.at),
+    key: k,
+    scope: where.scope,
+    ...(where.scope === 'space' && where.space ? { space: where.space } : {}),
+    ...(entry.pattern !== k && !level.some((e) => e.pattern === k) ? { broader: true as const } : {}),
+  }
+}
 
 /** the entry that caps a model key: its own model entry when there is one, else its provider's; none when neither */
 export function capFor(entries: MaxEntry[], key: string): MaxEntry | undefined {

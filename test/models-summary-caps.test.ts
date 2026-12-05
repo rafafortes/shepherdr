@@ -4,7 +4,7 @@
 // editors write from are the setting's own text at each level.
 import { describe, expect, test } from 'bun:test'
 import { placeId } from '../server/live/places.ts'
-import { capsOf, modelsSummary, type LiveAgent, type SummaryInput } from '../server/live/models-summary.ts'
+import { blockingEntry, capsOf, modelsSummary, type LiveAgent, type SummaryInput } from '../server/live/models-summary.ts'
 import { atOnceWords, spaceCapWords } from '../shared/model-caps.ts'
 import { Settings } from '../server/live/settings.ts'
 import { UsageLedger } from '../server/live/usage-ledger.ts'
@@ -30,6 +30,7 @@ function input(s: Settings, u: UsageLedger, over: Partial<SummaryInput> = {}): S
 const provider = (sum: ReturnType<typeof modelsSummary>, name: string) => sum.providers.find((p) => p.provider === name)!
 const model = (sum: ReturnType<typeof modelsSummary>, name: string, key: string) => provider(sum, name).models.find((m) => m.key === key)!
 const warn = (sum: ReturnType<typeof modelsSummary>, prefix: string) => sum.warnings.filter((w) => w.id.startsWith(prefix))
+
 /** runs of model keys in the home space (the runs a summary counts: each on its key and its space) */
 const runsOf = (...keys: string[]) => keys.map((key) => ({ key, space: '~' }))
 
@@ -185,6 +186,27 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
     expect(line && spaceCapWords(line)).toBe('gtm: blocked · 0 allowed')
   })
 
+  test('a row blocked says which entry does it and where it is set: the Unblock writes that key there', () => {
+    const sum = modelsSummary(input(settings({ machine: { 'models.maxAtOnce': `${SPARK}=0` } }), ledger('blk-unblock'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    // the model's own 0 at this machine: its Unblock writes the model's key there, and nothing broader is in the way
+    expect(model(sum, 'pi.spark', KEY).atOnce.block).toEqual({
+      blocked: `pi · ${SPARK} = 0, set at this machine`,
+      key: KEY,
+      scope: 'machine',
+    })
+    // a provider at 0 blocks its model: the mark says the broader entry, so the model's own entry would lift it
+    const broad = modelsSummary(input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-broad'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    expect(model(broad, 'pi.spark', KEY).atOnce.block).toMatchObject({ blocked: 'pi · spark = 0, set at this machine', key: KEY, broader: true })
+    // set at Everywhere: that is the level its Unblock writes
+    const all = modelsSummary(input(settings({ everywhere: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-all'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
+    expect(model(all, 'pi.spark', KEY).atOnce.block).toMatchObject({ scope: 'all', blocked: 'pi · spark = 0, set at Everywhere' })
+    // nothing blocks it: no mark
+    expect(model(modelsSummary(input(settings({}), ledger('blk-unblock-none'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] })), 'pi.spark', KEY).atOnce.block).toBeUndefined()
+    // a space's own sub-limit at 0: its line carries its own Unblock, at that space
+    const space = modelsSummary(input(settings({ spaces: { gtm: { 'models.maxAtOnce': 'spark=0' } } }), ledger('blk-unblock-space'), { providers: ['pi.spark'] }))
+    expect(space.providers.find((p) => p.provider === 'pi.spark')?.atOnce.spaces?.[0]?.block).toMatchObject({ scope: 'space', space: 'gtm', blocked: 'pi · spark = 0, set at gtm' })
+  })
+
   test('a role every model of which is blocked in a space: a risk warning that it can never start, with the blocked cell to change', () => {
     // the home space's task model is spark (its primary): blocked; its only backup is blocked too
     const s = settings({ machine: { 'models.maxAtOnce': 'spark=0, openai=0', 'task.agent': 'pi', 'task.model': SPARK, 'task.fallback': 'Codex' } })
@@ -193,6 +215,28 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
     expect(never.length).toBeGreaterThan(0)
     expect(never[0]).toMatchObject({ level: 'risk', words: expect.stringContaining('can never start: every model is blocked.') })
     expect(never.find((w) => w.id.startsWith('blocked:~:task'))).toMatchObject({ go: { row: 'cap', slot: expect.any(String) } })
+    // a different entry holds each of its models here (spark and openai): one write cannot lift them both, so there is no Unblock
+    expect(never.find((w) => w.id.startsWith('blocked:~:task'))?.unblock).toBeUndefined()
+    // one 0 holding every one of its models: the warning carries its Unblock, at the level that entry is set at
+    const oneHolds = settings({ machine: { 'models.maxAtOnce': 'spark=0', 'task.agent': 'pi', 'task.model': SPARK, 'task.fallback': 'off' } })
+    const warnOne = warn(modelsSummary(input(oneHolds, ledger('blk-role-one'))), 'blocked:')
+    expect(warnOne.find((w) => w.id.startsWith('blocked:~:task'))?.unblock).toMatchObject({
+      blocked: 'pi · spark = 0, set at this machine',
+      key: `pi.${SPARK}`,
+      scope: 'machine',
+      broader: true,
+      caps: { machine: 'pi.spark=0' },
+    })
+  })
+
+  test('a model its own entry lifts over a broader 0 is not blocked here either: no warning, no mark (the engine starts it)', () => {
+    // claude=0, claude/claude-haiku-5-5=1: Haiku starts, so a role whose only model is Haiku is not one that can never start
+    const s = settings({ machine: { 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1', 'task.agent': 'Claude Code', 'task.model': 'claude-haiku-5-5', 'task.fallback': 'off' } })
+    expect(blockingEntry(input(s, ledger('blk-lifted')), '~', 'claude/claude-haiku-5-5')).toBeUndefined()
+    expect(warn(modelsSummary(input(s, ledger('blk-lifted-w'), { providers: ['claude'] })), 'blocked:~:task')).toEqual([])
+    // the rest of the CLI is blocked, and a role on one of its other models is still a risk
+    const other = settings({ machine: { 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1', 'task.agent': 'Claude Code', 'task.model': 'claude-opus-5-5', 'task.fallback': 'off' } })
+    expect(warn(modelsSummary(input(other, ledger('blk-lifted-other'), { providers: ['claude'] })), 'blocked:~:task').length).toBe(1)
   })
 
   test('a role with one model left free is not a risk: only a role every model of which is blocked is', () => {

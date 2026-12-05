@@ -45,7 +45,7 @@ const slot = (m: ModelsMatrix, id: string) => {
 
 describe('what a step and a chain say', () => {
   test('a step is its CLI, model and effort in words, a chain its steps in order, a mark why one cannot start', () => {
-    const step = (cli: string, model: string, effort: string): MatrixStep => ({ slot: 'task.0', cli, model, effort, set: { cli: true, model: true, effort: true } })
+    const step = (cli: string, model: string, effort: string): MatrixStep => ({ slot: 'task.0', cli, model, effort, key: 'codex/unknown', set: { cli: true, model: true, effort: true } })
     expect(stepWords(step('Codex', 'GPT-6-Sol', 'high'))).toBe('Codex · GPT-6-Sol · high')
     expect(stepWords(step('Codex', '', ''))).toBe('Codex')
     expect(chainWords({ steps: [step('Claude Code', '', 'high'), step('Codex', '', '')], from: 'all' })).toBe('Claude Code · high, then Codex')

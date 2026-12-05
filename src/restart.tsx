@@ -7,6 +7,7 @@ import { act, setUI, taskOf, useSnap, useStore, useUI, visibleChats } from './ke
 import { Dialog } from './rowmenu.tsx'
 import { Pick, shown, Switch, TextValue, type Note } from './settings-parts.tsx'
 import { EffortIcon, ic, MenuItem, ModelIcon, ModeIcon, PlayIcon, Primary, RestartIcon, UpDownIcon } from './ui.tsx'
+import { UnblockMark } from './CapCell.tsx'
 
 /* ---------- the sheet ---------- */
 
@@ -125,21 +126,26 @@ function Sheet({ chat, name, current, start }: Opening) {
   const [save, setSave] = useState(false)
   // each CLI's pinned and recent models as the server has them, updated as one is pinned here
   const [picks, setPicks] = useState<Record<string, Picks>>({})
+  // the sheet's read: on opening it, and again once its own Unblock wrote a cap (the model's room, and its mark, are the
+  // server's own answer)
+  const [reads, setReads] = useState(0)
   useEffect(() => {
     act({ type: 'restart-info', chat })
       .then((r: { ok?: boolean; error?: string; info?: RestartInfo; waiting?: boolean }) => {
         if (!r.info) return setError(r.waiting ? 'Its machine is out of reach: restart it once it is back.' : r.error || 'It could not be restarted.')
         setInfo(r.info)
         // started now or later: the worker its go starts it on (Start with…'s pick, kept); a restart: what Settings say, or
-        // what it runs on
-        const pick = start ? (r.info.starts ?? r.info.on) : current ? r.info.on : r.info.want
-        setKind(pick.kind)
-        setModel(pick.model ?? '')
-        setEffort(pick.effort ?? '')
+        // what it runs on. A read after an Unblock keeps what is picked
+        if (!reads) {
+          const pick = start ? (r.info.starts ?? r.info.on) : current ? r.info.on : r.info.want
+          setKind(pick.kind)
+          setModel(pick.model ?? '')
+          setEffort(pick.effort ?? '')
+        }
         setPicks(Object.fromEntries(r.info.clis.map((c) => [c.kind, { pinned: c.pinned ?? [], recent: c.recent ?? [] }])))
       })
       .catch((e: Error) => setError(e.message))
-  }, [chat, current])
+  }, [chat, current, reads])
   const cli = info?.clis.find((c) => c.kind === kind)
   // the room of what is picked now: its model's, or its CLI's own default's
   const room = model ? cli?.models?.find((m) => m.id === model)?.room : cli?.room
@@ -288,6 +294,8 @@ function Sheet({ chat, name, current, start }: Opening) {
                 {room.words}
                 {roomNext(room, start)}
                 {room.quota ? ` Quota: ${room.quota}.` : null}
+                {/* a blocked model says where it shows, and can be unblocked from here: the write is the cap editor's own */}
+                {room.unblock && room.caps ? <UnblockMark info={room.unblock} caps={room.caps} phone={false} onSaved={() => setReads((n) => n + 1)} words="Unblock it" /> : null}
               </p>
             ) : null}
             {!start && !canLive && (changed || save) ? (

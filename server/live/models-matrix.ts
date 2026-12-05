@@ -4,18 +4,18 @@
 // Nothing is stored here: a cell's value is the setting Settings reads at that row's level, and a write goes through the
 // same setting action at the row's place. The summary phase reads the same matrix (rows × keys with where each value
 // comes from).
-import type { ChainRole, MatrixCatalog, MatrixCell, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
-import { LEVEL_CHAIN_ROLES, levelChainOf, levelChainTitle } from '../../shared/priority-keys.ts'
-import { covers } from './engine/choose.ts'
-import { fitHarness } from './restart.ts'
-import { agentRow, CLI_NAME, kindOf, optionsOf, roleKeys, rolePairs, Settings, type Level, type LevelKind } from './settings.ts'
-import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
-import { keyOf, keyWords, providerWords } from './models-summary.ts'
-import { MIN_PRIORITY_KEY } from '../../shared/kept-models.ts'
+
 import { isSingleAccount } from '../../shared/harness.ts'
-import { providerOfKey } from '../../shared/model-caps.ts'
+import { MIN_PRIORITY_KEY } from '../../shared/kept-models.ts'
+import { blockIn, providerOfKey, unblockInfo } from '../../shared/model-caps.ts'
+import { LEVEL_CHAIN_ROLES, levelChainOf, levelChainTitle } from '../../shared/priority-keys.ts'
+import type { ChainRole, MatrixCatalog, MatrixCell, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
+import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
+import { capsTextOf, keyOf, keyWords, providerWords } from './models-summary.ts'
 import { placeId } from './places.ts'
 import type { QuotaHold } from './quota-switch.ts'
+import { fitHarness } from './restart.ts'
+import { agentRow, CLI_NAME, kindOf, type Level, type LevelKind, optionsOf, roleKeys, rolePairs, type Settings } from './settings.ts'
 
 /** the roles the table's column groups are, in order */
 const ROLES: { role: ChainRole; title: string; chain: ChainRole }[] = [
@@ -211,7 +211,12 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
     )
     // what each role's chain is, step by step: the steps that are on, which keys the row sets, and what cannot start now
     const val = (key: string): MatrixValue => values[key] ?? { value: 'default', from: 'default', set: false }
-    const zero = [...s.maxAtOnce(), ...(typeof level === 'object' ? s.maxAtOnce(level.space) : [])].filter((e) => e.max === 0)
+    // what blocks a step at this row: this machine's entries and the row's own space's, as the choice that starts a task here
+    // reads them (choose.ts); Everywhere, the base of them all, reads this machine's. `atAll`: this machine sets no caps of
+    // its own, so what holds the row is Everywhere's, and that is the level its Unblock writes (not a machine copy of it)
+    const caps = level === 'all' ? { machine: s.maxAtOnce(), own: [] } : { machine: s.maxAtOnce(), own: typeof level === 'object' ? s.maxAtOnce(level.space) : [] }
+    const atAll = s.pick('models.maxAtOnce', 'machine').from === 'all'
+    const blockedAt = (key: string) => blockIn(caps.machine, caps.own, key)
     const chains = Object.fromEntries(
       roles.map(({ role }): [ChainRole, MatrixChain] => {
         const steps: MatrixStep[] = []
@@ -225,27 +230,35 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
           const h = fitHarness({ kind, model: val(x.model).value, effort: val(x.effort).value })
           const key = keyOf(kind, h.model)
           const hold = opts.quota?.(key, level)
-          const why = zero.some((e) => covers(e.pattern, key))
-            ? ('blocked' as const)
-            : excludedKey(key)
-              ? ('unavailable' as const)
-              : opts.out?.(key)
-                ? ('out' as const)
-                : hold
-                  ? ('quota' as const)
-                  : undefined
+          const block = blockedAt(key)
+          const why = block ? ('blocked' as const) : excludedKey(key) ? ('unavailable' as const) : opts.out?.(key) ? ('out' as const) : hold ? ('quota' as const) : undefined
           const until = why === 'out' ? opts.out?.(key)?.until : why === 'quota' ? hold?.until : undefined
           steps.push({
             slot: x.id,
             cli: CLI_NAME[kind] ?? kind,
             model: h.model ? (findModel(kind, h.model)?.label ?? h.model) : '',
             effort: h.effort ?? '',
+            key,
             set: { cli: cli.set, model: val(x.model).set, effort: val(x.effort).set },
             ...(why
               ? {
                   mark: {
                     why,
                     ...(until ? { until } : {}),
+                    ...(block
+                      ? {
+                          blocked: unblockInfo(
+                            block.entry,
+                            {
+                              scope: block.scope === 'space' ? 'space' : atAll ? 'all' : 'machine',
+                              at: block.scope === 'space' && typeof level === 'object' ? name : atAll ? 'Everywhere' : 'this machine',
+                              ...(typeof level === 'object' ? { space: level.space } : {}),
+                            },
+                            key,
+                            caps[block.scope === 'space' ? 'own' : 'machine'],
+                          ),
+                        }
+                      : {}),
                     ...(why === 'quota' && hold ? { share: Math.round(hold.share), window: hold.window, at: Math.round(hold.at), ...(hold.estimate ? { estimate: true as const } : {}) } : {}),
                   },
                 }
@@ -270,5 +283,13 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
       const kind = kindOf(c)
       if (kind && !catalog[CLI_NAME[kind] ?? kind]) catalog[CLI_NAME[kind] ?? kind] = catalogOf(s, kind)
     }
-  return { machine: { id: placeId.machine(machine.host), name: machine.name }, slots, plain, rows, catalog, ...(priority ? { keepable: keepableOf(s, slots) } : {}) }
+  return {
+    machine: { id: placeId.machine(machine.host), name: machine.name },
+    slots,
+    plain,
+    rows,
+    catalog,
+    caps: capsTextOf(s, spaces, machine.host),
+    ...(priority ? { keepable: keepableOf(s, slots) } : {}),
+  }
 }
