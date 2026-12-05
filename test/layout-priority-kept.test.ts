@@ -93,7 +93,13 @@ describe.skipIf(!browser)('Settings → Models → Priority: models kept for a p
       // its level moves to Critical, and back out of the list when removed
       await kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).click()
       await settled(page)
-      expect(await kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      // the save is a write, then a read that redraws the list; settled waits for neither, so poll the level
+      expect(
+        await until(
+          () => kept(page).getByRole('listitem').getByRole('button', { name: 'critical', exact: true }).getAttribute('aria-pressed'),
+          (v) => v === 'true',
+        ),
+      ).toBe('true')
       await kept(page)
         .getByRole('listitem')
         .getByRole('button', { name: /^Remove / })
