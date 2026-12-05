@@ -707,10 +707,12 @@ aliases) follow `claude.models`. `all` and `none` are written on their own: `non
   pi's list also takes the list OpenRouter publishes at `https://openrouter.ai/api/v1/models`, read each time pi's list is
   read and asked again at once when the setting changes. The request is public: no key, no cookie, and nothing of this
   machine or its user in it (only the `accept` and `user-agent` headers). Only text models that take tools are kept; routers
-  (`auto`, `free`…) and aliases (`~provider/…`) are left out. Each is named `openrouter/<id>` with its price per million
-  tokens, and a model priced at 0 is free whatever its id says, so `:free` is not needed. With `on`, a model of pi's own list
-  that the published list does not hold as a text model taking tools is marked as taking none, so the policy never offers it
-  (pi still runs it by id). OpenRouter's routers and aliases have no price of their own (a router picks whatever model it runs,
+  (`auto`, `free`…) and aliases (`~provider/…`) are left out, and so is a model with a negative published price: OpenRouter
+  writes -1 for a price that varies with the model a router picks. Each is named `openrouter/<id>` with its price per million
+  tokens, and a model priced at 0 is free whatever its id says, so `:free` is not needed. With `on`, OpenRouter's published
+  price is the one used for its models, in place of pi's own catalog's. A model of pi's own list that the published list does
+  not hold as a text model taking tools is marked as taking none and has no price, so the policy never offers it (pi still runs
+  it by id). OpenRouter's routers and aliases have no price of their own (a router picks whatever model it runs,
   which may be paid), so Shepherdr gives them none, with the setting on or off, though pi's own catalog says 0 for them. When
   the request fails or holds no model, the list saved last is used while it is under 24 hours old (`openrouter-models.json` in
   Shepherdr's home), and none after that. A model it adds starts by its id (pi says it uses a custom model id). Where pi's
@@ -821,9 +823,10 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 **Only frees** holds the free models only: the ones the CLIs list now that are not blocked and do not keep failing, the proven
 ones first (a model with at least 5 finished tasks of its own here, or the same model's), then the fewer review rounds, the higher
 merge rate and the more tasks. The unproven ones come after them: first those a position of the chain runs now, in the chain's order
-(the operator's own pick keeps its place), then the others newest first. It fills the positions and leaves the rest off. It has no last
-resort: when every free model is out of allowance the tasks wait, and the group says so. **Balanced** reserves a position for each
-local and mid-tier model that is enabled (the chain runs it, or its cap in `models.maxAtOnce` is above 0) and not failing; the free
+(the operator's own pick keeps its place), then the others newest first. The admit proposals take their free models in the same
+order, minus that first step (a candidate is never in the chain): the first ten are offered, and the plan's note names the rest.
+It fills the positions and leaves the rest off. It has no last resort: when every free model is out of allowance the tasks
+wait, and the group says so. **Balanced** reserves a position for each local and mid-tier model that is enabled (the chain runs it, or its cap in `models.maxAtOnce` is above 0) and not failing; the free
 models fill the positions left, and the chain is then sorted by `models.policy.order`. A model that is failing (its tasks were taken
 off for a fault of its own, at the demote rule's bound), unlisted, blocked or marked as taking no tools is in neither group. Balanced
 names an untiered model it leaves out: give it a tier in `models.tiers` to place it. A top-tier model is in no group. An unproven model with no cap of its

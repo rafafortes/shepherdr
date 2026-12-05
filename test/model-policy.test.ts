@@ -298,6 +298,33 @@ describe('admit: a free model the CLI lists is offered', () => {
     const behindOff = plan([slot(null), slot(MID), slot(null)], models).proposals[0]
     expect(behindOff?.chain).toEqual([entryOf(null), entryOf(MID), entryOf(GEM)])
   })
+
+  // the candidates of the order tests: two proven by their own evidence or the same model's, two unproven of different ages
+  const OWN = 'opencode.opencode/own-free'
+  const SAME = 'opencode.opencode/same-free'
+  const SLOW = 'opencode.opencode/slow-free'
+  const NEW = 'opencode.opencode/new-free'
+  const OLD = 'opencode.opencode/old-free'
+  const ranked = (): PolicyModel[] => [
+    model(MID, { tier: 'mid' }),
+    model(OWN, { tier: 'free', free: 'cost', evidence: ev({ ran: 6, owned: 6, merged: 6, rounds: 3, mergeRate: 1 }) }),
+    model(SAME, { tier: 'free', free: 'cost', evidenceModel: ev({ ran: 9, owned: 9, merged: 7, rounds: 2, mergeRate: 0.8 }) }),
+    model(SLOW, { tier: 'free', free: 'cost', evidence: ev({ ran: 6, owned: 5, merged: 3, rounds: 3, mergeRate: 0.5 }) }),
+    model(NEW, { tier: 'free', free: 'cost', firstSeen: NOW - DAY }),
+    model(OLD, { tier: 'free', free: 'cost', firstSeen: NOW - 2 * DAY }),
+  ]
+
+  test('the candidates are offered in the free pool order: proven by rounds, then merge rate, then the unproven newest first', () => {
+    const p = plan([slot(MID), slot(null)], ranked())
+    expect(p.proposals.map((x) => x.key)).toEqual([SAME, OWN, SLOW, NEW, OLD])
+  })
+
+  test('with rules.maxAdmit at 2 the two proven ones are offered and the note names the unproven that come after them', () => {
+    const models = ranked().filter((m) => m.key !== SLOW)
+    const p = plan([slot(MID), slot(null)], models, { ...POLICY_RULES, maxAdmit: 2 })
+    expect(p.proposals.map((x) => x.key)).toEqual([SAME, OWN])
+    expect(p.notes).toEqual([`2 more free models are not offered yet: ${NEW}, ${OLD}.`])
+  })
 })
 
 describe('tools: a model that takes no tools is never offered, and is in no group', () => {

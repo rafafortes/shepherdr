@@ -44,6 +44,7 @@ import {
 } from '../server/live/models.ts'
 import { opencodeConfigDir, opencodeDataDir } from '../server/live/opencode.ts'
 import { home } from '../server/store.ts'
+import { freeOf } from '../shared/model-catalog.ts'
 import { tmp } from './tmp.ts'
 
 describe('reading what each CLI takes', () => {
@@ -764,8 +765,8 @@ describe("pi's list with the models OpenRouter publishes", () => {
     const before = JSON.stringify([pi, published])
     const out = withPublished(pi, published)
     expect(out.models.map((m) => m.id)).toEqual(['openrouter/acme/free', 'openrouter/acme/priced', 'openrouter/acme/bare', 'openrouter/stealth/tinsel-alpha'])
-    // pi's own price stays as it is; each model the published list holds takes tools
-    expect(out.models[0]?.meta).toEqual({ cost: { input: 0, output: 0 }, context: 9, tools: true })
+    // OpenRouter's price replaces pi's own; each model the published list holds takes tools
+    expect(out.models[0]?.meta).toEqual({ cost: { input: 5, output: 5 }, context: 9, tools: true })
     expect(out.models[1]?.meta).toEqual({ cost: { input: 2, output: 4 }, context: 100, tools: true })
     expect(out.models[2]?.meta).toEqual({ cost: { input: 1, output: 1 }, tools: true })
     expect(out.models[3]).toEqual(published[4])
@@ -773,7 +774,7 @@ describe("pi's list with the models OpenRouter publishes", () => {
     expect(JSON.stringify([pi, published])).toBe(before)
   })
 
-  test("withPublished marks pi's own OpenRouter models the published list lacks as taking no tools, keeps their other facts, and leaves the rest alone", () => {
+  test("withPublished marks pi's own OpenRouter models the published list lacks as taking no tools and no price, keeps their other facts, and leaves the rest alone", () => {
     const pi: CliModels = {
       models: [
         { id: 'openrouter/openrouter/auto', label: 'openrouter/openrouter/auto', efforts: [], meta: { context: 9 } },
@@ -788,8 +789,8 @@ describe("pi's list with the models OpenRouter publishes", () => {
     const out = withPublished(pi, published)
     expect(out.models.map((m) => m.meta)).toEqual([
       { context: 9, tools: false },
-      { cost: { input: 1, output: 1 }, tools: false },
-      { cost: { input: 2, output: 2 }, context: 5, tools: true },
+      { tools: false },
+      { cost: { input: 4, output: 4 }, context: 100, tools: true },
       { cost: { input: 3, output: 3 } },
       undefined,
     ])
@@ -797,6 +798,32 @@ describe("pi's list with the models OpenRouter publishes", () => {
     expect(out.models[4]).toBe(pi.models[4])
     // a failed read says nothing about tools: an empty published list marks nothing
     expect(withPublished(pi, []).models.map((m) => m.meta)).toEqual(pi.models.map((m) => m.meta))
+  })
+
+  test("withPublished takes OpenRouter's price for a model both lists hold, whichever way pi priced it: a price pi gives 0 is paid, and one pi prices is free when OpenRouter says 0", () => {
+    const pi: CliModels = {
+      models: [
+        { id: 'openrouter/acme/paid', label: 'openrouter/acme/paid', efforts: [], meta: { cost: { input: 0, output: 0 }, context: 9 } },
+        { id: 'openrouter/acme/free', label: 'openrouter/acme/free', efforts: [], meta: { cost: { input: 3, output: 3 }, context: 7 } },
+        { id: 'openrouter/acme/unpriced', label: 'openrouter/acme/unpriced', efforts: [], meta: { cost: { input: 3, output: 3 }, context: 7 } },
+      ],
+      efforts: [],
+    }
+    const published: Model[] = [
+      { id: 'openrouter/acme/paid', label: 'openrouter/acme/paid', efforts: [], meta: { cost: { input: 2, output: 4 }, tools: true } },
+      { id: 'openrouter/acme/free', label: 'openrouter/acme/free', efforts: [], meta: { cost: { input: 0, output: 0 }, context: 50, tools: true } },
+      // a model the published list holds with no price: pi's price is no price of OpenRouter's, so the model has none
+      { id: 'openrouter/acme/unpriced', label: 'openrouter/acme/unpriced', efforts: [], meta: { context: 60, tools: true } },
+    ]
+    const out = withPublished(pi, published)
+    // pi's context stays only where the published list has none
+    expect(out.models.map((m) => m.meta)).toEqual([
+      { cost: { input: 2, output: 4 }, context: 9, tools: true },
+      { cost: { input: 0, output: 0 }, context: 50, tools: true },
+      { context: 60, tools: true },
+    ])
+    expect(out.models.map((m) => freeOf(m.id, m.meta))).toEqual([undefined, 'cost', undefined])
+    expect(pi.models[0]?.meta?.cost).toEqual({ input: 0, output: 0 })
   })
 
   test("with the switch on, pi's list also takes the models OpenRouter publishes, found by their ids; with it off nothing is asked", async () => {

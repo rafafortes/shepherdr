@@ -836,21 +836,30 @@ export function withMeta(c: CliModels, meta: Record<string, ModelMeta>): CliMode
   return { ...c, models: c.models.map((m) => (Object.hasOwn(meta, m.id) ? { ...m, meta: meta[m.id] } : m)) }
 }
 
+/** a model's facts without its price: OpenRouter's published price is the one that counts for its models, so pi's is dropped */
+const unpriced = (meta: ModelMeta | undefined): ModelMeta => {
+  const { cost: _cost, ...rest }: ModelMeta = meta ?? {}
+  return rest
+}
+
 /**
  * A list with the models OpenRouter publishes that it lacks: each one whose id (any case) neither its models nor its others hold
- * is added after pi's own. A model pi lists with no price takes the published one's facts, and keeps its own where the published
- * list has none; a price pi has is never replaced. A model the published list holds takes tools, and one of pi's own OpenRouter
- * models that it lacks is marked as taking none (its routers and aliases always, as the published list leaves them out). Nothing
- * is marked on an empty list: a failed read says nothing about tools. The list given is not changed.
+ * is added after pi's own. OpenRouter's own price is the one that counts for its models: a model the published list holds takes
+ * the published price in place of pi's, and has none where the published list has none. Pi's other facts stay where the published
+ * list has none. A model the published list holds takes tools, and one of pi's own OpenRouter models that it lacks is marked as
+ * taking none and loses its price, since OpenRouter publishes no price for it as a text model (its routers and aliases always, as
+ * the published list leaves them out). Nothing changes on an empty list: a failed read says nothing about tools or prices. The
+ * list given is not changed.
  */
 export function withPublished(c: CliModels, published: Model[]): CliModels {
+  if (!published.length) return c
   const have = new Map(published.map((m) => [m.id.toLowerCase(), m]))
   const known = new Set([...c.models, ...(c.others ?? [])].map((m) => m.id.toLowerCase()))
   const models = c.models.map((m) => {
     const p = have.get(m.id.toLowerCase())
-    if (p) return { ...m, meta: { ...(m.meta?.cost ? m.meta : { ...m.meta, ...p.meta }), tools: true } }
-    if (!published.length || !m.id.startsWith('openrouter/')) return m
-    return { ...m, meta: { ...m.meta, tools: false } }
+    if (p) return { ...m, meta: { ...unpriced(m.meta), ...p.meta, tools: true } }
+    if (!m.id.startsWith('openrouter/')) return m
+    return { ...m, meta: { ...unpriced(m.meta), tools: false } }
   })
   const added = published.filter((m) => !known.has(m.id.toLowerCase()))
   return { ...c, models: [...models, ...added] }

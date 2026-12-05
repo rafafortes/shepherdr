@@ -69,6 +69,19 @@ describe('parseOpenRouter: the models kept from the list', () => {
     ).toEqual([])
   })
 
+  test('an entry with a negative price is left out, whatever its id: OpenRouter writes -1 for a price that varies, a router picks the price; a price of 0 is kept', () => {
+    const got = parseOpenRouter(
+      answer(
+        entry('typesafe/jev-router', { pricing: { prompt: '-1', completion: '-1' } }),
+        entry('nvidia/switchyard', { pricing: { prompt: '-1', completion: '0' } }),
+        entry('acme/priced-out', { pricing: { prompt: '0', completion: '-1' } }),
+        entry('acme/zero', { pricing: { prompt: '0', completion: '0' } }),
+      ),
+      THINKING,
+    )
+    expect(got.map((m) => [m.id, m.meta?.cost])).toEqual([['openrouter/acme/zero', { input: 0, output: 0 }]])
+  })
+
   test('prices and sizes as strings or numbers; a price that is no number leaves the cost out, a zero or missing size leaves it out too', () => {
     const got = parseOpenRouter(
       answer(
@@ -171,6 +184,21 @@ describe('publishedOpenRouter: the list kept for a day when a read fails', () =>
     const saved = await publishedOpenRouter(NOW, THINKING, good(), dir)
     expect(await publishedOpenRouter(NOW + HOUR, THINKING, empty(), dir)).toEqual(saved)
     expect(readJson('openrouter-models.json', {}, dir)).toEqual({ at: NOW, models: saved })
+  })
+})
+
+describe("a model whose price varies is no free model in pi's list", () => {
+  test('pi prices openrouter/typesafe/jev-router at 0, OpenRouter publishes it at -1 and -1: with the list on it has no price, takes no tools and is not free', () => {
+    // a second entry keeps the published list from being empty, since an empty list changes nothing
+    const published = parseOpenRouter(answer(entry('typesafe/jev-router', { pricing: { prompt: '-1', completion: '-1' } }), entry('stealth/tinsel-alpha')), THINKING)
+    expect(published.map((m) => m.id)).toEqual(['openrouter/stealth/tinsel-alpha'])
+    const pi: CliModels = {
+      models: [{ id: 'openrouter/typesafe/jev-router', label: 'openrouter/typesafe/jev-router', efforts: [], meta: { cost: { input: 0, output: 0 }, context: 262144 } }],
+      efforts: [],
+    }
+    const [jev] = withPublished(pi, published).models
+    expect(jev?.meta).toEqual({ context: 262144, tools: false })
+    expect(jev && freeOf(jev.id, jev.meta)).toBeUndefined()
   })
 })
 

@@ -33,7 +33,9 @@ const perMillion = (v: unknown): number | undefined => {
 /**
  * The text models of OpenRouter's public list that take tools, named as pi's list names them (openrouter/<id>): each with its
  * price per million tokens, its context window and its release, and the thinking levels when it reasons. A router (auto, free…)
- * and an alias (~provider/name-latest) are left out. Any other shape is nothing, never a throw.
+ * and an alias (~provider/name-latest) are left out, and so is an entry with a negative price: OpenRouter writes -1 for a price
+ * that varies with the model a router picks, so such an entry has no price of its own to keep. Any other shape is nothing, never
+ * a throw.
  */
 export function parseOpenRouter(json: unknown, thinking: string[]): Model[] {
   if (!isRecord(json)) return []
@@ -47,6 +49,8 @@ export function parseOpenRouter(json: unknown, thinking: string[]): Model[] {
     if (!Array.isArray(modal) || modal.length !== 1 || modal[0] !== 'text' || !params.includes('tools')) continue
     if (m.id.startsWith('openrouter/') || m.id.startsWith('~')) continue
     const pricing: Record<string, unknown> = isRecord(m.pricing) ? m.pricing : {}
+    // a negative price is a router's mark (a price that varies), whatever the id says: left out with the routers
+    if ([pricing.prompt, pricing.completion].some((p) => (finite(p) ?? 0) < 0)) continue
     const input = perMillion(pricing.prompt)
     const output = perMillion(pricing.completion)
     const context = finite(m.context_length)

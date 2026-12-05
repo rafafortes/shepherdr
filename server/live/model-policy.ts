@@ -177,6 +177,28 @@ function newestFirst(a: PolicyModel, b: PolicyModel): number {
   return keyOrder(a, b)
 }
 
+/** the evidence a model is judged on: its own key's, else the same model's under every key */
+const judgedOn = (m: PolicyModel): ModelEvidence | undefined => m.evidence ?? m.evidenceModel
+
+/** a free model is proven here when the evidence it is judged on owned as many tasks as the rules' provenOwned: a proven model leads
+ *  the free pool and gets no trial cap */
+const isProven = (m: PolicyModel, rules: PolicyRules): boolean => (judgedOn(m)?.owned ?? 0) >= rules.provenOwned
+
+/**
+ * The order the free models are offered in, shared by the chains by group and the admit proposals: the proven first, the fewer
+ * review rounds (a null counts as 3), then the higher merge rate, the more owned, then the key; the unproven newest first (unknown
+ * last), then the key. Only the groups put the chain's own unproven models first, since an admit candidate is never in the chain.
+ */
+const freeOrder = (rules: PolicyRules, a: PolicyModel, b: PolicyModel): number => {
+  const pa = isProven(a, rules)
+  const pb = isProven(b, rules)
+  if (pa !== pb) return Number(pb) - Number(pa)
+  if (!pa) return newestFirst(a, b)
+  const x = judgedOn(a)
+  const y = judgedOn(b)
+  return (x?.rounds ?? 3) - (y?.rounds ?? 3) || (y?.mergeRate ?? 0) - (x?.mergeRate ?? 0) || (y?.owned ?? 0) - (x?.owned ?? 0) || keyOrder(a, b)
+}
+
 /** the keys of the first few models, for a note */
 const keysOf = (models: PolicyModel[]): string =>
   models
@@ -309,7 +331,10 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
 
   // a free model the CLI lists and the chain does not run yet is offered, when the chain has an off position to put it in
   const inChain = new Set(chain.flatMap((s) => (s.key === undefined ? [] : [s.key])))
-  const free = models.filter((m) => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key))).sort(newestFirst)
+  // the candidates in freeOrder: the ones past rules.maxAdmit are named in the note, in that order
+  const free = models
+    .filter((m) => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key)))
+    .sort((a, b) => freeOrder(rules, a, b))
   if (!chain.some((s) => !s.on)) {
     if (free.length) notes.push(`${free.length} ${free.length === 1 ? 'free model is' : 'free models are'} not in the tasks' chain, which is full: ${keysOf(free)}.`)
   } else {
@@ -422,30 +447,22 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
     const w = wilson(e.left, e.ran)
     return !!w && w.low >= rules.leftLow
   }
-  const judged = (m: PolicyModel) => m.evidence ?? m.evidenceModel
-  const proven = (m: PolicyModel): boolean => (judged(m)?.owned ?? 0) >= rules.provenOwned
   // a model that takes no tools is in no pool: no agent can run on it, so a chain that runs it keeps it but no group offers it
   const usable = (m: PolicyModel): boolean => m.listed && !m.blocked && m.tools !== false && !failing(m)
   const runRank = (m: PolicyModel): number => runAt.get(m.key) ?? size
 
-  // the free models: the proven first, the fewer review rounds (a null count as 3), then the higher merge rate, the more owned. The
-  // unproven come after them: those a position of the chain runs now first, in the chain's order (the operator's own pick, which
-  // must not lose its place to a model nobody tried), then the others newest first
-  const freeOrder = (a: PolicyModel, b: PolicyModel): number => {
-    const pa = proven(a)
-    const pb = proven(b)
-    if (pa !== pb) return Number(pb) - Number(pa)
-    if (!pa) {
+  // the free pool in freeOrder, except that among the unproven ones those a position of the chain runs come first, in the chain's
+  // order: the operator's own pick must not lose its place to a model nobody tried
+  const poolOrder = (a: PolicyModel, b: PolicyModel): number => {
+    if (!isProven(a, rules) && !isProven(b, rules)) {
       const ra = runAt.has(a.key)
       const rb = runAt.has(b.key)
       if (ra !== rb) return Number(rb) - Number(ra)
-      return ra ? runRank(a) - runRank(b) : newestFirst(a, b)
+      if (ra) return runRank(a) - runRank(b)
     }
-    const x = judged(a)
-    const y = judged(b)
-    return (x?.rounds ?? 3) - (y?.rounds ?? 3) || (y?.mergeRate ?? 0) - (x?.mergeRate ?? 0) || (y?.owned ?? 0) - (x?.owned ?? 0) || keyOrder(a, b)
+    return freeOrder(rules, a, b)
   }
-  const free = models.filter((m) => m.tier === 'free' && usable(m) && (enabled(m) || rules.admit.some((p) => matchesKey(p, m.key)))).sort(freeOrder)
+  const free = models.filter((m) => m.tier === 'free' && usable(m) && (enabled(m) || rules.admit.some((p) => matchesKey(p, m.key)))).sort(poolOrder)
   // the local and mid-tier models: the ones the chain runs now first, in the chain's order, then the others by key
   const midTier = models.filter((m) => (m.tier === 'local' || m.tier === 'mid') && usable(m) && enabled(m)).sort((a, b) => runRank(a) - runRank(b) || keyOrder(a, b))
 
@@ -463,7 +480,7 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
       size,
     )
     const kept = new Set(picked.map((m) => m.key))
-    const caps = picked.filter((m) => m.tier === 'free' && m.cap === null && !proven(m)).map((m) => ({ key: m.key, cap: rules.trialCap }))
+    const caps = picked.filter((m) => m.tier === 'free' && m.cap === null && !isProven(m, rules)).map((m) => ({ key: m.key, cap: rules.trialCap }))
     const allow = picked.filter((m) => !m.allowed).map((m) => ({ kind: m.kind, model: m.model }))
     const sameNow = sameChain(
       chainOut,
@@ -490,7 +507,7 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
   const onlyPicked = free.slice(0, size)
   const onlyHead = ['When every free model is out of allowance the tasks wait: this chain has no other model.']
   const first = onlyPicked[0]
-  if (first && !proven(first)) onlyHead.push('Its first model has not proven itself here yet.')
+  if (first && !isProven(first, rules)) onlyHead.push('Its first model has not proven itself here yet.')
   if (free.length > size) onlyHead.push(notFit(free.slice(size), 'free model'))
 
   const mids = midTier.slice(0, size)
