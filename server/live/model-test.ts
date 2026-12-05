@@ -205,7 +205,6 @@ async function runLimited(cmd: string[], o: { cwd: string; env: Record<string, s
   try {
     p = Bun.spawn(cmd, { cwd: o.cwd, stdin: o.stdin !== undefined ? Buffer.from(o.stdin) : 'ignore', stdout: 'pipe', stderr: 'pipe', env: o.env, detached: true })
   } catch (e) {
-    // coverage-exempt: a command found on PATH starts, and no test can make the machine refuse one
     return { code: -1, out: '', err: (e as Error).message, timedOut: false }
   }
   let timedOut = false

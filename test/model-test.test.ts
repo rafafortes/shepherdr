@@ -256,6 +256,21 @@ describe('the run', () => {
     })
   })
 
+  test('a CLI found on PATH that cannot start is no answer, with the error’s words, and leaves no folder behind', async () => {
+    // Bun finds the file on PATH and cannot spawn it: its interpreter line names a program that is not there
+    const bin = tmp('model-test-broken')
+    writeFileSync(join(bin, 'pi'), '#!/nonexistent/interpreter\necho DONE\n')
+    chmodSync(join(bin, 'pi'), 0o755)
+    process.env.PATH = `${bin}:${savedPath}`
+    const base = tmp('model-test-base')
+    // the check is never reached: a truthy bubblewrap only gets past the refusal that comes before the spawn
+    expect(await runModelTest({ kind: 'pi' }, { bwrap: 'bwrap', dir: base })).toMatchObject({
+      result: 'no-answer',
+      why: "ENOENT: no such file or directory, posix_spawn 'pi'",
+    })
+    expect(readdirSync(base)).toEqual([])
+  })
+
   test('without bubblewrap nothing is run: the model is not asked and its code is not checked', async () => {
     const bin = fake('pi', 'touch "$(dirname "$0")/ran"\necho DONE')
     expect(await runModelTest({ kind: 'pi' }, { bwrap: null, dir: tmp('model-test-base') })).toMatchObject({
