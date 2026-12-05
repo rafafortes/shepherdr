@@ -193,19 +193,18 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
       blocked: `pi · ${SPARK} = 0, set at this machine`,
       key: KEY,
       scope: 'machine',
-      at: 'this machine',
     })
     // a provider at 0 blocks its model: the mark says the broader entry, so the model's own entry would lift it
     const broad = modelsSummary(input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-broad'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
     expect(model(broad, 'pi.spark', KEY).atOnce.block).toMatchObject({ blocked: 'pi · spark = 0, set at this machine', key: KEY, broader: true })
     // set at Everywhere: that is the level its Unblock writes
     const all = modelsSummary(input(settings({ everywhere: { 'models.maxAtOnce': 'spark=0' } }), ledger('blk-unblock-all'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] }))
-    expect(model(all, 'pi.spark', KEY).atOnce.block).toMatchObject({ scope: 'all', at: 'Everywhere' })
+    expect(model(all, 'pi.spark', KEY).atOnce.block).toMatchObject({ scope: 'all', blocked: 'pi · spark = 0, set at Everywhere' })
     // nothing blocks it: no mark
     expect(model(modelsSummary(input(settings({}), ledger('blk-unblock-none'), { providers: ['pi.spark'], capped: [`pi.${SPARK}`] })), 'pi.spark', KEY).atOnce.block).toBeUndefined()
     // a space's own sub-limit at 0: its line carries its own Unblock, at that space
     const space = modelsSummary(input(settings({ spaces: { gtm: { 'models.maxAtOnce': 'spark=0' } } }), ledger('blk-unblock-space'), { providers: ['pi.spark'] }))
-    expect(space.providers.find((p) => p.provider === 'pi.spark')?.atOnce.spaces?.[0]?.block).toMatchObject({ scope: 'space', space: 'gtm', at: 'gtm' })
+    expect(space.providers.find((p) => p.provider === 'pi.spark')?.atOnce.spaces?.[0]?.block).toMatchObject({ scope: 'space', space: 'gtm', blocked: 'pi · spark = 0, set at gtm' })
   })
 
   test('a role every model of which is blocked in a space: a risk warning that it can never start, with the blocked cell to change', () => {
@@ -225,7 +224,6 @@ describe('0 blocks a row: its cap reads blocked, its running agents go on, and a
       blocked: 'pi · spark = 0, set at this machine',
       key: `pi.${SPARK}`,
       scope: 'machine',
-      at: 'this machine',
       broader: true,
       caps: { machine: 'pi.spark=0' },
     })

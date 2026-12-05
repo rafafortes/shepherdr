@@ -8,7 +8,6 @@ import { home } from '../server/store.ts'
 import {
   blockIn,
   blockInLevel,
-  blockedMark,
   capFor,
   fitToProviders,
   formatMaxAtOnce,
@@ -531,35 +530,16 @@ describe('the entry that blocks a model, and what Unblock writes', () => {
     expect(blockIn([{ pattern: 'codex', max: 0 }], [], KEY)).toBeUndefined()
   })
 
-  test('the mark says the entry and its level, and whether a broader one does it (so its own entry would lift it)', () => {
-    const machine = [{ pattern: 'claude', max: 0 }]
-    expect(blockedMark({ pattern: 'claude', max: 0 }, { scope: 'machine', at: 'this machine' }, KEY, machine)).toEqual({
-      pattern: 'claude',
-      level: 'this machine',
-      scope: 'machine',
-      broader: true,
-    })
-    // its own 0: nothing broader is in the way, and the mark does not offer its own entry
-    expect(blockedMark({ pattern: KEY, max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
-      pattern: KEY,
-      level: 'gtm',
-      scope: 'space',
-      space: 'gtm',
-    })
-  })
-
   test('an Unblock writes the key the screen shows at the level the block is set at, and a broader block says so', () => {
     expect(unblockInfo({ pattern: KEY, max: 0 }, { scope: 'machine', at: 'this machine' }, KEY, [{ pattern: KEY, max: 0 }])).toEqual({
       blocked: 'claude/claude-haiku-5-5 = 0, set at this machine',
       key: KEY,
       scope: 'machine',
-      at: 'this machine',
     })
     expect(unblockInfo({ pattern: 'claude', max: 0 }, { scope: 'space', at: 'gtm', space: 'gtm' }, KEY, [{ pattern: 'claude', max: 0 }])).toEqual({
       blocked: 'claude = 0, set at gtm',
       key: KEY,
       scope: 'space',
-      at: 'gtm',
       space: 'gtm',
       broader: true,
     })
@@ -581,11 +561,11 @@ describe('the entry a group of held tasks, or a sheet, names for its Unblock (un
 
   test('it says the entry and its level, at Everywhere where this machine sets none, and a space entry at that space', () => {
     // (a CLI at 0 holds its models: the model's own entry at that level would lift it)
-    expect(unblockOfEntry(s('claude=0'), 'gtm', 'gtm', KEY)).toEqual({ blocked: 'claude = 0, set at this machine', key: KEY, scope: 'machine', at: 'this machine', broader: true })
+    expect(unblockOfEntry(s('claude=0'), 'gtm', 'gtm', KEY)).toEqual({ blocked: 'claude = 0, set at this machine', key: KEY, scope: 'machine', broader: true })
     // this machine sets no caps of its own (`from` is Everywhere): the block is Everywhere's, and so is its write
-    expect(unblockOfEntry(s('claude=0', 'all'), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'all', at: 'Everywhere' })
+    expect(unblockOfEntry(s('claude=0', 'all'), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'all', blocked: 'claude = 0, set at Everywhere' })
     // a space's own entry: at that space, and nothing broader is in the way (it is the model's own key)
-    expect(unblockOfEntry(s('', 'machine', `${KEY}=0`), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'space', space: 'gtm', at: 'gtm' })
+    expect(unblockOfEntry(s('', 'machine', `${KEY}=0`), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'space', space: 'gtm', blocked: `${KEY} = 0, set at gtm` })
     // nothing blocks it: no control
     expect(unblockOfEntry(s('claude=2'), 'gtm', 'gtm', KEY)).toBeUndefined()
   })

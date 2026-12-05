@@ -257,13 +257,16 @@ describe("the matrix's chains: each role's steps that are on, as a row reads the
       expect(marks).toEqual([
         { why: 'unavailable' },
         undefined,
-        { why: 'blocked', blocked: { pattern: 'codex/gpt-6-sol', level: 'this machine', scope: 'machine' } },
+        { why: 'blocked', blocked: { blocked: 'codex/gpt-6-sol = 0, set at this machine', key: 'codex/gpt-6-sol', scope: 'machine' } },
         { why: 'out', until: 'Today 17:00' },
       ])
       // the same read of a space: its own sub-limit at 0 blocks there only
       const t = fresh({ everywhere: { 'task.agent': 'Codex', 'task.model': 'gpt-6-sol', 'task.fallback': 'off' }, spaces: { gtm: { 'models.maxAtOnce': 'codex/gpt-6-sol=0' } } })
       const n = matrix(t)
-      expect(chainsOf(n, `p:${HOST}:gtm`).steps[0]?.mark).toEqual({ why: 'blocked', blocked: { pattern: 'codex/gpt-6-sol', level: 'gtm', scope: 'space', space: 'gtm' } })
+      expect(chainsOf(n, `p:${HOST}:gtm`).steps[0]?.mark).toEqual({
+        why: 'blocked',
+        blocked: { blocked: 'codex/gpt-6-sol = 0, set at gtm', key: 'codex/gpt-6-sol', scope: 'space', space: 'gtm' },
+      })
       expect(chainsOf(n, `p:${HOST}:docs`).steps[0]?.mark).toBeUndefined()
       expect(chainsOf(n, 'all').steps[0]?.mark).toBeUndefined()
     } finally {
@@ -276,11 +279,11 @@ describe("the matrix's chains: each role's steps that are on, as a row reads the
     const all = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code', 'models.maxAtOnce': 'claude=0' } }))
     expect(chainsOf(all, 'all').steps[0]?.mark).toEqual({
       why: 'blocked',
-      blocked: { pattern: 'claude', level: 'Everywhere', scope: 'all', broader: true },
+      blocked: { blocked: 'claude = 0, set at Everywhere', key: 'claude/claude-opus-5-5', scope: 'all', broader: true },
     })
     // this machine sets its own: the same block is its own, and the mark says this machine
     const machine = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code' }, machine: { 'models.maxAtOnce': 'claude=0' } }))
-    expect(chainsOf(machine, 'all').steps[0]?.mark).toMatchObject({ blocked: { level: 'this machine', scope: 'machine', broader: true } })
+    expect(chainsOf(machine, 'all').steps[0]?.mark).toMatchObject({ blocked: { scope: 'machine', broader: true } })
     // a model already given its own entry over the broader 0 is no blocked step at all
     const lifted = matrix(fresh({ everywhere: { 'task.agent': 'Claude Code', 'task.model': 'claude-haiku-5-5', 'models.maxAtOnce': 'claude=0, claude/claude-haiku-5-5=1' } }))
     expect(chainsOf(lifted, 'all').steps[0]?.mark).toBeUndefined()

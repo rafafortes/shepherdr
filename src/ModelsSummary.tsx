@@ -30,7 +30,7 @@ import { ageWords, refillMoment, shareOf, tokens, windowLive, windowWords } from
 import { harnessGroups, inHarness } from '../shared/harness.ts'
 import { fullyOff, leftOut, shownModels } from '../shared/off-list.ts'
 import { CapCell, type CapsText } from './CapCell.tsx'
-import { UnblockMark } from './Unblock.tsx'
+import { UnblockMark } from './CapCell.tsx'
 import LeftOut from './LeftOut.tsx'
 import { Ghost, Small } from './ui.tsx'
 

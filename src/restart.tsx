@@ -7,7 +7,7 @@ import { act, setUI, taskOf, useSnap, useStore, useUI, visibleChats } from './ke
 import { Dialog } from './rowmenu.tsx'
 import { Pick, shown, Switch, TextValue, type Note } from './settings-parts.tsx'
 import { EffortIcon, ic, MenuItem, ModelIcon, ModeIcon, PlayIcon, Primary, RestartIcon, UpDownIcon } from './ui.tsx'
-import { UnblockMark } from './Unblock.tsx'
+import { UnblockMark } from './CapCell.tsx'
 
 /* ---------- the sheet ---------- */
 

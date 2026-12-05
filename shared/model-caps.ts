@@ -6,7 +6,10 @@
 // model, so nothing starts on it (never waits for it either); no entry is no cap (unlimited), and off is no caps at all.
 
 import { patternWords } from './harness.ts'
-import type { BlockedCap, SummaryAtOnce, SummarySpaceCap, UnblockInfo } from './types.ts'
+import type { SummaryAtOnce, SummarySpaceCap, UnblockInfo } from './types.ts'
+
+/** the setting the caps are kept in (models.maxAtOnce): every screen's write names it */
+export const CAP_KEY = 'models.maxAtOnce'
 
 /** the most entries one setting holds: every provider and model of the CLIs (five of them, each with many models) can
  *  have its own limit; the bound only keeps a runaway text out */
@@ -139,20 +142,6 @@ export interface BlockWhere {
   space?: string
 }
 
-/** the mark a blocked step carries (BlockedCap): the entry that blocks it, where it is set, and whether a broader one does
- *  — a model given its own entry at that level then lifts the block. `key`: the model's own key; `level`: the entries of
- *  the level the block was found at, which say whether it has one of its own there */
-export function blockedMark(entry: MaxEntry, where: BlockWhere, key: string, level: MaxEntry[]): BlockedCap {
-  const k = key.toLowerCase()
-  return {
-    pattern: entry.pattern,
-    level: where.at,
-    scope: where.scope,
-    ...(where.scope === 'space' && where.space ? { space: where.space } : {}),
-    ...(entry.pattern !== k && !level.some((e) => e.pattern === k) ? { broader: true as const } : {}),
-  }
-}
-
 /** a block in words, for the control's own line: "pi.spark = 0, set at this machine" */
 export const blockWords = (entry: MaxEntry, at: string) => `${patternWords(entry.pattern)} = 0, set at ${at}`
 
@@ -187,7 +176,6 @@ export function unblockInfo(entry: MaxEntry, where: BlockWhere, key: string, lev
     blocked: blockWords(entry, where.at),
     key: k,
     scope: where.scope,
-    at: where.at,
     ...(where.scope === 'space' && where.space ? { space: where.space } : {}),
     ...(entry.pattern !== k && !level.some((e) => e.pattern === k) ? { broader: true as const } : {}),
   }

@@ -7,7 +7,7 @@
 
 import { isSingleAccount } from '../../shared/harness.ts'
 import { MIN_PRIORITY_KEY } from '../../shared/kept-models.ts'
-import { blockedMark, blockIn, providerOfKey } from '../../shared/model-caps.ts'
+import { blockIn, providerOfKey, unblockInfo } from '../../shared/model-caps.ts'
 import { LEVEL_CHAIN_ROLES, levelChainOf, levelChainTitle } from '../../shared/priority-keys.ts'
 import type { ChainRole, MatrixCatalog, MatrixCell, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, MatrixValue, ModelsMatrix } from '../../shared/types.ts'
 import { effortsOf, excludedKey, findModel, knowsModels, noModels } from './models.ts'
@@ -247,7 +247,7 @@ export function modelsMatrix(s: Settings, machine: { host: string; name: string 
                     ...(until ? { until } : {}),
                     ...(block
                       ? {
-                          blocked: blockedMark(
+                          blocked: unblockInfo(
                             block.entry,
                             {
                               scope: block.scope === 'space' ? 'space' : atAll ? 'all' : 'machine',

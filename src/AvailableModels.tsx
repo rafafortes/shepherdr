@@ -14,7 +14,7 @@ import { act, useSnap } from './kernel.ts'
 import { Dialog } from './rowmenu.tsx'
 import { openPage, Refused } from './settings-parts.tsx'
 import { DownIcon, Ghost, NextIcon, Primary, Small, ic } from './ui.tsx'
-import { UnblockMark } from './Unblock.tsx'
+import { UnblockMark } from './CapCell.tsx'
 
 type Result = { ok?: boolean; error?: string; move?: AvailableMove }
 const failed = (e: Error): Result => ({ ok: false, error: e.message })

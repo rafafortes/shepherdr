@@ -11,7 +11,7 @@ import type { QueueTask, QueueView, WaitingGroup, WaitingNow, WaitingTask } from
 import { act, useSnap } from './kernel.ts'
 import { TaskButton } from './TaskButton.tsx'
 import { PriorityBadge, Small } from './ui.tsx'
-import { UnblockMark } from './Unblock.tsx'
+import { UnblockMark } from './CapCell.tsx'
 
 /** the sections and groups the viewer opened, kept in this browser: Held for room starts open. They were kept as `limits:waiting`
  *  while the list was part of Limits & usage: that is read where this has none yet, so nobody's folds are lost */

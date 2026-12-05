@@ -66,7 +66,7 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
       // it says which entry blocks it, and the level it is set at
       expect(await pop.locator('[data-blocked-by]').textContent()).toContain('claude/claude-opus-5-5 = 0, set at this machine')
       // the number field starts at 1: Unblock writes it, keeping the other entry
-      expect(await pop.getByRole('textbox', { name: /at once/ }).inputValue()).toBe('1')
+      expect(await pop.getByRole('textbox', { name: /^Limit, from 1 to/ }).inputValue()).toBe('1')
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       await mark.waitFor({ state: 'detached' })
@@ -100,7 +100,7 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
       const said = (await pop.locator('[data-blocked-by]').textContent()) ?? ''
       expect(said).toContain('claude = 0, set at this machine')
       expect(said).toContain('which holds over a broader 0')
-      await pop.getByRole('textbox', { name: /at once/ }).fill('2')
+      await pop.getByRole('textbox', { name: /^Limit, from 1 to/ }).fill('2')
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       // the model's own entry, at that level, beside the CLI's 0: the engine reads it over the broader block
@@ -128,8 +128,10 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
       await everywhere.locator('[data-step="coordinator.0"] [data-unblock]').click()
       const pop = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
       expect(await pop.locator('[data-blocked-by]').textContent()).toContain('claude = 0, set at Everywhere')
-      // one level only: the block's own, so no choice of where
-      expect(await pop.getByRole('radio').count()).toBe(0)
+      // one level only: the block's own, said in words, with no choice of where (the cap editor's own three choices stay)
+      expect(await pop.getByRole('radio', { name: 'Everywhere' }).count()).toBe(0)
+      expect(await pop.getByRole('radio', { name: 'This machine' }).count()).toBe(0)
+      expect(await pop.getByText('At Everywhere.', { exact: true }).count()).toBe(1)
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       // the write lands at Everywhere, and this machine is left with none of its own (no copy of Everywhere's entries)
@@ -157,7 +159,8 @@ describe.skipIf(!browser)('Unblock, on a chain step', () => {
       const pop = page.getByRole('dialog', { name: 'Unblock codex/gpt-6-sol' })
       expect(await pop.locator('[data-blocked-by]').textContent()).toContain('codex/gpt-6-sol = 0, set at gtm')
       // the level the block is set at is the only one offered: a machine entry never lifts a space's own 0
-      expect(await pop.getByRole('radio').count()).toBe(0)
+      expect(await pop.getByRole('radio', { name: 'This machine' }).count()).toBe(0)
+      expect(await pop.getByText('At gtm.', { exact: true }).count()).toBe(1)
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       expect(vm().pick('models.maxAtOnce', { space: 'gtm' }).value.split(', ').sort()).toEqual(['codex/gpt-6-sentinel=2', 'codex/gpt-6-sol=1'])
@@ -190,7 +193,7 @@ describe.skipIf(!browser)('Unblock, in Available models', () => {
       expect(await line.textContent()).toContain('claude/claude-haiku-5-5 = 0, set at this machine')
       await line.locator('[data-unblock]').click()
       const pop = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
-      await pop.getByRole('textbox', { name: /at once/ }).fill('1')
+      await pop.getByRole('textbox', { name: /^Limit, from 1 to/ }).fill('1')
       await pop.getByRole('button', { name: 'Unblock', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       await line.waitFor({ state: 'detached' })
@@ -225,7 +228,7 @@ describe.skipIf(!browser)('Unblock, in Available models', () => {
       const box = page.getByRole('group', { name: 'Unblock claude/claude-haiku-5-5' })
       await box.waitFor()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
-      await box.getByRole('textbox', { name: /at once/ }).fill('3')
+      await box.getByRole('textbox', { name: /^Limit, from 1 to/ }).fill('3')
       await box.getByRole('button', { name: 'Unblock', exact: true }).tap()
       await box.waitFor({ state: 'detached' })
       expect(caps()).toBe('claude/claude-haiku-5-5=3')
@@ -236,8 +239,8 @@ describe.skipIf(!browser)('Unblock, in Available models', () => {
   })
 })
 
-describe.skipIf(!browser)('Unblock: what it refuses and what it leaves alone', () => {
-  test('0 is no block to lift (Unblock is off), and Cancel writes nothing', async () => {
+describe.skipIf(!browser)('Unblock: the cap editor itself, and what it leaves alone', () => {
+  test('it opens the cap editor at the level the block is set at, with 1; Cancel writes nothing', async () => {
     await reset()
     vm().set('models.maxAtOnce', 'claude/claude-haiku-5-5=0', 'machine')
     await emit()
@@ -253,32 +256,22 @@ describe.skipIf(!browser)('Unblock: what it refuses and what it leaves alone', (
       await line.waitFor()
       await line.locator('[data-unblock]').click()
       const pop = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
-      const save = pop.getByRole('button', { name: 'Unblock', exact: true })
-      // 0 is no block to lift: Unblock is off until a number from 1 is there
-      await pop.getByRole('textbox', { name: /at once/ }).fill('0')
-      expect(await save.isDisabled()).toBe(true)
+      // it is the cap editor itself: the three choices are there (No cap, Blocked · 0 allowed, Limit), the number starts at 1
+      expect(await pop.getByRole('radio', { name: 'No cap', exact: true }).count()).toBe(1)
+      expect(await pop.getByRole('radio', { name: 'Blocked · 0 allowed', exact: true }).count()).toBe(1)
+      expect(await pop.getByRole('radio', { name: 'Limit', exact: true }).isChecked()).toBe(true)
+      expect(await pop.getByRole('textbox', { name: /^Limit, from 1 to/ }).inputValue()).toBe('1')
       // Cancel writes nothing: the block stays where it was
       await pop.getByRole('button', { name: 'Cancel', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       expect(caps()).toBe('claude/claude-haiku-5-5=0')
       await line.waitFor()
-      // a write that cannot be made at all (the request fails) says so in the control, and the block stays
-      await page.route('**/api/action', (route) => route.abort())
-      await line.locator('[data-unblock]').click()
-      const failed = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
-      await failed.getByRole('textbox', { name: /at once/ }).fill('2')
-      await failed.getByRole('button', { name: 'Unblock', exact: true }).click()
-      await failed.getByRole('status').waitFor()
-      expect(await failed.getByRole('status').textContent()).not.toBe('')
-      await page.unroute('**/api/action')
-      await failed.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await failed.waitFor({ state: 'detached' })
-      expect(caps()).toBe('claude/claude-haiku-5-5=0')
-      // Enter in the number field saves it, as the Save does
+      // opened again and saved: the same write the cap editor makes, with its own Save (which reads Unblock here)
       await line.locator('[data-unblock]').click()
       const again = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
-      await again.getByRole('textbox', { name: /at once/ }).fill('2')
-      await again.getByRole('textbox', { name: /at once/ }).press('Enter')
+      await again.getByRole('textbox', { name: /^Limit, from 1 to/ }).fill('2')
+      await again.getByRole('textbox', { name: /^Limit, from 1 to/ }).press('Enter')
+      await again.getByRole('button', { name: 'Unblock', exact: true }).click()
       await again.waitFor({ state: 'detached' })
       expect(caps()).toBe('claude/claude-haiku-5-5=2')
     } finally {

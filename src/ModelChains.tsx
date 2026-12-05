@@ -6,7 +6,7 @@
 // words and the rules; ModelsPage.tsx writes.
 
 import { levelChainOf } from '@shared/priority-keys.ts'
-import type { BlockedCap, ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, MatrixStep, ModelReplaceResult, ModelsMatrix } from '@shared/types.ts'
+import type { ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix, UnblockInfo } from '@shared/types.ts'
 import clsx from 'clsx'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { askWaitingMany } from './apply-waiting.tsx'
@@ -31,7 +31,7 @@ function Part({ on, children }: { on: boolean; children: ReactNode }) {
 /** a chain's steps as an ordered list: a faint number (1 is the primary) hangs in the margin, so a step that wraps is told
  *  from the next one, and its lines wrap inside the cell, so ten backups never widen the table. A step blocked by a 0 in the
  *  caps says so as a control: `unblock`: its Unblock, opened where it shows (the cell's own mark is not a link) */
-export function ChainSteps({ chain, label, unblock }: { chain: MatrixChain; label: string; unblock?: (step: MatrixStep, cap: BlockedCap) => ReactNode }) {
+export function ChainSteps({ chain, label, unblock }: { chain: MatrixChain; label: string; unblock?: (info: UnblockInfo) => ReactNode }) {
   return (
     <ol aria-label={label} className="flex list-decimal flex-col gap-0.5 pl-5 marker:text-[0.75rem] marker:text-fg3 marker:tabular-nums">
       {chain.steps.length ? (
@@ -53,7 +53,7 @@ export function ChainSteps({ chain, label, unblock }: { chain: MatrixChain; labe
             {st.mark?.blocked && unblock ? (
               <span data-mark={st.mark.why} className="text-need-fg">
                 {' '}
-                · {unblock(st, st.mark.blocked)}
+                · {unblock(st.mark.blocked)}
               </span>
             ) : st.mark ? (
               <span data-mark={st.mark.why} title={quotaMarkTitle(st.mark)} className="text-need-fg">
@@ -96,7 +96,7 @@ export function ChainCell({
   onClose: () => void
   onReset: () => void
   /** the Unblock a blocked step shows (its own control, above the cell's opening button) */
-  unblock?: (step: MatrixStep, cap: BlockedCap) => ReactNode
+  unblock?: (info: UnblockInfo) => ReactNode
   children: ReactNode
 }) {
   const chain = row.chains[role] as MatrixChain
@@ -194,7 +194,7 @@ export function ChainEditor({
   error?: string
   api: ChainApi
   /** a blocked entry's Unblock, which the editor's own line shows too (the control there is the mark itself) */
-  unblock?: (step: MatrixStep, cap: BlockedCap) => ReactNode
+  unblock?: (info: UnblockInfo) => ReactNode
 }) {
   const [menu, setMenu] = useState<number | null>(null)
   const listed = listedSlots(m, row, role)
@@ -263,7 +263,7 @@ export function ChainEditor({
                   {off ? <span className="text-fg3">off</span> : null}
                   {step?.mark?.blocked && unblock ? (
                     // the mark is the control: the entry's own Unblock, opened here
-                    unblock(step, step.mark.blocked)
+                    unblock(step.mark.blocked)
                   ) : step?.mark ? (
                     <span title={quotaMarkTitle(step.mark)} className="min-w-0 truncate text-need-fg">
                       {markWords(step.mark)}

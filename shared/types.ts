@@ -855,24 +855,9 @@ export interface MatrixStep {
     window?: string
     at?: number
     estimate?: true
-    /** blocked: the caps entry that blocks the step (its pattern), where it is set, and — where its own model has no entry —
-     *  that a broader one does, so the step's own model can be given one (`unblock`) */
-    blocked?: BlockedCap
+    /** blocked: what blocks the step, and where it is set: its Unblock (the control the mark becomes) */
+    blocked?: UnblockInfo
   }
-}
-/** the entry of models.maxAtOnce behind a 'blocked' mark: its pattern, the level it is set at, and whether the model has one
- *  of its own there (no: a broader entry, its provider's, blocks it) */
-export interface BlockedCap {
-  pattern: string
-  /** the level the entry is set at, as its row names it (Everywhere, this machine, a space) */
-  level: string
-  /** the same as the cap editors' levels: where a write of the model's own entry goes */
-  scope: 'all' | 'machine' | 'space'
-  /** the space's key when the entry is a space's, for the write's place */
-  space?: string
-  /** a broader entry blocks it (its CLI's or its provider's) and the model has none of its own at that level: giving it
-   *  one lifts the block */
-  broader?: true
 }
 /** a step, a cap row or a held task the screen can unblock: what blocks it (in words, with the level it is set at), the entry
  *  that does, the model key the marks are about (its own entry lifts the block), and where a write goes */
@@ -881,10 +866,8 @@ export interface UnblockInfo {
   blocked: string
   /** the model or provider key the entry is about: its own entry at that level is what Unblock writes */
   key: string
-  /** the level the blocking entry is set at: the level Unblock writes by default */
+  /** the level the blocking entry is set at: the one its Unblock writes */
   scope: 'all' | 'machine' | 'space'
-  /** the level in words, as its row names it (Everywhere, this machine, a space) */
-  at: string
   /** the space's key when that level is a space's */
   space?: string
   /** the entry that blocks it names a broader key (its CLI's or its provider's) than this one: Unblock gives this one its
