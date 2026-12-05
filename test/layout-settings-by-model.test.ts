@@ -18,7 +18,7 @@ let refuse: ((a: Action) => { ok: false; error: string } | undefined) | undefine
 let broken = false
 const saves: { key: string; value: string | null }[] = []
 const real = world.act.bind(world)
-const pi = ['pi.radeon', 'pi.radeon/qwen4-35b-a3b-ud-iq2-xxs']
+const pi = ['pi.radeon', 'pi.radeon/qwen4-35b-a3b-ud-iq2-xxs'] as const
 world.act = async (a: Action) => {
   if (a.type === 'setting') {
     saves.push({ key: a.key, value: (a as { value: string | null }).value })
@@ -32,7 +32,7 @@ world.act = async (a: Action) => {
   if (a.type === 'models-matrix' && (a as { priority?: boolean }).priority && r && typeof r === 'object') {
     const m = r as { keepable?: { pattern: string; words: string }[] }
     if (m.keepable && !m.keepable.some((k) => k.pattern.startsWith('pi.')))
-      m.keepable = [...m.keepable, { pattern: pi[0]!, words: 'pi · Radeon (local)' }, { pattern: pi[1]!, words: 'pi · Radeon (local) · qwen4-35b-a3b-ud-iq2-xxs' }]
+      m.keepable = [...m.keepable, { pattern: pi[0], words: 'pi · Radeon (local)' }, { pattern: pi[1], words: 'pi · Radeon (local) · qwen4-35b-a3b-ud-iq2-xxs' }]
   }
   return r
 }

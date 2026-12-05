@@ -261,7 +261,7 @@ function PageBody({
             data-add-backup={row.add.key}
             onClick={() => {
               setAdded((a) => [...a, row.add.key])
-              set(row.add.key, row.add.value)
+              void set(row.add.key, row.add.value)
             }}
             className="press-dim relative flex min-h-9 items-center gap-1.5 font-medium text-accent after:absolute after:-inset-x-1 after:-inset-y-1.5 coarse:min-h-11"
           >
