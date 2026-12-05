@@ -80,6 +80,11 @@ function rowOf(r: ReturnType<typeof computeModelRanking>, key: string) {
   return row
 }
 
+/** the quality sub-score of a model whose finished tasks are the records given, each with what it changes */
+function qualityOf(key: string, records: Partial<EvalTaskRecord>[]) {
+  return rowOf(computeModelRanking(input(records.map((o, i) => task(key, `T-${i}`, o)))), key).subScores.quality
+}
+
 describe('the rows of a ranking', () => {
   test('the five CLIs get a row each, with their names, their numbers and their rank', () => {
     const claude = ['claude/claude-opus-5-5', ['C-1', 'C-2', 'C-3', 'C-4', 'C-5']] as const
@@ -323,6 +328,63 @@ describe('the rows of a ranking', () => {
     // the human's turns alone are the best efficiency there is when nothing else was recorded
     expect(rowOf(neither, 'claude/claude-opus-5-5').subScores.efficiency).toBe(100)
     expect(rowOf(neither, 'claude/claude-opus-5-5').score).not.toBeNull()
+  })
+
+  test('the review part of the quality is out of 100: the first pass, the rounds and the extra rounds on one scale', () => {
+    // every reviewed task merged after one round: the first pass is 1, 50 points, and one round is a rounds score of 100, half of it 50
+    expect(qualityOf('claude/claude-opus-5-5', [{ reviews: 1 }, { reviews: 1 }, { reviews: 1 }])).toBe(100)
+    // two tasks at one round (a first pass of 0.5, 25 points) and two at three rounds: an average of 2, a rounds score of (4 - 2) / 3 * 100 = 66.7, half of it 33.3; 25 + 33.3 = 58.3
+    expect(qualityOf('codex/gpt-6-sol', [{ reviews: 1 }, { reviews: 1 }, { reviews: 3 }, { reviews: 3 }])).toBe(58.3)
+    // an average of four rounds leaves the rounds half at 0: one task at one round (25 points) and one at seven, an average of 4
+    expect(qualityOf('pi.spark/qwen3.8-flash-next', [{ reviews: 1 }, { reviews: 7 }])).toBe(25)
+    // five rounds a task is no rounds score at all, and the quality never goes below 0
+    expect(qualityOf('agy/gemini-3.8-flash', [{ reviews: 5 }, { reviews: 5 }])).toBe(0)
+    // every reviewed task got one more round from its coordinator: two rounds (33.3 from the rounds half), less 30 points, 3.3
+    expect(
+      qualityOf('opencode.opencode-go/deepseek-v4.1-flash', [
+        { reviews: 2, reviewsAdded: 1 },
+        { reviews: 2, reviewsAdded: 1 },
+      ]),
+    ).toBe(3.3)
+    // two models with different review histories: 100 and 33.3 (the rounds half saturated the clamp, so both read 100 before the fix)
+    expect(qualityOf('claude/claude-opus-5-5', [{ reviews: 1 }, { reviews: 1 }, { reviews: 1 }])).toBe(100)
+    expect(qualityOf('codex/gpt-6-sol', [{ reviews: 2 }, { reviews: 2 }, { reviews: 2 }])).toBe(33.3)
+  })
+
+  test('the human’s ratings blend in at 20% from three of them, and alone when no task had a review round', () => {
+    const up = { vote: 'up' as const, at: NOW }
+    const down = { vote: 'down' as const, at: NOW }
+    // three ratings: 80% of the review part (one round: 100) and 20% of the up votes (2 of 3: 66.7), 80 + 13.3 = 93.3
+    expect(
+      qualityOf('claude/claude-opus-5-5', [
+        { reviews: 1, rating: up },
+        { reviews: 1, rating: up },
+        { reviews: 1, rating: down },
+      ]),
+    ).toBe(93.3)
+    // two ratings are too few to blend: the review part alone, 100 at one round
+    expect(
+      qualityOf('codex/gpt-6-sol', [
+        { reviews: 1, rating: up },
+        { reviews: 1, rating: down },
+      ]),
+    ).toBe(100)
+    // three down votes on tasks at two rounds: 80% of 33.3 and none of the up votes, 26.7
+    expect(
+      qualityOf('agy/gemini-3.8-flash', [
+        { reviews: 2, rating: down },
+        { reviews: 2, rating: down },
+        { reviews: 2, rating: down },
+      ]),
+    ).toBe(26.7)
+    // no reviewed task: the quality is the share of up votes, 2 of 3 ratings, 66.7
+    expect(
+      qualityOf('pi.spark/qwen3.8-flash-next', [
+        { reviews: 0, rating: up },
+        { reviews: 0, rating: up },
+        { reviews: 0, rating: down },
+      ]),
+    ).toBe(66.7)
   })
 
   test('the medians of time, tokens, calls, cost and ratings, and the rounds a task needed', () => {

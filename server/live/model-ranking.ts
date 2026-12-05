@@ -546,12 +546,17 @@ function taskRows(input: DraftInput, base: EvalTaskRecord[], cleanOnly: boolean,
   return drafts
 }
 
-/** the quality part: the review rounds a model's work needed, and what the human said of it */
+/** the quality part, 0 to 100: the review rounds a model's work needed, and what the human said of it. The review part is
+ *  in points out of 100: the first-pass share (0 to 1, the reviewed tasks merged after one round) is worth up to 50; the
+ *  rounds score (0 to 100: 100 at one round on average, 0 at four or more, a line between) is worth half of itself, up to
+ *  50, because it is already on a 0 to 100 scale and the shares are not; the extra-rounds share (0 to 1, the reviewed
+ *  tasks a coordinator gave one more round) takes up to 30 off. With three or more ratings the review part is 80% of the
+ *  quality and the share of up votes (0 to 100) is 20%; with ratings only, the quality is that share. */
 function qualityOf(review: ReturnType<typeof reviewOf>, ratings: ReturnType<typeof ratingsOf>): number | null {
   const total = ratings.ratingsUp + ratings.ratingsDown
   if (review.reviewedTasks > 0 && review.avgRounds !== null) {
     const roundsScore = clamp0_100(((4 - review.avgRounds) / 3) * 100)
-    const base = (review.firstPassRate ?? 0) * 50 + roundsScore * 50 - (review.extraRoundsRate ?? 0) * 30
+    const base = (review.firstPassRate ?? 0) * 50 + roundsScore * 0.5 - (review.extraRoundsRate ?? 0) * 30
     const blended = total >= 3 ? base * 0.8 + (ratings.ratingsUp / total) * 100 * 0.2 : base
     return round1(clamp0_100(blended))
   }

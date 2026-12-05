@@ -121,9 +121,9 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a desktop', () => 
       expect(await first(table)).toContain('4')
       // the score takes every row, a low sample included
       await sortBy(table, 'Score')
-      expect(await first(table)).toContain('deepseek-v4.1-flash')
+      expect(await first(table)).toContain('GPT-6-Sol')
       await sortBy(table, 'Score')
-      expect(await first(table)).toContain('Opus 5.5')
+      expect(await first(table)).toContain('qwen3.8-flash-next')
       // and the rest of the columns hold their order too
       for (const h of ['Merge', 'Review', 'Gate', 'Stability', 'Time', 'Usage', 'Rating', 'Signal', 'Model', '#']) {
         await sortBy(table, h)
