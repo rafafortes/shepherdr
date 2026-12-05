@@ -3,7 +3,7 @@
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
-import { blockIn, unblockInfo } from '../../shared/model-caps.ts'
+import { unblockOfEntry } from '../../shared/model-caps.ts'
 import { DICTATE_CAP, DICTATE_TOO_LONG } from '../../shared/dictate.ts'
 import { isPriorityLevel, NOT_A_PRIORITY, type PriorityChange, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { type Picks, pickKey, picksIn, withPin, withRecent } from '../../shared/picks.ts'
@@ -865,13 +865,9 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       alertAt: demoQuota(this.usage, now).alertAt,
       // a blocked model's Unblock in the sheet: the entry at 0, at its level, with the level's own text to write it with
       unblockAt: (key) => {
-        const hit = blockIn(s.maxAtOnce(), s.maxAtOnce(space), key)
-        if (!hit) return undefined
-        const at = hit.scope === 'space' ? (this.places.find((p) => p.id === `p:${D.DEMO_HOST}:${space}`)?.name ?? space) : 'this machine'
-        return {
-          ...unblockInfo(hit.entry, { scope: hit.scope, at, ...(hit.scope === 'space' ? { space } : {}) }, key, hit.scope === 'space' ? s.maxAtOnce(space) : s.maxAtOnce()),
-          caps: capsTextOf(s, this.matrixSpaces(), D.DEMO_HOST),
-        }
+        const shown = this.places.find((p) => p.id === `p:${D.DEMO_HOST}:${space}`)?.name ?? space
+        const entry = unblockOfEntry(s, shown, space, key)
+        return entry ? { ...entry, caps: capsTextOf(s, this.matrixSpaces(), D.DEMO_HOST) } : undefined
       },
     }
   }

@@ -12,7 +12,7 @@ import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { coordinatorRequestIds } from '../../shared/attention.ts'
 import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
-import { blockIn, providerOfKey, unblockInfo } from '../../shared/model-caps.ts'
+import { providerOfKey, unblockOfEntry } from '../../shared/model-caps.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
 import { firstInLine, isPriorityLevel, NOT_A_PRIORITY, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
@@ -1046,23 +1046,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** the caps entry at 0 that holds a task held as blocked, and the level it is set at — for the Queue's own Unblock. None when
    *  what holds it is not a 0 (a model off the available list, one kept for a priority) */
   private blockedEntryOf(spaceKey: string, c: Choice<unknown>): HeldFact['blockedEntry'] {
-    if (!('wait' in c)) return undefined
-    const zero = (c.wait as Blocked<unknown>[]).find((b) => b.why === 'blocked' && !b.unavailable && !b.kept && !!b.cap)
-    if (!zero?.cap) return undefined
-    const machine = this.settings.maxAtOnce()
-    const own = this.settings.maxAtOnce(spaceKey)
-    const hit = blockIn(machine, own, zero.name)
-    if (!hit) return undefined
-    const atAll = hit.scope === 'machine' && this.settings.pick('models.maxAtOnce', 'machine').from === 'all'
-    const scope = hit.scope === 'space' ? ('space' as const) : atAll ? ('all' as const) : ('machine' as const)
-    const level = hit.scope === 'space' ? own : machine
-    return {
-      pattern: hit.entry.pattern,
-      scope,
-      at: hit.scope === 'space' ? this.places.shownName(spaceKey) : atAll ? 'Everywhere' : 'this machine',
-      ...(hit.scope === 'space' ? { space: spaceKey } : {}),
-      ...(hit.entry.pattern !== zero.name.toLowerCase() && !level.some((e) => e.pattern === zero.name.toLowerCase()) ? { broader: true as const } : {}),
-    }
+    const zero = 'wait' in c ? (c.wait as Blocked<unknown>[]).find((b) => b.why === 'blocked' && !b.unavailable && !b.kept && !!b.cap) : undefined
+    // (a unit test: the block a task is held by, at its level, on the settings as they are)
+    return zero?.cap ? unblockOfEntry(this.settings, this.places.shownName(spaceKey), spaceKey, zero.name) : undefined
   }
 
   /** the Queue view built from this machine now: the one read queueNow serves until it is dropped */
@@ -3065,15 +3051,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       // a blocked model's Unblock in the sheet: the caps entry at 0, at the level it is set at, with the level's own text to
       // write it with (the summary's caps: the same the cap editors write)
       unblockAt: (key) => {
-        const machine = this.settings.maxAtOnce()
-        const own = space ? this.settings.maxAtOnce(space) : []
-        const hit = blockIn(machine, own, key)
-        if (!hit) return undefined
-        const at = hit.scope === 'space' ? this.places.shownName(space) : 'this machine'
-        return {
-          ...unblockInfo(hit.entry, { scope: hit.scope, at, ...(hit.scope === 'space' ? { space } : {}) }, key, hit.scope === 'space' ? own : machine),
-          caps: capsTextOf(this.settings, this.matrixSpaces(), HOST),
-        }
+        const entry = unblockOfEntry(this.settings, this.places.shownName(space), space, key)
+        return entry ? { ...entry, caps: capsTextOf(this.settings, this.matrixSpaces(), HOST) } : undefined
       },
     }
   }

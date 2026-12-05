@@ -257,13 +257,30 @@ describe.skipIf(!browser)('Unblock: what it refuses and what it leaves alone', (
       // 0 is no block to lift: Unblock is off until a number from 1 is there
       await pop.getByRole('textbox', { name: /at once/ }).fill('0')
       expect(await save.isDisabled()).toBe(true)
-      await pop.getByRole('textbox', { name: /at once/ }).fill('2')
-      expect(await save.isDisabled()).toBe(false)
       // Cancel writes nothing: the block stays where it was
       await pop.getByRole('button', { name: 'Cancel', exact: true }).click()
       await pop.waitFor({ state: 'detached' })
       expect(caps()).toBe('claude/claude-haiku-5-5=0')
       await line.waitFor()
+      // a write that cannot be made at all (the request fails) says so in the control, and the block stays
+      await page.route('**/api/action', (route) => route.abort())
+      await line.locator('[data-unblock]').click()
+      const failed = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
+      await failed.getByRole('textbox', { name: /at once/ }).fill('2')
+      await failed.getByRole('button', { name: 'Unblock', exact: true }).click()
+      await failed.getByRole('status').waitFor()
+      expect(await failed.getByRole('status').textContent()).not.toBe('')
+      await page.unroute('**/api/action')
+      await failed.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await failed.waitFor({ state: 'detached' })
+      expect(caps()).toBe('claude/claude-haiku-5-5=0')
+      // Enter in the number field saves it, as the Save does
+      await line.locator('[data-unblock]').click()
+      const again = page.getByRole('dialog', { name: 'Unblock claude/claude-haiku-5-5' })
+      await again.getByRole('textbox', { name: /at once/ }).fill('2')
+      await again.getByRole('textbox', { name: /at once/ }).press('Enter')
+      await again.waitFor({ state: 'detached' })
+      expect(caps()).toBe('claude/claude-haiku-5-5=2')
     } finally {
       await reset()
       await page.close()

@@ -611,7 +611,7 @@ describe('0 in the waiting groups: blocked, set to 0 tasks, and the rest unchang
   })
 
   test('a group of tasks every one of which the same 0 holds gets its Unblock, at the level that entry is set at', () => {
-    const entry = { pattern: 'spark', scope: 'machine' as const, at: 'this machine' }
+    const entry = { blocked: 'Spark = 0, set at this machine', key: 'spark', scope: 'machine' as const, at: 'this machine' }
     const one = waitingOf(
       input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), {
         held: [
@@ -629,7 +629,13 @@ describe('0 in the waiting groups: blocked, set to 0 tasks, and the rest unchang
       input(settings({ machine: { 'models.maxAtOnce': 'spark=0' } }), {
         held: [
           held({ id: 'U-3', why: 'blocked', blockedBy: { zero: true, unavailable: false }, blockedEntry: entry, words: 'x' }),
-          held({ id: 'U-4', why: 'blocked', blockedBy: { zero: true, unavailable: false }, blockedEntry: { pattern: 'radeon', scope: 'machine', at: 'this machine' }, words: 'y' }),
+          held({
+            id: 'U-4',
+            why: 'blocked',
+            blockedBy: { zero: true, unavailable: false },
+            blockedEntry: { blocked: 'Radeon = 0, set at this machine', key: 'radeon', scope: 'machine', at: 'this machine' },
+            words: 'y',
+          }),
         ],
       }),
     )

@@ -21,6 +21,7 @@ import {
   providerOfKey,
   toHarnessPatterns,
   unblockInfo,
+  unblockOfEntry,
   withEntry,
 } from '../shared/model-caps.ts'
 import { fitCaps, Settings } from '../server/live/settings.ts'
@@ -565,5 +566,27 @@ describe('the entry that blocks a model, and what Unblock writes', () => {
     // the write is the cap editors' own: the model's entry beside the broader 0, every other entry kept
     expect(withEntry('claude=0, pi.spark=3', KEY, 1)).toBe('claude=0, pi.spark=3, claude/claude-haiku-5-5=1')
     void OPUS
+  })
+})
+
+describe('the entry a group of held tasks, or a sheet, names for its Unblock (unblockOfEntry)', () => {
+  const KEY = 'claude/claude-haiku-5-5'
+  /** the settings it reads: models.maxAtOnce at this machine and at the level its text sits at */
+  const s = (machine: string, from: 'machine' | 'all' = 'machine', own = '') =>
+    ({
+      maxAtOnce: (space?: string) =>
+        space ? (own ? [{ pattern: own.split('=')[0] ?? '', max: Number(own.split('=')[1]) }] : []) : machine ? [{ pattern: machine.split('=')[0] ?? '', max: Number(machine.split('=')[1]) }] : [],
+      pick: () => ({ from }),
+    }) as never
+
+  test('it says the entry and its level, at Everywhere where this machine sets none, and a space entry at that space', () => {
+    // (a CLI at 0 holds its models: the model's own entry at that level would lift it)
+    expect(unblockOfEntry(s('claude=0'), 'gtm', 'gtm', KEY)).toEqual({ blocked: 'claude = 0, set at this machine', key: KEY, scope: 'machine', at: 'this machine', broader: true })
+    // this machine sets no caps of its own (`from` is Everywhere): the block is Everywhere's, and so is its write
+    expect(unblockOfEntry(s('claude=0', 'all'), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'all', at: 'Everywhere' })
+    // a space's own entry: at that space, and nothing broader is in the way (it is the model's own key)
+    expect(unblockOfEntry(s('', 'machine', `${KEY}=0`), 'gtm', 'gtm', KEY)).toMatchObject({ scope: 'space', space: 'gtm', at: 'gtm' })
+    // nothing blocks it: no control
+    expect(unblockOfEntry(s('claude=2'), 'gtm', 'gtm', KEY)).toBeUndefined()
   })
 })

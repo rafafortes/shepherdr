@@ -156,6 +156,28 @@ export function blockedMark(entry: MaxEntry, where: BlockWhere, key: string, lev
 /** a block in words, for the control's own line: "pi.spark = 0, set at this machine" */
 export const blockWords = (entry: MaxEntry, at: string) => `${patternWords(entry.pattern)} = 0, set at ${at}`
 
+/** the caps level a block is set at, in words and as a write names it: `atAll` is where this machine sets no caps of its own,
+ *  so what holds it is Everywhere's (a write there, never a machine copy of it) */
+export function blockWhere(scope: 'machine' | 'space', atAll: boolean, at: string, space?: string): BlockWhere {
+  return { scope: scope === 'space' ? 'space' : atAll ? 'all' : 'machine', at: scope === 'space' ? at : atAll ? 'Everywhere' : 'this machine', ...(space ? { space } : {}) }
+}
+
+/** the level a block is set at, a write in words, and whether a broader entry does it: what a group of held tasks, or a
+ *  sheet, says of one (the same reading a chain step's mark makes, modelsMatrix) */
+export function unblockOfEntry(
+  settings: { maxAtOnce(space?: string): MaxEntry[]; pick(key: string, level: 'machine'): { from: string } },
+  spaceName: string,
+  space: string,
+  key: string,
+): UnblockInfo | undefined {
+  const machine = settings.maxAtOnce()
+  const own = space ? settings.maxAtOnce(space) : []
+  const hit = blockIn(machine, own, key)
+  if (!hit) return undefined
+  const atAll = hit.scope === 'machine' && settings.pick('models.maxAtOnce', 'machine').from === 'all'
+  return unblockInfo(hit.entry, blockWhere(hit.scope, atAll, spaceName, hit.scope === 'space' ? space : undefined), key, hit.scope === 'space' ? own : machine)
+}
+
 /** what a screen's Unblock writes: the key it writes at the level the block is set at (the model's own, which then holds
  *  over a broader 0), and what blocks it in words. `level`: the entries of that level, which say whether the key has one of
  *  its own there (`broader`: it does not, and a broader entry — its provider's — is what blocks it) */

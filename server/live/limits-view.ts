@@ -30,6 +30,7 @@ import type {
   QueueView,
   SettingRow,
   SummaryProvider,
+  UnblockInfo,
   WaitingGroup,
   WaitingNow,
   WaitingTask,
@@ -37,7 +38,7 @@ import type {
 import { covers } from './engine/choose.ts'
 import type { HeldWhy } from './engine/engine.ts'
 import { busy, memPct, type Sample, shortage, swapPct } from './health.ts'
-import { capsOf, clock, keyOf, keyWords, patternName, providerWords, type RunOn } from './models-summary.ts'
+import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './models-summary.ts'
 import { placeId } from './places.ts'
 import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
 import { CATALOG, kindOf, type Level, type Settings } from './settings.ts'
@@ -77,27 +78,20 @@ export interface HeldFact {
   /** for a task held as blocked: whether a 0 in the caps blocks it, a model off the available list, or both; `noModels`: every
    *  one that is unavailable is on a CLI that offers no model (its list is none) */
   blockedBy?: { zero: boolean; unavailable: boolean; noModels?: boolean; kept?: boolean }
-  /** the caps entry at 0 that blocks a task held as blocked, and the level it is set at: the group's Unblock writes it there */
-  blockedEntry?: { pattern: string; scope: 'all' | 'machine' | 'space'; at: string; space?: string; broader?: true }
+  /** the caps entry at 0 that blocks a task held as blocked, and the level it is set at: the group's Unblock writes it there
+   *  (the same shape a screen's Unblock has, shared/model-caps.ts unblockOfEntry) */
+  blockedEntry?: UnblockInfo
 }
 
 /** the Unblock of a group of tasks held as blocked (0 allowed): the entry that blocks them, where it is set, and the caps texts
  *  a write needs. None when the group's tasks are held by different entries (a write lifts one) or when what blocks them is not
  *  a 0 at all (a model off the available list, one kept for a priority) */
 function unblockOfGroup(hs: HeldFact[], caps: ModelsMatrix['caps']): WaitingGroup['unblock'] {
-  const entries = [...new Map(hs.flatMap((h) => (h.blockedEntry ? [[`${h.blockedEntry.scope}:${h.blockedEntry.space ?? ''}:${h.blockedEntry.pattern}`, h.blockedEntry] as const] : []))).values()]
+  const entries = [...new Map(hs.flatMap((h) => (h.blockedEntry ? [[`${h.blockedEntry.scope}:${h.blockedEntry.space ?? ''}:${h.blockedEntry.key}`, h.blockedEntry] as const] : []))).values()]
   if (entries.length !== 1) return undefined
   const e = entries[0]
   if (!e) return undefined
-  return {
-    blocked: `${patternName(e.pattern)} = 0, set at ${e.at}`,
-    key: e.pattern.toLowerCase(),
-    scope: e.scope,
-    at: e.at,
-    ...(e.space ? { space: e.space } : {}),
-    ...(e.broader ? { broader: true as const } : {}),
-    caps,
-  }
+  return { ...e, caps }
 }
 
 /** what the Limits & usage tab is read from. The tasks that wait are not here: the Queue tab reads them (QueueInput), so each
