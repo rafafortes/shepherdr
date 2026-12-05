@@ -14,6 +14,7 @@ import {
   type PolicyGroup,
   type PolicyLevel,
   type PolicyMode,
+  type PolicyTestCounts,
   POLICY_ADMIT_KEY,
   POLICY_KEY,
   POLICY_ORDER_KEY,
@@ -27,9 +28,10 @@ import { tierOf } from '../../shared/model-tiers.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { EvalTaskRecord } from './eval-ledger.ts'
 import { canonicalModel, type Evidence, modelEvidence } from './model-evidence.ts'
-import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES } from './model-policy.ts'
+import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES, testCounts, testQueue } from './model-policy.ts'
 import { excludedKey, scopeKeyOf } from './models.ts'
 import { isLocal, keyOf } from './models-summary.ts'
+import type { TestRecord } from './model-tests.ts'
 import { ownAt } from './profiles.ts'
 import { CLI_NAME, kindOf, roleKeys, type Settings } from './settings.ts'
 import { dayOf } from './usage-ledger.ts'
@@ -92,8 +94,23 @@ const CHANGED = 'Its settings changed since it was applied: change them by hand.
 const SAME_CHAIN = 'That is the chain now: nothing to apply.'
 const NOT_DISMISSED = 'A group is not dismissed: it is one of the chains on offer, and applying nothing leaves the chain as it is.'
 
+/** the test counts of a policy that plans nothing: none of the models is queued */
+const NO_TESTS: PolicyTestCounts = { waiting: 0, passed: 0, failed: 0 }
+
 /** the view of a policy that is off, or kept on the main machine: nothing is planned, and the chain is not read */
-export const offView = (now: number): ModelPolicyView => ({ mode: 'off', modeLevel: 'all', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, groups: [], applied: [], at: now })
+export const offView = (now: number): ModelPolicyView => ({
+  mode: 'off',
+  modeLevel: 'all',
+  level: 'all',
+  chain: [],
+  proposals: [],
+  notes: [],
+  dismissed: 0,
+  groups: [],
+  applied: [],
+  tests: NO_TESTS,
+  at: now,
+})
 
 interface PolicyFile {
   /** when each dismissed proposal was dismissed, by its id */
@@ -121,11 +138,13 @@ export class PolicyStore {
   }
 }
 
-/** what the plan reads: this machine's settings, the catalog at the time, the finished tasks, and the spaces the settings name */
+/** what the plan reads: this machine's settings, the catalog at the time, the finished tasks, the test results by model key, and the
+ *  spaces the settings name */
 interface PolicySite {
   settings: Settings
   catalog: ModelCatalogView
   tasks: EvalTaskRecord[]
+  tests: Record<string, TestRecord>
   spaces: { key: string; name: string }[]
 }
 
@@ -180,6 +199,8 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
   const capOf = (key: string) => caps.find((e) => e.pattern === key.toLowerCase())?.max ?? null
   // a provider's entry holds every model of it: only a pattern with no "/" is one
   const providerCapOf = (key: string) => caps.find((e) => !e.pattern.includes('/') && e.pattern === providerOfKey(key.toLowerCase()))?.max ?? null
+  // the last result of a model's test, by its lower-case key (the records are kept so)
+  const testOf = (key: string) => site.tests[key.toLowerCase()]?.result
   const known = site.catalog.entries.map(
     (row): PolicyModel => ({
       key: row.key,
@@ -200,6 +221,7 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
       blocked: blockInLevel(caps, row.key) !== undefined,
       ...demandOf(looks, row.key, now),
       ...evidenceOf(row.key, ev),
+      test: testOf(row.key),
     }),
   )
   const kept = new Set(known.map((m) => m.key))
@@ -223,6 +245,7 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
       blocked: false,
       ...demandOf(looks, key, now),
       ...evidenceOf(key, ev),
+      test: testOf(key),
     })
   }
   return [...known, ...extra]
@@ -298,7 +321,7 @@ export class ModelPolicy {
     const { level, chain } = chainOf(s)
     const modeLevel = levelOf(s, POLICY_KEY)
     const applied = this.store.f.applied.map((a) => ({ ...a }))
-    if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, groups: [], applied, at: now }
+    if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, groups: [], applied, tests: NO_TESTS, at: now }
     const input = inputsOf(site, now, this.store.f.load)
     const plan = planModels(input)
     const hidden = this.hidden(now)
@@ -313,8 +336,15 @@ export class ModelPolicy {
       dismissed: plan.proposals.length - proposals.length,
       groups: planGroups(input),
       applied,
+      tests: testCounts(input),
       at: now,
     }
+  }
+
+  /** the free models a model test is worth running for now, in the order to run them (model-policy.ts testQueue). Nothing while the
+   *  policy is off, since its rules admit no model then. Whether one is due is the test store's to say */
+  testCandidates(now: number): PolicyModel[] {
+    return testQueue(inputsOf(this.site(now), now, this.store.f.load))
   }
 
   /** looks at each model with a cap of its own above 0 (models.maxAtOnce): once per call, and a look is counted at the cap when the

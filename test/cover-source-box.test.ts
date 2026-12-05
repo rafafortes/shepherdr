@@ -265,6 +265,7 @@ describe('a worker for another machine', () => {
       dismissed: 0,
       groups: [],
       applied: [],
+      tests: { waiting: 0, passed: 0, failed: 0 },
       at: expect.any(Number),
     })
     for (const a of [

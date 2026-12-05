@@ -367,8 +367,8 @@
   `shepherdr set models.tiers "opencode.opencode-go/*=mid, pi.spark/*=local" --machine`; `off` keeps no entry, so only the
   rules apply. It is set Everywhere or at this machine, never per space, and only by the human: a coordinator's chat and a
   task's agent cannot set it. A bad tier, a bad pattern or a pattern given twice is refused where it is set.
-- **Model policy** (`models.policy`, `models.policy.admit` and `models.policy.order`, the Machine section, under the tiers): the
-  planner that proposes changes to the tasks' chain, and the human who applies them. [Model policy](#model-policy) says what it
+- **Model policy** (`models.policy`, `models.policy.admit`, `models.policy.order` and `models.policy.test`, the Machine section, under
+  the tiers): the planner that proposes changes to the tasks' chain, and the human who applies them. [Model policy](#model-policy) says what it
   reads, proposes and writes.
 - Secrets (How Shepherdr runs) holds the keys, tokens and passwords agents use, by name: add, replace and remove them
   in masked boxes, Everywhere, for a machine or for a space; the most specific one wins. An agent that needs one asks
@@ -789,11 +789,40 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
   `models.tiers`;
 - whether it takes tools, where its list says so (pi's OpenRouter models, with `pi.openrouterList` on): a model marked as taking
   none is never admitted and is in no group, so an applied group takes it out of the chain;
+- its last test result, when it has one (see Model tests below);
 - its cap in `models.maxAtOnce`, and its CLI's list (`<cli>.models`);
 - the evidence of the tasks finished in the last 14 days. A task is credited to the model that did most of its work, not to the
   model it started on: a task that started on a full primary and was finished by its backup counts for the backup. A takeover
   counts against the model it was taken off for a fault of its own; a sign-out counts against no model. Every rate
   comes with its 95 % interval, so a rate on a few tasks says how little it knows.
+
+**Model tests.** The policy gives every free model a chance, and a test decides which ones are offered. No rule about the provider a
+model comes from decides: a free model is offered when it passed its test, or when it has finished tasks here. The free models the
+policy considers are the ones `models.policy.admit` names, by default the free ones of OpenCode, Command Code and OpenRouter. A test
+is one run of a model's own CLI on a basic programming exercise: the model implements a small `slugify` from a written specification
+of six rules, as an agent, with the file tools only (no shell, no web, no session, no MCP servers, none of the person's settings). The
+check runs the model's file in a sandbox with no network and a time limit, against thirteen cases; the model's code never runs outside
+that sandbox, and without bubblewrap no model is asked.
+
+The four results, and what each means for the queue:
+
+- **pass** (all thirteen cases): the model is offered, and its own tasks judge it from there. It is never tested again by itself.
+- **fail** (the code gives a wrong answer, or no answer at all): not offered, and it is tested again after seven days, or at once when
+  the exercise has changed since.
+- **no-answer** (a limit, a timeout, or a provider's error that is not a missing model): not a failed test. It is tested again after an
+  hour.
+- **unavailable** (the provider says the model is not there): tested again after a day.
+
+A free model that has never been tested, or that waits for its next test, is named in the plan's notes as waiting for its test; one
+that failed is named as failed. Nothing is tested by itself when the human blocked it (a cap of 0 in `models.maxAtOnce`), when it is a
+router, when its provider says it takes no tools, or when it already finished tasks here: its own tasks judge it. Claude Code's,
+Antigravity's and the local models are never tested either: the default admit patterns do not name them, since they are the
+operator's own choices, placed by hand or by tier. A pattern added to `models.policy.admit` is what widens the set.
+
+`models.policy.test` (`off` by default, Everywhere or at this machine, only by the human) says whether the queue is tested by itself:
+`on` tests each free model that waits, one at a time; `off` tests a model only when the human asks for it (`shepherdr models test
+<model>`). The results are kept by model key in `model-tests.json` in Shepherdr's home: the result, its reason, its time, the exercise it
+ran on, and how many tests the model has had. A record of a model untouched for 90 days is dropped on the next write.
 
 **The proposals.** There are seven kinds, with the thresholds the planner has (`POLICY_RULES` in `server/live/model-policy.ts`):
 
@@ -811,17 +840,18 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
   most a raise takes it to) and at its provider's total in `models.maxAtOnce` (`provider=N`), which a model's own number may never
   pass; no proposal when that is not above its cap. A local model's cap is its machine's limit, so it is never raised. Not for a
   model that is retired, reserved, demoted or lowered.
-- **Admit**: a free model the CLI lists and the chain does not run yet is tried after the last free position of the chain, or
-  after the first position when no free one is on, so an untried model is never the primary. It gets a cap of 1 when it has none.
-  Only the free models `models.policy.admit` names are offered, at most ten at once, and only where the chain has an off position
-  to take them. A model with a cap of 0 is never offered. The default names OpenCode's, Command Code's and OpenRouter's free models
-  (`opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*`); `off` offers none.
+- **Admit**: a free model the CLI lists, that the chain does not run yet and that passed its test or has finished tasks here is tried
+  after the last free position of the chain, or after the first position when no free one is on, so an untried model is never the
+  primary. It gets a cap of 1 when it has none. Only the free models `models.policy.admit` names are offered, at most ten at once,
+  and only where the chain has an off position to take them. A model with a cap of 0 is never offered. The default names the free
+  models of OpenCode, Command Code and OpenRouter (`opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*`):
+  Claude Code, Antigravity and the local models are not in it; `off` offers none. A passed model's why says `It passed its test.`.
 - **Reorder**: the positions of the tiers in `models.policy.order` (`free, local, mid` by default) are filled in that order; a
   position of a tier the order leaves out keeps its place.
 
 **Chains by group.** Beside the proposals, the plan offers two whole chains, each applied in one go and undone like a proposal.
-**Only frees** holds the free models only: the ones the CLIs list now that are not blocked and do not keep failing, the proven
-ones first (a model with at least 5 finished tasks of its own here, or the same model's), then the fewer review rounds, the higher
+**Only frees** holds the free models only: the ones the CLIs list now that are not blocked, do not keep failing, and are qualified
+(they passed their test or have finished tasks here), the proven ones first (a model with at least 5 finished tasks of its own here, or the same model's), then the fewer review rounds, the higher
 merge rate and the more tasks. The unproven ones come after them: first those a position of the chain runs now, in the chain's order
 (the operator's own pick keeps its place), then the others newest first. The admit proposals take their free models in the same
 order, minus that first step (a candidate is never in the chain): the first ten are offered, and the plan's note names the rest.

@@ -4,7 +4,7 @@
 // builders on a fixed clock.
 import { describe, expect, test } from 'bun:test'
 import type { ModelEvidence } from '../server/live/model-evidence.ts'
-import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
+import { type ChainSlot, planGroups, planModels, type PolicyModel, type PolicyRules, POLICY_RULES, testCounts, testQueue } from '../server/live/model-policy.ts'
 import { type ChainEntry, parseAdmit, POLICY_ADMIT_DEFAULT, type PolicyGroup } from '../shared/model-policy.ts'
 
 const DAY = 86_400_000
@@ -22,8 +22,9 @@ const FREE2 = 'opencode.opencode/two-free'
 const GEM = 'opencode.opencode/gem-free'
 const FLINT = 'pi.commandcode/flint'
 
-/** a model as the planner reads it: listed, allowed, with no cap of its own, no provider cap, no looks, not blocked, unless over says
- *  otherwise */
+/** a model as the planner reads it: listed, allowed, with no cap of its own, no provider cap, no looks, not blocked, and passed its test
+ *  (a free model is offered only when it passed or ran here, so the builder's default is a pass; a test says otherwise with its own
+ *  test: undefined, 'fail', ...), unless over says otherwise */
 function model(key: string, over: Partial<PolicyModel> = {}): PolicyModel {
   const cut = key.search(/[./]/)
   const kind = key.slice(0, cut)
@@ -41,6 +42,7 @@ function model(key: string, over: Partial<PolicyModel> = {}): PolicyModel {
     blocked: false,
     samples: 0,
     fullShare: null,
+    test: 'pass',
     ...over,
   }
 }
@@ -191,7 +193,7 @@ describe('admit: a free model the CLI lists is offered', () => {
           kind: 'admit',
           key: FREE,
           title: 'Try hy4-flash-free, a free model',
-          why: ['It is free by its price.', 'Its context is 200k.', 'It was first seen 2 days ago.', 'It never ran here, so it starts with at most 1 at once.'],
+          why: ['It is free by its price.', 'It passed its test.', 'Its context is 200k.', 'It was first seen 2 days ago.', 'It never ran here, so it starts with at most 1 at once.'],
           chain: [entryOf(MID), entryOf(FREE)],
           caps: [{ key: FREE, cap: 1 }],
         },
@@ -209,15 +211,20 @@ describe('admit: a free model the CLI lists is offered', () => {
   test('the review rounds of a free model that ran here are said beside its merge share, one decimal, and only when it has some', () => {
     const with_rounds = (rounds: number | null) =>
       plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', evidenceModel: ev({ ran: 18, owned: 18, merged: 18, rounds }) })]).proposals[0]?.why
-    expect(with_rounds(4)).toEqual(['It is free by its price.', 'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.', 'Its tasks took 4.0 review rounds on average.'])
+    expect(with_rounds(4)).toEqual([
+      'It is free by its price.',
+      'It passed its test.',
+      'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.',
+      'Its tasks took 4.0 review rounds on average.',
+    ])
     expect(with_rounds(2.7)).toContain('Its tasks took 2.7 review rounds on average.')
-    expect(with_rounds(null)).toEqual(['It is free by its price.', 'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.'])
+    expect(with_rounds(null)).toEqual(['It is free by its price.', 'It passed its test.', 'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.'])
   })
 
   test('a free model that ran here says so and the share it merged; a cap it has and an allowance it lacks are written', () => {
     const models = [model(MID, { tier: 'mid' }), model(FLINT, { tier: 'free', free: 'name', context: 1_000_000, cap: 5, allowed: false, evidenceModel: ev({ ran: 9, owned: 8, merged: 6 }) })]
     const admit = plan([slot(MID), slot(null)], models).proposals[0]
-    expect(admit?.why).toEqual(['It is free by its name.', 'Its context is 1M.', 'The same model ran 9 tasks here and merged 75 % of the 8 it did most of.'])
+    expect(admit?.why).toEqual(['It is free by its name.', 'It passed its test.', 'Its context is 1M.', 'The same model ran 9 tasks here and merged 75 % of the 8 it did most of.'])
     expect(admit?.caps).toBeUndefined()
     expect(admit?.allow).toEqual([{ kind: 'pi', model: 'commandcode/flint' }])
     expect(admit?.chain).toEqual([entryOf(MID), entryOf(FLINT)])
@@ -225,12 +232,18 @@ describe('admit: a free model the CLI lists is offered', () => {
 
   test('a model the settings name free, with nothing else known, says only that it never ran here', () => {
     const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })])
-    expect(p.proposals[0]?.why).toEqual(['It never ran here, so it starts with at most 1 at once.'])
+    expect(p.proposals[0]?.why).toEqual(['It passed its test.', 'It never ran here, so it starts with at most 1 at once.'])
   })
 
   test('a context that is no round thousand is written in thousands, with one decimal', () => {
     const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', context: 4096, firstSeen: NOW })])
-    expect(p.proposals[0]?.why).toEqual(['It is free by its price.', 'Its context is 4.1k.', 'It was first seen today.', 'It never ran here, so it starts with at most 1 at once.'])
+    expect(p.proposals[0]?.why).toEqual([
+      'It is free by its price.',
+      'It passed its test.',
+      'Its context is 4.1k.',
+      'It was first seen today.',
+      'It never ran here, so it starts with at most 1 at once.',
+    ])
   })
 
   test('a context of 262144 tokens is 262.1k, never a raw count', () => {
@@ -667,7 +680,7 @@ describe('the plan as a whole', () => {
       ["It left its CLI's list 3 days ago."],
       ["It is a top-tier model, and the tasks' chain spends it on work a cheaper model does."],
       ['It was taken off 4 of 10 tasks for a fault of its own (40 %; at least 17 % at 95 % confidence).'],
-      ['It is free by its name.', 'Its context is 128k.', 'It was first seen 1 day ago.', 'The same model ran 4 tasks here and merged 67 % of the 3 it did most of.'],
+      ['It is free by its name.', 'It passed its test.', 'Its context is 128k.', 'It was first seen 1 day ago.', 'The same model ran 4 tasks here and merged 67 % of the 3 it did most of.'],
       ['The order is free, local, mid.', 'qwen-a (local) moves ahead of deepseek (mid).'],
     ])
     expect(p.proposals[3]?.caps).toEqual([{ key: GEM, cap: 1 }])
@@ -976,5 +989,136 @@ describe('planGroups: whole chains by group', () => {
       notes: ['Left out, with no tier: gpt-6-sol. Give them a tier in models.tiers to place them.'],
       same: false,
     })
+  })
+})
+
+describe('tests: a free model is offered when it passed its test or ran here, and the notes say what waits', () => {
+  const WAIT = 'opencode.opencode/wait-free'
+  const WAIT2 = 'opencode.opencode/wait2-free'
+  const BAD = 'opencode.opencode/bad-free'
+  const BAD2 = 'opencode.opencode/bad2-free'
+  /** a free model with no test yet, unless over says otherwise */
+  const untested = (key: string, over: Partial<PolicyModel> = {}) => model(key, { tier: 'free', free: 'cost', test: undefined, ...over })
+  /** a plan over a chain with one free-less mid model and an off position, so the admit proposals are made */
+  const admits = (models: PolicyModel[], rules: PolicyRules = POLICY_RULES) => plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), ...models], rules)
+
+  test('a model that passed its test is offered, and its why says so right after the free-by sentence', () => {
+    const p = admits([model(FREE, { tier: 'free', free: 'cost' })])
+    expect(p.proposals.map((x) => x.key)).toEqual([FREE])
+    expect(p.proposals[0]?.why).toEqual(['It is free by its price.', 'It passed its test.', 'It never ran here, so it starts with at most 1 at once.'])
+    expect(p.notes).toEqual([])
+  })
+
+  test('an untested free model is not offered, and a note counts it as waiting for its test, in the singular and the plural', () => {
+    expect(admits([untested(WAIT)])).toEqual({ proposals: [], notes: [`1 free model waits for its test: ${WAIT}.`] })
+    expect(admits([untested(WAIT), untested(WAIT2)])).toEqual({ proposals: [], notes: [`2 free models wait for their test: ${WAIT}, ${WAIT2}.`] })
+  })
+
+  test('a model whose last test did not answer or was unavailable waits as well, and is not said to have failed', () => {
+    expect(admits([untested(WAIT, { test: 'no-answer' })])).toEqual({ proposals: [], notes: [`1 free model waits for its test: ${WAIT}.`] })
+    expect(admits([untested(WAIT, { test: 'unavailable' })])).toEqual({ proposals: [], notes: [`1 free model waits for its test: ${WAIT}.`] })
+  })
+
+  test('a model that failed its test is not offered, and a note counts it as failed, in the singular and the plural', () => {
+    expect(admits([untested(BAD, { test: 'fail' })])).toEqual({ proposals: [], notes: [`1 free model failed its test: ${BAD}.`] })
+    expect(admits([untested(BAD, { test: 'fail' }), untested(BAD2, { test: 'fail' })])).toEqual({ proposals: [], notes: [`2 free models failed their test: ${BAD}, ${BAD2}.`] })
+  })
+
+  test('the notes come in order: the models not offered, then the waiting, then the failed; five keys at most', () => {
+    const passed = [model(FREE, { tier: 'free', free: 'cost', firstSeen: NOW - DAY }), model(FREE2, { tier: 'free', free: 'cost', firstSeen: NOW - 2 * DAY })]
+    const p = admits([...passed, untested(WAIT), untested(BAD, { test: 'fail' })], { ...POLICY_RULES, maxAdmit: 1 })
+    expect(p.proposals.map((x) => x.key)).toEqual([FREE])
+    expect(p.notes).toEqual([`1 more free model is not offered yet: ${FREE2}.`, `1 free model waits for its test: ${WAIT}.`, `1 free model failed its test: ${BAD}.`])
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => untested(`opencode.opencode/${x}-free`))
+    expect(admits(six).notes).toEqual([
+      '6 free models wait for their test: opencode.opencode/a-free, opencode.opencode/b-free, opencode.opencode/c-free, opencode.opencode/d-free, opencode.opencode/e-free.',
+    ])
+  })
+
+  test('a model with finished tasks here is offered with no test: its tasks qualify it', () => {
+    const ran = untested(WAIT, { evidenceModel: ev({ ran: 3, owned: 3, merged: 3, rounds: 1, mergeRate: 1 }) })
+    const own = untested(WAIT2, { evidence: ev({ ran: 2, owned: 2, merged: 2 }) })
+    const p = admits([ran, own])
+    expect(p.proposals.map((x) => x.key)).toEqual([WAIT, WAIT2])
+    expect(p.notes).toEqual([])
+  })
+
+  test('a model the chain runs stays in the free pool of the groups with no test, and is not a waiting candidate', () => {
+    const chain = [slot(WAIT), slot(null)]
+    const models = [model(MID, { tier: 'mid' }), untested(WAIT)]
+    expect(plan(chain, models).notes).toEqual([])
+    expect(
+      planGroups({ now: NOW, chain, models, rules: POLICY_RULES })
+        .find((g) => g.group === 'only-free')
+        ?.chain.map((e) => e.model),
+    ).toEqual(['opencode/wait-free', 'default'])
+  })
+
+  test('the groups: a free model is in the pool when it passed its test or ran here, or when the chain runs it; an untested or failed one is not', () => {
+    const chain = [slot(MID), slot(null), slot(null)]
+    const pool = (free: PolicyModel) =>
+      planGroups({ now: NOW, chain, models: [model(MID, { tier: 'mid' }), free], rules: POLICY_RULES })
+        .find((g) => g.group === 'only-free')
+        ?.chain.filter((e) => e.cli !== 'off')
+        .map((e) => e.model) ?? []
+    expect(pool(untested(WAIT))).toEqual([])
+    expect(pool(untested(WAIT, { test: 'no-answer' }))).toEqual([])
+    expect(pool(untested(BAD, { test: 'fail' }))).toEqual([])
+    expect(pool(untested(WAIT, { test: 'pass' }))).toEqual(['opencode/wait-free'])
+    expect(pool(untested(WAIT, { evidence: ev({ ran: 2, owned: 2, merged: 2 }) }))).toEqual(['opencode/wait-free'])
+  })
+
+  test('the test queue: the admit candidates with no finished task here, the newest first, the unknown last; a queued model that passed stays in it', () => {
+    const Q1 = 'opencode.opencode/q-new-free'
+    const Q2 = 'pi.commandcode/q-old-free'
+    const Q3 = 'pi.openrouter/q-unknown-free'
+    const Q4 = 'opencode.opencode-go/q-pass-free'
+    const Q5 = 'opencode.opencode/q-ran-free'
+    const Q6 = 'opencode.opencode/q-chain-free'
+    const Q7 = 'opencode.opencode/q-blocked-free'
+    const Q8 = 'opencode.opencode/q-unlisted-free'
+    const Q9 = 'opencode.opencode/q-no-tools-free'
+    const Q10 = 'opencode.opencode/q-mid'
+    const models = [
+      untested(Q1, { firstSeen: NOW - DAY }),
+      untested(Q2, { firstSeen: NOW - 5 * DAY, test: 'no-answer' }),
+      untested(Q3),
+      untested(Q4, { firstSeen: NOW - 2 * DAY, test: 'pass' }),
+      untested(Q5, { evidence: ev({ ran: 2, owned: 2, merged: 2 }) }),
+      untested(Q6),
+      untested(Q7, { blocked: true }),
+      untested(Q8, { listed: false }),
+      untested(Q9, { tools: false }),
+      model(Q10, { tier: 'mid' }),
+    ]
+    const queue = testQueue({ chain: [slot(Q6), slot(null)], models, rules: POLICY_RULES })
+    expect(queue.map((m) => m.key)).toEqual([Q1, Q4, Q2, Q3])
+  })
+
+  test('the default admit patterns test only OpenCode, Command Code and OpenRouter: a Claude, an Antigravity or a local model is never a candidate, however free and untested', () => {
+    const outside = ['claude/claude-free-x', 'claude-ceo/claude-free-y', 'agy/gemini-free-z', 'pi.spark/local-free', 'pi.radeon/local-free', 'pi.nvidia/nim-free']
+    const others = outside.map((key) => untested(key, { free: 'name' }))
+    const inside = [untested('opencode.opencode/yes-free'), untested('opencode.opencode-go/yes-go-free'), untested('pi.commandcode/yes-free'), untested('pi.openrouter/yes-free')]
+    const chain = [slot(MID), slot(null)]
+    expect(testQueue({ chain, models: [model(MID, { tier: 'mid' }), ...others, ...inside], rules: POLICY_RULES }).map((m) => m.key)).toEqual([
+      'opencode.opencode-go/yes-go-free',
+      'opencode.opencode/yes-free',
+      'pi.commandcode/yes-free',
+      'pi.openrouter/yes-free',
+    ])
+    expect(plan(chain, [model(MID, { tier: 'mid' }), ...others])).toEqual({ proposals: [], notes: [] })
+  })
+
+  test('the counts: the queue still to test, the failed in it, and the passed models the plan knows', () => {
+    const chain = [slot('opencode.opencode/q-chain-free'), slot(null)]
+    const models = [
+      model('opencode.opencode/q-chain-free', { tier: 'free', free: 'cost', test: 'pass' }),
+      untested('opencode.opencode/q-new-free'),
+      untested('opencode.opencode/q-no-answer-free', { test: 'no-answer' }),
+      untested('opencode.opencode/q-bad-free', { test: 'fail' }),
+      untested('opencode.opencode-go/q-pass-free', { test: 'pass' }),
+      untested('opencode.opencode/q-ran-free', { evidence: ev({ ran: 2, owned: 2, merged: 2 }) }),
+    ]
+    expect(testCounts({ chain, models, rules: POLICY_RULES })).toEqual({ waiting: 2, passed: 2, failed: 1 })
   })
 })

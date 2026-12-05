@@ -100,6 +100,7 @@ import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh,
 import { type CatalogNews, ModelCatalog, newsOf, tierIn } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer, policyNewsWords } from './model-policy-run.ts'
+import { ModelTests } from './model-tests.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { capsTextOf, configuredOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -350,11 +351,14 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private profileStore = new ProfileStore()
   /** the models each CLI lists, by when each was first and last seen (model-catalog.ts), kept in model-catalog.json */
   catalog = new ModelCatalog()
+  /** the results of the models' tests (model-tests.ts), kept in model-tests.json; nothing runs a test on this machine yet, so the
+   *  policy reads what the file holds */
+  tests = new ModelTests()
   /** the model policy (model-policy-run.ts): its proposals for the tasks' chain, kept in model-policy.json; main machine only */
   private policyStore = new PolicyStore()
   policy = new ModelPolicy(
     this.policyStore,
-    (now) => ({ settings: this.settings, catalog: this.catalog.view(now, tierIn(this.settings)), tasks: this.evalLedger.allTasks(), spaces: this.matrixSpaces() }),
+    (now) => ({ settings: this.settings, catalog: this.catalog.view(now, tierIn(this.settings)), tasks: this.evalLedger.allTasks(), tests: this.tests.all(), spaces: this.matrixSpaces() }),
     (keys) => this.policyWritten(keys),
   )
   profiles = new Profiles(

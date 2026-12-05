@@ -6,18 +6,27 @@ import { TIER_PATTERN, TIERS, type Tier } from './model-tiers.ts'
 
 /** the Settings key of the model policy: off (the default, nothing is proposed) or suggest (proposals, applied by the human only) */
 export const POLICY_KEY = 'models.policy'
-/** the Settings key of the free models the policy may offer: glob patterns on model keys, comma separated */
+/** the Settings key of the free models the policy may test and offer: glob patterns on model keys, comma separated */
 export const POLICY_ADMIT_KEY = 'models.policy.admit'
 /** the Settings key of the tiers of the tasks' chain, in the order the chain should have them */
 export const POLICY_ORDER_KEY = 'models.policy.order'
-/** the three keys of the policy: the human's alone to set, since they decide what the tasks' chain may become */
-export const POLICY_KEYS = [POLICY_KEY, POLICY_ADMIT_KEY, POLICY_ORDER_KEY]
+/** the Settings key of testing the free models: off (a model is tested only when the human asks) or on (every free model the admit
+ *  patterns name is tested, and offered only when it passes) */
+export const POLICY_TEST_KEY = 'models.policy.test'
+/** the four keys of the policy: the human's alone to set, since they decide what the tasks' chain may become and which models
+ *  are tried on it */
+export const POLICY_KEYS = [POLICY_KEY, POLICY_ADMIT_KEY, POLICY_ORDER_KEY, POLICY_TEST_KEY]
 
 /** the values models.policy takes */
 export const POLICY_MODES = ['off', 'suggest'] as const
 export type PolicyMode = (typeof POLICY_MODES)[number]
 
-/** the free models the policy may offer when the settings name none: the free offers of OpenCode, and pi's Command Code and OpenRouter */
+/** the values models.policy.test takes */
+export const POLICY_TEST_MODES = ['off', 'on'] as const
+
+/** the free models the policy may test and offer when the settings name none: the free ones of OpenCode (its two providers), Command
+ *  Code and OpenRouter through pi. Claude Code, Antigravity and the local models are never tested by this default: the operator
+ *  places those by hand or by tier, and a pattern added to the setting is what widens it */
 export const POLICY_ADMIT_DEFAULT = 'opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*'
 /** the tiers of the tasks' chain, in the order the policy puts them in */
 export const POLICY_ORDER_DEFAULT = 'free, local, mid'
@@ -149,6 +158,14 @@ export interface PolicyApplied {
   undone?: number
 }
 
+/** the model tests as the screen counts them: the free models still to test (never tested, or last no answer or unavailable), the
+ *  ones that failed, and the ones that passed. Zero while the policy is off */
+export interface PolicyTestCounts {
+  waiting: number
+  passed: number
+  failed: number
+}
+
 /** the policy as the screen reads it: its mode and the level the mode is read from (where a change of the mode is written), the
  *  tasks' chain it plans and the level that chain is read from, the proposals not dismissed, what the plan says of the models it
  *  could not offer, how many proposals were dismissed, and the applied ones */
@@ -165,5 +182,6 @@ export interface ModelPolicyView {
   /** the chain groups on offer: none while the policy is off */
   groups: PolicyGroup[]
   applied: PolicyApplied[]
+  tests: PolicyTestCounts
   at: number
 }

@@ -10,13 +10,16 @@ import { join } from 'node:path'
 import { setAccountsForTest } from '../server/live/cli-accounts.ts'
 import type { EvalTaskRecord } from '../server/live/eval-ledger.ts'
 import { ModelCatalog, tierIn } from '../server/live/model-catalog.ts'
+import { EXERCISE_VERSION } from '../server/live/model-test.ts'
 import { ModelPolicy, offView, PolicyStore, planWords, policyAnswer, policyNewsWords } from '../server/live/model-policy-run.ts'
 import type { Model } from '../server/live/models.ts'
+import type { TestRecord } from '../server/live/model-tests.ts'
 import { Settings } from '../server/live/settings.ts'
 import type { ChainEntry, ModelPolicyView, PolicyApplied, PolicyGroup, Proposal } from '../shared/model-policy.ts'
 import { tmp } from './tmp.ts'
 
 const DAY = 86_400_000
+const HOUR = 3_600_000
 const NOW = Date.parse('2026-12-05T12:00:00Z')
 const FREE = { cost: { input: 0, output: 0 } }
 const MINIMAX = 'opencode.opencode/minimax-free'
@@ -32,7 +35,14 @@ function catalogOf(lists: Record<string, Model[]>): ModelCatalog {
   return c
 }
 
-/** a policy over these settings, catalog and tasks, its writes reported to `written` and its store in memory unless given */
+/** a test record that passed, as the store keeps it */
+const PASSED: TestRecord = { at: NOW - DAY, result: 'pass', why: '13 of 13 cases', ms: 20_000, exercise: EXERCISE_VERSION, tries: 1 }
+
+/** the test results of every model the catalog holds, all passed: the default of a policy here, so a free model is offered as it was
+ *  before the test gate; a test of the gate gives its own results */
+const passedAll = (catalog: ModelCatalog, settings: Settings): Record<string, TestRecord> => Object.fromEntries(catalog.view(NOW, tierIn(settings)).entries.map((e) => [e.key.toLowerCase(), PASSED]))
+
+/** a policy over these settings, catalog, tasks and test results, its writes reported to `written` and its store in memory unless given */
 function policyOf(
   settings: Settings,
   catalog: ModelCatalog,
@@ -40,8 +50,9 @@ function policyOf(
   written: (keys: string[]) => void = () => undefined,
   store = new PolicyStore(true),
   spaces: { key: string; name: string }[] = [],
+  tests: Record<string, TestRecord> = passedAll(catalog, settings),
 ) {
-  return new ModelPolicy(store, (now) => ({ settings, catalog: catalog.view(now, tierIn(settings)), tasks, spaces }), written)
+  return new ModelPolicy(store, (now) => ({ settings, catalog: catalog.view(now, tierIn(settings)), tasks, tests, spaces }), written)
 }
 
 /** a finished task's record, as the ledger keeps it: merged, reviewed once, on one model (as model-evidence.test.ts builds them) */
@@ -254,7 +265,7 @@ describe('the free models the policy admits', () => {
       caps: [{ key: MINIMAX, cap: 1 }],
     })
     expect(admit?.allow).toBeUndefined()
-    expect(admit?.why).toEqual(['It is free by its price.', 'It was first seen 10 days ago.', 'It never ran here, so it starts with at most 1 at once.'])
+    expect(admit?.why).toEqual(['It is free by its price.', 'It passed its test.', 'It was first seen 10 days ago.', 'It never ran here, so it starts with at most 1 at once.'])
     expect(admit?.chain[1]).toEqual({ cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' })
   })
 
@@ -567,6 +578,7 @@ describe('planWords: shepherdr models plan in words', () => {
     dismissed: 0,
     groups: [],
     applied: [],
+    tests: { waiting: 0, passed: 0, failed: 0 },
     at: NOW,
     ...over,
   })
@@ -919,5 +931,84 @@ describe('chain groups: the view, an apply as one write, and undo', () => {
     expect(policy.view(NOW).groups.length).toBe(2)
     expect(policy.fresh(NOW).map((p) => p.id)).toEqual([ADMIT])
     expect(Object.keys(store.f.told)).toEqual([ADMIT])
+  })
+})
+
+describe('the model tests: the gate of a free model, the queue of models to test, and the counts', () => {
+  const withResult = (result: TestRecord['result']): TestRecord => ({ ...PASSED, result, why: result === 'pass' ? '13 of 13 cases' : 'the check printed no result' })
+  const WAIT_NOTE = `1 free model waits for its test: ${MINIMAX}.`
+
+  test('the results reach the planner: a free model that passed is offered with its why, and one never tested waits for its test', () => {
+    const waiting = policyOf(suggesting(), withFree(), [], undefined, new PolicyStore(true), [], {}).view(NOW)
+    expect(waiting.proposals).toEqual([])
+    expect(waiting.notes).toEqual([WAIT_NOTE])
+    const passed = policyOf(suggesting(), withFree(), [], undefined, new PolicyStore(true), [], { [MINIMAX]: PASSED }).view(NOW)
+    expect(passed.proposals.map((p) => p.id)).toEqual([ADMIT])
+    expect(passed.proposals[0]?.why).toEqual(['It is free by its price.', 'It passed its test.', 'It was first seen 10 days ago.', 'It never ran here, so it starts with at most 1 at once.'])
+    expect(passed.notes).toEqual([])
+  })
+
+  test('a failed model is not offered and is counted as failed; a model whose test did not answer waits', () => {
+    const failed = policyOf(suggesting(), withFree(), [], undefined, new PolicyStore(true), [], { [MINIMAX]: withResult('fail') }).view(NOW)
+    expect(failed.proposals).toEqual([])
+    expect(failed.notes).toEqual([`1 free model failed its test: ${MINIMAX}.`])
+    expect(failed.tests).toEqual({ waiting: 0, passed: 0, failed: 1 })
+    const noAnswer = policyOf(suggesting(), withFree(), [], undefined, new PolicyStore(true), [], { [MINIMAX]: withResult('no-answer') }).view(NOW)
+    expect(noAnswer.notes).toEqual([WAIT_NOTE])
+    expect(noAnswer.tests).toEqual({ waiting: 1, passed: 0, failed: 0 })
+  })
+
+  test('the counts of the view: the queue still to test, the failed in it, and the passed models the plan knows', () => {
+    const passed = policyOf(suggesting(), withFree(), [], undefined, new PolicyStore(true), [], { [MINIMAX]: PASSED }).view(NOW)
+    expect(passed.tests).toEqual({ waiting: 0, passed: 1, failed: 0 })
+    expect(policyOf(suggesting({ 'models.policy': 'off' }), withFree(), [], undefined, new PolicyStore(true), [], {}).view(NOW).tests).toEqual({ waiting: 0, passed: 0, failed: 0 })
+  })
+
+  describe('the queue', () => {
+    const NEW = 'opencode.opencode/new-free'
+    const OLD = 'opencode.opencode/old-free'
+    const RAN = 'opencode.opencode/ran-free'
+    const BLOCKED = 'opencode.opencode/blocked-free'
+    /** a catalog of free OpenCode models, first seen at different days, and one model per other kind that is never in scope */
+    function queued() {
+      const c = new ModelCatalog(true)
+      const before = [m('opencode/old-free', FREE), m('opencode/chain-free', FREE), m('opencode/ran-free', FREE), m('opencode/blocked-free', FREE), m('opencode/gone-free', FREE)]
+      c.observe('opencode', before, NOW - 3 * DAY)
+      // a model is gone after two reads in a row without it: gone-free is missing from both of the last two
+      const after = [...before.filter((x) => x.id !== 'opencode/gone-free'), m('opencode/new-free', FREE)]
+      c.observe('opencode', after, NOW - DAY)
+      c.observe('opencode', after, NOW - HOUR)
+      c.observe('claude', [m('claude-free-x', FREE)], NOW - 3 * DAY)
+      c.observe('agy', [m('gemini-free-z', FREE)], NOW - 3 * DAY)
+      c.observe('pi', [m('spark/local-free', FREE), m('nvidia/nim-free', FREE)], NOW - 3 * DAY)
+      return c
+    }
+    const settings = () => suggesting({ 'task.agent': 'OpenCode', 'task.model': 'opencode/chain-free', 'task.fallback': 'off', 'models.maxAtOnce': `${BLOCKED}=0` })
+    const ranHere = task({ id: 'ran-1', primaryKey: RAN })
+
+    test('the queue holds the free models of the default patterns the chain does not run, with no finished task here, the newest first', () => {
+      const s = settings()
+      const policy = policyOf(s, queued(), [ranHere], undefined, new PolicyStore(true), [], {})
+      expect(policy.testCandidates(NOW).map((x) => x.key)).toEqual([NEW, OLD])
+    })
+
+    test('Claude Code, its extra accounts, Antigravity and the local or NVIDIA models are never queued, however free and untested', () => {
+      const keys = policyOf(settings(), queued(), [], undefined, new PolicyStore(true), [], {})
+        .testCandidates(NOW)
+        .map((x) => x.key)
+      for (const outside of ['claude/claude-free-x', 'agy/gemini-free-z', 'pi.spark/local-free', 'pi.nvidia/nim-free']) expect(keys).not.toContain(outside)
+    })
+
+    test('the queue reads the test results: a passed model stays in it, and the view counts the rest', () => {
+      const s = settings()
+      const tests = { [NEW]: PASSED, [OLD]: withResult('no-answer') }
+      const policy = policyOf(s, queued(), [ranHere], undefined, new PolicyStore(true), [], tests)
+      expect(policy.testCandidates(NOW).map((x) => x.test)).toEqual(['pass', 'no-answer'])
+      expect(policy.view(NOW).tests).toEqual({ waiting: 1, passed: 1, failed: 0 })
+    })
+
+    test('the queue is empty while the policy is off, since its rules admit no model then', () => {
+      expect(policyOf(suggesting({ 'models.policy': 'off' }), queued(), [], undefined, new PolicyStore(true), [], {}).testCandidates(NOW)).toEqual([])
+    })
   })
 })

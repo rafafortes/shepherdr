@@ -24,6 +24,8 @@ import {
   POLICY_MODES,
   POLICY_ORDER_DEFAULT,
   POLICY_ORDER_KEY,
+  POLICY_TEST_KEY,
+  POLICY_TEST_MODES,
 } from '../../shared/model-policy.ts'
 import { formatTiers, parseTiers, TIERS_DEFAULT, TIERS_KEY, type TierEntry } from '../../shared/model-tiers.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
@@ -865,12 +867,12 @@ export const CATALOG: Section[] = [
         hint: 'Off (the default): nothing is proposed. Suggest: the policy proposes changes to the tasks’ chain, from the tiers, the lists the CLIs offer and the finished tasks, and a proposal is applied only when the human applies it. Set Everywhere or at this machine. Only the human sets it.',
       },
       {
-        label: 'Free models the policy may offer',
+        label: 'Free models the policy may test and offer',
         key: POLICY_ADMIT_KEY,
         value: POLICY_ADMIT_DEFAULT,
         text: true,
         levels: ['all', 'machine'],
-        hint: 'The model keys the policy may offer a free model from, as patterns separated by commas (* matches any characters): opencode.opencode/*, pi.commandcode/*. A free model that matches and that the CLI lists, and that the chain does not run yet, is proposed for the chain. Off: none is offered. Set Everywhere or at this machine. Only the human sets it.',
+        hint: 'The free models that may be tested and offered, as model key patterns separated by commas (* matches any characters): by default the free ones of OpenCode, Command Code and OpenRouter (opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*). Claude Code, Antigravity and the local models are never tested by it: a pattern added here is what widens it. A free model that matches, that its CLI lists and that the chain does not run yet is offered once it passed its test (or ran here). Off: none is tested or offered. Set Everywhere or at this machine. Only the human sets it.',
       },
       {
         label: 'Tiers of the tasks’ chain, in order',
@@ -879,6 +881,16 @@ export const CATALOG: Section[] = [
         text: true,
         levels: ['all', 'machine'],
         hint: 'The tiers the policy puts the tasks’ chain in, in this order: free, local, mid. A position of a tier not listed here is not moved. Set Everywhere or at this machine. Only the human sets it.',
+      },
+      {
+        // the model tests (model-test.ts, model-tests.ts): the gate of the free models the policy offers. Off by default: a test runs
+        // only when the human asks for one
+        label: 'Test new free models',
+        key: POLICY_TEST_KEY,
+        value: 'off',
+        options: [...POLICY_TEST_MODES],
+        levels: ['all', 'machine'],
+        hint: 'On: Shepherdr tests each free model its CLIs list, one at a time, on a basic programming exercise in a folder of its own, and offers only the ones that pass. Off (the default): a model is tested only when the human asks (shepherdr models test <model>). A model the human blocked, a router and a model its provider says takes no tools are never tested by themselves. Set Everywhere or at this machine. Only the human sets it.',
       },
     ],
   },

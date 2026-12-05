@@ -6,6 +6,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { EXERCISE_VERSION } from '../server/live/model-test.ts'
 import type { Model } from '../server/live/models.ts'
 import type { ModelPolicyView } from '../shared/model-policy.ts'
 import { POLICY_KEY } from '../shared/model-policy.ts'
@@ -27,6 +28,10 @@ afterAll(() => src.stop())
 
 const DAY = 86_400_000
 const NOW = Date.now()
+// the live source runs no model test yet (nothing records one), so the free models this file offers are seeded as passed, as a
+// test that ran would leave them: each is offered as it was before the test gate
+const PASSED = { at: NOW - DAY, result: 'pass' as const, why: '13 of 13 cases', ms: 20_000, exercise: EXERCISE_VERSION, tries: 1 }
+for (const key of ['opencode.opencode/minimax-free', 'opencode.opencode/nova-free', 'opencode.opencode/lumen-free']) src.tests.seed(key, PASSED)
 const FREE = { cost: { input: 0, output: 0 } }
 const GROUP_ONLY = 'group:only-free'
 
@@ -212,6 +217,8 @@ describe("the demo's model policy", () => {
     expect(v.mode).toBe('suggest')
     expect(v.proposals.map((p) => p.id)).toContain(id)
     expect(v.groups.map((g) => g.id)).toContain(GROUP_ONLY)
+    // the demo's two free OpenCode models passed their seeded tests, and no other free model is queued
+    expect(v.tests).toEqual({ waiting: 0, passed: 2, failed: 0 })
     const before = chainKeys(demo.stores[DEMO_HOST])
 
     expect(await demo.act({ type: 'model-policy-apply', id })).toMatchObject({ ok: true, policy: { applied: [expect.objectContaining({ id })] } })

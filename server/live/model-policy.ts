@@ -3,10 +3,11 @@
 // own finished tasks. It only proposes. The operator applies a proposal or dismisses it, so a rule that is wrong costs a
 // click and never a task. Pure: it reads no file and changes nothing; the caller gives it the facts, and every proposal is
 // computed against the chain as it was given, so each one can be applied or dismissed on its own.
-import { type ChainEntry, GROUP_PREFIX, parseAdmit, POLICY_ADMIT_DEFAULT, type PolicyGroup, type PolicyGroupId, type Proposal, sameChain } from '../../shared/model-policy.ts'
+import { type ChainEntry, GROUP_PREFIX, parseAdmit, POLICY_ADMIT_DEFAULT, type PolicyGroup, type PolicyGroupId, type PolicyTestCounts, type Proposal, sameChain } from '../../shared/model-policy.ts'
 import { matchesKey, type Tier } from '../../shared/model-tiers.ts'
 import { contextWords } from './model-catalog.ts'
 import { type ModelEvidence, wilson } from './model-evidence.ts'
+import type { TestResult } from './model-test.ts'
 
 /** one position of the chain with what the planner knows of it: whether the position is on, and the model key it runs (none
  *  for an off position, or one whose model has no key) */
@@ -49,6 +50,9 @@ export interface PolicyModel {
   evidence?: ModelEvidence
   /** the same model under every key (canonical) */
   evidenceModel?: ModelEvidence
+  /** the result of its last test (model-test.ts): none when it was never tested. Only a free model is tested, and a free model
+   *  is offered when it passed, or when its own tasks here qualify it */
+  test?: TestResult
 }
 
 /** the rules the planner reads: the tiers in the order a chain should have them, the patterns of the free models it may offer,
@@ -184,6 +188,13 @@ const judgedOn = (m: PolicyModel): ModelEvidence | undefined => m.evidence ?? m.
  *  the free pool and gets no trial cap */
 const isProven = (m: PolicyModel, rules: PolicyRules): boolean => (judgedOn(m)?.owned ?? 0) >= rules.provenOwned
 
+/** a free model has finished tasks here, under its own key or as the same model under another: its tasks judge it, so it needs no test */
+const hasTasksHere = (m: PolicyModel): boolean => (judgedOn(m)?.owned ?? 0) > 0
+
+/** a free model is qualified to be offered when it passed its test, or when it has finished tasks here. The test is the gate: the
+ *  provider a model comes from decides nothing, and a model that never ran here is not offered before it passed */
+const qualified = (m: PolicyModel): boolean => m.test === 'pass' || hasTasksHere(m)
+
 /**
  * The order the free models are offered in, shared by the chains by group and the admit proposals: the proven first, the fewer
  * review rounds (a null counts as 3), then the higher merge rate, the more owned, then the key; the unproven newest first (unknown
@@ -205,6 +216,35 @@ const keysOf = (models: PolicyModel[]): string =>
     .slice(0, NAMED)
     .map((m) => m.key)
     .join(', ')
+
+/** the note for free models that are not offered for their test, with the first few keys: the words are the same for one model and
+ *  for more, and the verb says what they are waiting for or did */
+const testNote = (models: PolicyModel[], one: string, more: string): string =>
+  models.length === 1 ? `1 free model ${one}: ${keysOf(models)}.` : `${models.length} free models ${more}: ${keysOf(models)}.`
+
+/**
+ * The free models the tests are worth running for, in the order to run them: the ones the admit patterns name, that their CLI lists,
+ * that are not blocked and take tools, and that the chain does not run yet, with no finished task here (a model with tasks here
+ * needs no test). The newest first sighting first (unknown last), then the key. Whether one is due is the store's to say: this is who
+ * is in the queue at all.
+ */
+export function testQueue(input: { chain: ChainSlot[]; models: PolicyModel[]; rules: PolicyRules }): PolicyModel[] {
+  const inChain = new Set(input.chain.flatMap((s) => (s.key === undefined ? [] : [s.key])))
+  return input.models
+    .filter((m) => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && !hasTasksHere(m) && input.rules.admit.some((p) => matchesKey(p, m.key)))
+    .sort(newestFirst)
+}
+
+/** the test counts the screen shows: the queue's models still to test (never tested, or last no answer or unavailable), the queue's
+ *  failed ones, and the passed ones among the models the plan knows */
+export function testCounts(input: { chain: ChainSlot[]; models: PolicyModel[]; rules: PolicyRules }): PolicyTestCounts {
+  const queue = testQueue(input)
+  return {
+    waiting: queue.filter((m) => m.test !== 'pass' && m.test !== 'fail').length,
+    passed: input.models.filter((m) => m.test === 'pass').length,
+    failed: queue.filter((m) => m.test === 'fail').length,
+  }
+}
 
 /**
  * The proposals for a chain and what is known of its models, in the order of their kinds: retire, reserve, demote, lower, raise,
@@ -329,12 +369,13 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
     })
   }
 
-  // a free model the CLI lists and the chain does not run yet is offered, when the chain has an off position to put it in
+  // a free model the CLI lists and the chain does not run yet is offered, when it is qualified (it passed its test or ran here) and the
+  // chain has an off position to put it in. A candidate that is not qualified yet is named in the notes below, so it is not lost
   const inChain = new Set(chain.flatMap((s) => (s.key === undefined ? [] : [s.key])))
+  const candidate = (m: PolicyModel): boolean => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key))
   // the candidates in freeOrder: the ones past rules.maxAdmit are named in the note, in that order
-  const free = models
-    .filter((m) => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key)))
-    .sort((a, b) => freeOrder(rules, a, b))
+  const free = models.filter((m) => candidate(m) && qualified(m)).sort((a, b) => freeOrder(rules, a, b))
+  const untested = models.filter((m) => candidate(m) && !qualified(m)).sort((a, b) => freeOrder(rules, a, b))
   if (!chain.some((s) => !s.on)) {
     if (free.length) notes.push(`${free.length} ${free.length === 1 ? 'free model is' : 'free models are'} not in the tasks' chain, which is full: ${keysOf(free)}.`)
   } else {
@@ -342,6 +383,7 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
       const why: string[] = []
       if (m.free === 'cost') why.push('It is free by its price.')
       if (m.free === 'name') why.push('It is free by its name.')
+      if (m.test === 'pass') why.push('It passed its test.')
       if (m.context !== undefined) why.push(`Its context is ${contextWords(m.context)}.`)
       if (m.firstSeen !== undefined) why.push(`It was first seen ${agoWords(now, m.firstSeen)}.`)
       const ev = m.evidenceModel
@@ -358,6 +400,11 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
     const rest = free.slice(rules.maxAdmit)
     if (rest.length) notes.push(`${rest.length} more ${rest.length === 1 ? 'free model is' : 'free models are'} not offered yet: ${keysOf(rest)}.`)
   }
+  // the candidates that are not qualified: a fail is said apart from a test not run yet, or one that did not answer
+  const failed = untested.filter((m) => m.test === 'fail')
+  const waiting = untested.filter((m) => m.test !== 'fail')
+  if (waiting.length) notes.push(testNote(waiting, 'waits for its test', 'wait for their test'))
+  if (failed.length) notes.push(testNote(failed, 'failed its test', 'failed their test'))
 
   // the positions that hold a tier of the order are filled in the order's sequence, stably; every other position keeps its place
   const rankOf = (i: number): number => {
@@ -462,7 +509,7 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
     }
     return freeOrder(rules, a, b)
   }
-  const free = models.filter((m) => m.tier === 'free' && usable(m) && (enabled(m) || rules.admit.some((p) => matchesKey(p, m.key)))).sort(poolOrder)
+  const free = models.filter((m) => m.tier === 'free' && usable(m) && (enabled(m) || (rules.admit.some((p) => matchesKey(p, m.key)) && qualified(m)))).sort(poolOrder)
   // the local and mid-tier models: the ones the chain runs now first, in the chain's order, then the others by key
   const midTier = models.filter((m) => (m.tier === 'local' || m.tier === 'mid') && usable(m) && enabled(m)).sort((a, b) => runRank(a) - runRank(b) || keyOrder(a, b))
 

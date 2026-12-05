@@ -85,6 +85,8 @@ import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, type Tas
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
 import { ModelPolicy, policyAnswer, PolicyStore } from '../live/model-policy-run.ts'
+import { EXERCISE_VERSION } from '../live/model-test.ts'
+import { ModelTests } from '../live/model-tests.ts'
 import { periodOf, periodWords, providerOf, type UsagePeriod, usageWindow } from '../live/usage-ledger.ts'
 import { demoQuota, demoQuotaHold, demoUsage } from './usage.ts'
 import { switchLastOf } from '../live/quota-switch.ts'
@@ -286,11 +288,25 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       this.emit('snapshot')
     },
   )
+  /** the model tests in the demo: the two free OpenCode models the demo's plan offers passed a day ago, so they are offered as before. The
+   *  demo never runs a test (model-test.ts), and keeps its results in memory */
+  tests = (() => {
+    const tests = new ModelTests(true)
+    const passed = { at: Date.now() - DAY, result: 'pass' as const, why: '13 of 13 cases', ms: 20_000, exercise: EXERCISE_VERSION, tries: 1 }
+    for (const key of ['opencode.opencode/demo-nova-free', 'opencode.opencode/minimax-m3.1-flash-free']) tests.seed(key, passed)
+    return tests
+  })()
   /** Settings → Models → policy in the demo: its proposals over the demo's settings, catalog and finished tasks, kept in memory
    *  (model-policy-run.ts); the demo's Settings are set to suggest, so the plan has its proposals */
   policy = new ModelPolicy(
     new PolicyStore(true),
-    (now) => ({ settings: this.stores[D.DEMO_HOST], catalog: this.catalog.view(now, tierIn(this.stores[D.DEMO_HOST])), tasks: this.evals.allTasks(), spaces: this.matrixSpaces() }),
+    (now) => ({
+      settings: this.stores[D.DEMO_HOST],
+      catalog: this.catalog.view(now, tierIn(this.stores[D.DEMO_HOST])),
+      tasks: this.evals.allTasks(),
+      tests: this.tests.all(),
+      spaces: this.matrixSpaces(),
+    }),
     () => {
       this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
       this.emit('snapshot')
