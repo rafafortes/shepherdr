@@ -1,7 +1,7 @@
 // Settings → Models → Limits & usage, the values and caps of a machine, its spaces, providers and models: where a value is edited, the
 // three choices, a column's sub-limit, Running now and Other providers, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import { at, layout, pickLimit, rowLabels, settled, until } from './layout.ts'
 import { piOffers } from './pi-offers.ts'
 
@@ -10,6 +10,11 @@ const restorePi = piOffers()
 afterAll(restorePi)
 const { browser, world, url } = await layout()
 
+/** the browser, where there is one (the tests below are skipped without it) */
+const chrome = () => {
+  if (!browser) throw new Error('no browser')
+  return browser
+}
 /** the file's tests share one world and one browser: each starts from the demo's own limits, with no column of this browser's */
 async function fresh(page: Page) {
   const set = (key: string, value: string | null, place: string) => world.act({ type: 'setting', key, value, place } as never)
@@ -21,6 +26,10 @@ async function fresh(page: Page) {
   await page.goto(url())
   await page.evaluate(() => localStorage.removeItem('limits:columns'))
 }
+
+/** whether the second element comes after the first in the page */
+const follows = (first: Locator, second: Locator) =>
+  second.elementHandle().then((h) => first.evaluate((el, other) => (el.compareDocumentPosition(other as Node) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, h))
 
 /** the Limits page on a desktop, opened from Settings → How Shepherdr runs */
 async function openLimits(page: Page, phone = false) {
@@ -250,6 +259,128 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
       await ids.first().click()
       await page.waitForURL(new RegExp(`[?&]task=${id}(&|$)`), { timeout: 10_000 })
     } finally {
+      await page.close()
+    }
+  })
+  test('a blocked provider moves to a final part at the bottom: the unblocked provider of a later CLI shows above it', async () => {
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      // pi's provider sets none at 0 — an unblocked provider of a later CLI; claude's (an earlier one) is blocked
+      await set('claude.madeup-beta=0, pi.madeup-alpha=2')
+      const main = page.getByRole('table', { name: 'Providers and models' })
+      // the page reads the write and re-renders
+      await until(
+        async () => await rowLabels(main),
+        (labels) => labels.includes('Madeup Alpha'),
+      )
+      const labels = await rowLabels(main)
+      // the unblocked provider of the later CLI is in the main part, under its own harness heading
+      expect(labels).not.toContain('Claude Code · Madeup Beta')
+      // the blocked provider of the earlier CLI is in the final part, named with its CLI, and the part comes last
+      const blocked = page.getByRole('table', { name: 'Blocked · 0 allowed' })
+      await until(
+        async () => await blocked.count(),
+        (n) => n === 1,
+      )
+      await blocked.scrollIntoViewIfNeeded()
+      const blockedLabels = await rowLabels(blocked)
+      expect(at(blockedLabels, 'Claude Code · Madeup Beta')).toBeGreaterThan(-1)
+      expect(blockedLabels).not.toContain('Madeup Alpha')
+      expect(await follows(main, blocked)).toBe(true)
+    } finally {
+      await set(null)
+      await page.close()
+    }
+  })
+
+  test('inside a provider, the models that can run come first and the blocked ones after them', async () => {
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      await set('pi.madeup-alpha=3, pi.madeup-alpha/madeup-model-1=2, pi.madeup-alpha/madeup-model-2=0')
+      const main = page.getByRole('table', { name: 'Providers and models' })
+      await until(
+        async () => await rowLabels(main),
+        (labels) => labels.includes('madeup-model-1') && labels.includes('madeup-model-2'),
+      )
+      const labels = await rowLabels(main)
+      const provider = at(labels, 'Madeup Alpha')
+      const unblocked = at(labels, 'madeup-model-1')
+      const blocked = at(labels, 'madeup-model-2')
+      expect(provider).toBeGreaterThan(-1)
+      expect(unblocked).toBeGreaterThan(provider)
+      expect(blocked).toBeGreaterThan(unblocked)
+      // the blocked model is not in the blocked part: that part lists providers, not models
+      const blockedTable = page.getByRole('table', { name: 'Blocked · 0 allowed' })
+      expect(await blockedTable.count()).toBe(0)
+    } finally {
+      await set(null)
+      await page.close()
+    }
+  })
+
+  test('a blocked provider keeps its editor: its cap cell opens the editor of the row, as an unblocked one does', async () => {
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      await set('pi.madeup-alpha=0')
+      const blocked = page.getByRole('table', { name: 'Blocked · 0 allowed' })
+      await until(
+        async () => await blocked.count(),
+        (n) => n === 1,
+      )
+      const cell = blocked.getByRole('button', { name: /^Madeup Alpha: blocked · 0 allowed/ })
+      await cell.waitFor()
+      await cell.click()
+      const pop = page.getByRole('dialog', { name: 'Edit this setting' })
+      await pop.waitFor()
+      await pop.getByRole('radio', { name: 'Limit', exact: true }).waitFor()
+      await pop.getByRole('radio', { name: /Blocked · 0 allowed/ }).waitFor()
+      await pop.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await page.getByRole('dialog', { name: 'Edit this setting' }).waitFor({ state: 'detached' })
+    } finally {
+      await set(null)
+      await page.close()
+    }
+  })
+
+  test('the order is frozen while an editor is open, and the row moves to its part when the last one closes', async () => {
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      await set('pi.madeup-alpha=3')
+      const main = page.getByRole('table', { name: 'Providers and models' })
+      await until(
+        async () => await rowLabels(main),
+        (labels) => labels.includes('Madeup Alpha'),
+      )
+      // the unblocked provider's own cap cell: the editor opens (the freeze is frozen on the rows as they are)
+      await main.getByRole('button', { name: /^Madeup Alpha:/ }).click()
+      const pop = page.getByRole('dialog', { name: 'Edit this setting' })
+      await pop.waitFor()
+      // a write that blocks the provider lands while the editor is open: the row must not jump — it stays in the main part
+      await set('pi.madeup-alpha=0')
+      // the page reads the write (the cell says blocked), and the rows do not jump while the editor is open
+      await until(
+        async () => await main.getByRole('button', { name: /^Madeup Alpha:/ }).textContent(),
+        (t) => (t ?? '').toLowerCase().includes('blocked'),
+      )
+      expect(await page.getByRole('table', { name: 'Blocked · 0 allowed' }).count()).toBe(0)
+      // the human closes the editor: the page recomputes, and the row moves to the blocked part
+      await pop.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await until(
+        async () => await page.getByRole('table', { name: 'Blocked · 0 allowed' }).count(),
+        (n) => n === 1,
+      )
+      const blocked = page.getByRole('table', { name: 'Blocked · 0 allowed' })
+      expect(await rowLabels(blocked)).toContain('pi · Madeup Alpha')
+    } finally {
+      await set(null)
       await page.close()
     }
   })

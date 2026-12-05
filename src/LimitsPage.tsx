@@ -21,14 +21,14 @@ import { useClock } from './clock.ts'
 import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
 import { Anchored, OnTop } from './anchored.tsx'
-import { CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
+import { atOnceWords, CAP_KEY, CapCell, CapEditor } from './CapCell.tsx'
 import { UnblockMark } from './CapCell.tsx'
 import { LimitChoice, limitValue, limitWords } from './LimitChoice.tsx'
 import { Pop } from './cell-pop.tsx'
 import { Editor, Refused } from './settings-parts.tsx'
 import LeftOut from './LeftOut.tsx'
 import { HarnessRow, OtherProviders, QuotaView } from './ModelsSummary.tsx'
-import { harnessGroups, inHarness } from '../shared/harness.ts'
+import { harnessGroups, inHarness, type HarnessGroup } from '../shared/harness.ts'
 import QuotaSettings from './QuotaSettings.tsx'
 import { setModelsTab, shown } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
@@ -155,6 +155,14 @@ function Usage({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead
 /** whether a model has nothing to show on this page: no cap of its own, none that covers it, no sub-limit in a space, nothing
  *  running or held on it, and it is not out. Such models fold into one line per CLI */
 const isQuiet = (m: LimitProvider['models'][number]) => !m.atOnce.own && !m.atOnce.via && !m.atOnce.spaces?.length && !m.atOnce.held && !m.runOuts.out && !Object.values(m.byRole).some((n) => n)
+
+/** a model is blocked when its own cap is 0, or its provider's is (the reading the caps and the Unblock mark take) */
+const modelBlocked = (m: LimitProvider['models'][number]) => atOnceWords(m.atOnce).blocked
+/** a provider is blocked when its own cap is 0, or every model under it is blocked (a model blocked by its provider's 0
+ *  counts). A provider with no model is not: nothing is under it to block */
+const providerBlocked = (p: LimitProvider) => p.atOnce.own?.max === 0 || (p.models.length > 0 && p.models.every(modelBlocked))
+/** a provider's models, the ones that can run first and the blocked ones after them, the rest in their order */
+const sortModels = (models: LimitProvider['models']) => [...models.filter((m) => !modelBlocked(m)), ...models.filter((m) => modelBlocked(m))]
 
 /** when a provider is out now, in words: until its known reset, or now */
 const outWords = (r: LimitProvider['runOuts']) =>
@@ -620,6 +628,25 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
     document.addEventListener('visibilitychange', shownAgain)
     return () => document.removeEventListener('visibilitychange', shownAgain)
   }, [])
+  // the order of providers and of each provider's models is frozen while the human edits: an editor, a menu or a bulk
+  // dialog holds the rows in place, and the moment the last one closes the page recomputes from the snapshot it reads
+  const [frozen, setFrozen] = useState<null | { main: string[]; blocked: string[]; models: Record<string, string[]> }>(null)
+  const providers = v?.providers
+  useEffect(() => {
+    if (!providers) return
+    const editors = capOpen !== null || menu !== null || bulk !== null
+    if (editors) {
+      if (!frozen) {
+        setFrozen({
+          main: providers.filter((p) => !providerBlocked(p)).map((p) => p.provider),
+          blocked: providers.filter((p) => providerBlocked(p)).map((p) => p.provider),
+          models: Object.fromEntries(providers.map((p) => [p.provider, sortModels(shownModels(p.models)).map((m) => m.key)])),
+        })
+      }
+    } else if (frozen) {
+      setFrozen(null)
+    }
+  }, [capOpen, menu, bulk, providers, frozen])
   if (!v) return <p className="px-6 pt-5 text-fg2">{failed || 'Reading every limit…'}</p>
   // the pattern columns: those the entries name, then those the + column added (this browser's)
   const patterns = [...v.spaces.patterns, ...columns.filter((c) => !v.spaces.patterns.includes(c))]
@@ -648,9 +675,34 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   )
   const spaceRows = v.spaces.rows
   const machineTotal = (p: string) => v.spaces.totals[p]?.max
-  // the providers in use, then those nothing uses yet (Other providers): a phone's card per provider, a desktop's grid
-  const used = v.providers.filter((p) => !p.idle)
-  const idle = v.providers.filter((p) => p.idle)
+  // the providers that can run first (in use, then idle), and the blocked ones — every provider whose own cap is 0, or
+  // every model under it blocked — for the final part at the bottom of the section ("Blocked · 0 allowed"), under the
+  // providers that can run, across every CLI. The split is frozen while a cap cell, a menu or a bulk dialog is open: a read
+  // landing mid-edit must not move a row out from under the human — the split and the orders below are recomputed when the
+  // last edit closes
+  const f = frozen
+  const ranked = (want: string[]) => {
+    const rank = new Map(want.map((id, i) => [id, i]))
+    return (list: LimitProvider[]) => [...list].sort((a, b) => (rank.get(a.provider) ?? want.length) - (rank.get(b.provider) ?? want.length))
+  }
+  const main = f
+    ? ranked(f.main)(v.providers.filter((p) => f.main.includes(p.provider) || (!f.main.includes(p.provider) && !f.blocked.includes(p.provider) && !providerBlocked(p))))
+    : v.providers.filter((p) => !providerBlocked(p))
+  const blockedPart = f
+    ? ranked(f.blocked)(v.providers.filter((p) => f.blocked.includes(p.provider) || (!f.main.includes(p.provider) && !f.blocked.includes(p.provider) && providerBlocked(p))))
+    : v.providers.filter((p) => providerBlocked(p))
+  const mainIds = new Set(main.map((p) => p.provider))
+  const used = main.filter((p) => !p.idle)
+  const idle = main.filter((p) => p.idle)
+  /** the models of a provider: the ones that can run first, blocked ones after them; frozen while an editor is open, like
+   *  the providers' own order */
+  const modelsOf = (p: LimitProvider) => {
+    const here = shownModels(p.models)
+    const want = f?.models[p.provider]
+    if (!want) return sortModels(here)
+    const rank = new Map(want.map((key, i) => [key, i]))
+    return [...here].sort((a, b) => (rank.get(a.key) ?? want.length) - (rank.get(b.key) ?? want.length))
+  }
   // what a provider lists: its models that have something to show, and the quiet ones where their CLI's fold is open or a search
   // finds them. What the lists of available models leave out is not listed (shared/off-list.ts): a model its CLI's list leaves out
   // is behind its CLI's closed line, unless something runs or waits on it (then it is listed, marked), and a provider none of whose
@@ -659,7 +711,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const named = (p: LimitProvider) => `${p.name} ${p.harnessName}`.toLowerCase().includes(q)
   const matches = (p: LimitProvider, m: LimitProvider['models'][number]) => named(p) || `${m.label} ${m.key}`.toLowerCase().includes(q)
   const shape = (p: LimitProvider, open: boolean) => {
-    const here = shownModels(p.models)
+    const here = modelsOf(p)
     if (q) {
       const found = here.filter((m) => matches(p, m))
       return { models: found, quiet: 0, hit: found.length > 0 || (named(p) && !fullyOff(p)) }
@@ -669,15 +721,26 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const leftOf = (harness: string) => leftOut(v.providers, harness, (p, m) => (!q ? true : m ? matches(p, m) : named(p)))
   // the harnesses whose providers are all under Other providers draw their line there, the others with their providers in use
   const usedHarnesses = new Set(used.map((p) => p.harness))
-  /** a CLI's group is drawn when one of its providers is, or when its line of what the lists leave out is (here, not in Other providers) */
-  const groupShown = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], idleGrid: boolean) =>
-    g.list.some((p) => shape(p, false).hit) || ((!idleGrid || !usedHarnesses.has(g.harness)) && leftOf(g.harness).length > 0)
-  // Other providers: those a provider of which is drawn, and the CLIs whose line of what the lists leave out is only drawn there
-  const idleCount = idle.filter((p) => shape(p, false).hit).length
-  const idleShown = idleCount > 0 || harnessGroups(idle).some((g) => groupShown(g, true))
-  const providersShown = v.providers.some((p) => shape(p, false).hit) || [...new Set(v.providers.map((p) => p.harness))].some((h) => leftOf(h).length > 0)
-  /** a CLI's closed line for what its list of available models leaves out, drawn with its providers in use (or, for a CLI whose providers
-   *  are all under Other providers, there) */
+  /** one of the main part's groups: a CLI's unblocked providers (the drawn subset and the ones in use), in the view's order */
+  type MainGroup = HarnessGroup<LimitProvider> & { visible: LimitProvider[]; usedVisible: LimitProvider[] }
+  /** the main part's groups: each CLI of the unblocked providers, in the view's order (a CLI whose providers are all blocked
+   *  is not in the main part — its providers show only in the blocked part; its line for what the lists leave out stays here) */
+  const mainPos = new Map(main.map((p, i) => [p.provider, i]))
+  const byMainPos = (list: LimitProvider[]) => [...list].sort((a, b) => (mainPos.get(a.provider) ?? list.length) - (mainPos.get(b.provider) ?? list.length))
+  const mainGroups = harnessGroups(v.providers)
+    .map((g) => {
+      const visible = byMainPos(g.list.filter((p) => mainIds.has(p.provider)))
+      const usedVisible = visible.filter((p) => !p.idle)
+      return { ...g, visible, usedVisible }
+    })
+    .filter(
+      (g) =>
+        (g.usedVisible.length > 0 && (g.usedVisible.some((p) => shape(p, false).hit) || leftOf(g.harness).length > 0)) ||
+        (g.usedVisible.length === 0 && g.visible.length === 0 && leftOf(g.harness).length > 0),
+    )
+
+  /** a CLI's line of what the lists leave out is drawn with its unblocked providers (or, for a CLI that shows no unblocked
+   *  provider — fully blocked — here, in the main part, above the blocked part) */
   const leftLine = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], idleGrid: boolean, className?: string) =>
     idleGrid && usedHarnesses.has(g.harness) ? null : (
       <LeftOut
@@ -691,62 +754,74 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         className={className}
       />
     )
+  // Other providers: the unblocked providers nothing uses, drawn under Other providers, with their CLIs' lines
+  const idleCount = idle.filter((p) => shape(p, false).hit).length
+  /** the idle (unblocked) providers, grouped for the Other providers part: providers the ring draws, and the CLIs whose
+   *  line of what the lists leave out is drawn there (not with the providers in use) */
+  const idleGroups = harnessGroups(idle)
+    .map((g) => ({ ...g, visible: g.list, usedVisible: g.list }))
+    .filter((g) => g.usedVisible.some((p) => shape(p, false).hit) || (!usedHarnesses.has(g.harness) && leftOf(g.harness).length > 0))
+  const idleShown = idleCount > 0 || idleGroups.length > 0
+  const providersShown = main.some((p) => shape(p, false).hit) || blockedPart.some((p) => shape(p, false).hit) || [...new Set(v.providers.map((p) => p.harness))].some((h) => leftOf(h).length > 0)
+  // the blocked providers that are drawn: those a search finds or that have something to show (a row that is never a row stays hidden)
+  const blockedVisible = blockedPart.filter((p) => shape(p, false).hit)
   /** a CLI's line for its models with no limit: how many, and the button that lists them */
-  const quietLine = (g: ReturnType<typeof harnessGroups<LimitProvider>>[number], className?: string) => {
-    const n = g.list.reduce((sum, p) => sum + shape(p, false).quiet, 0)
+  const quietLine = (harness: string, providers: LimitProvider[], className?: string) => {
+    const n = providers.reduce((sum, p) => sum + shape(p, false).quiet, 0)
     if (!n || q) return null
-    const open = listed.includes(g.harness)
+    const open = listed.includes(harness)
     return (
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setListed(open ? listed.filter((h) => h !== g.harness) : [...listed, g.harness])}
+        onClick={() => setListed(open ? listed.filter((h) => h !== harness) : [...listed, harness])}
         className={clsx('press-dim rounded-row px-1.5 py-1 text-left text-fg2 hover:bg-hover coarse:min-h-11', className)}
       >
         {n} {n === 1 ? 'model' : 'models'} with no limit · <span className="font-medium text-accent">{open ? 'Hide' : 'Show'}</span>
       </button>
     )
   }
+  /** one provider's card on a phone: its name (the CLI's name in front where the row does not sit under its CLI's heading,
+   *  e.g. the blocked part), its cap, its facts, and its models — the ones that can run first */
+  const providerCard = (p: LimitProvider, label?: string) => {
+    const sh = shape(p, listed.includes(p.harness))
+    if (!sh.hit) return null
+    return (
+      <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
+        <div className="flex items-center gap-2 px-4 pt-3 pb-1">
+          <h3 className="min-w-0 flex-1 truncate font-medium">{label ?? p.name}</h3>
+          {p.local ? <Small>local</Small> : null}
+        </div>
+        <div className="flex flex-col gap-1 px-4 pb-2">
+          <Small className="text-fg2">Max at once</Small>
+          <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+          <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
+        </div>
+        {sh.models.map((m) => (
+          <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
+            <span className="truncate text-fg2">
+              {m.label}
+              {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
+            </span>
+            <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
+            <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
+          </div>
+        ))}
+      </section>
+    )
+  }
   // a phone's cards, under a heading for each harness that runs several providers
-  const providerCards = (list: LimitProvider[], idleGrid = false) =>
-    harnessGroups(list)
-      .filter((g) => groupShown(g, idleGrid))
-      .map((g) => (
-        <Fragment key={g.harness}>
-          {g.single ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
-          {g.list.map((p) => {
-            const sh = shape(p, listed.includes(g.harness))
-            if (!sh.hit) return null
-            return (
-              <section key={p.provider} aria-label={p.name} className="rounded-box bg-bg shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
-                <div className="flex items-center gap-2 px-4 pt-3 pb-1">
-                  <h3 className="min-w-0 flex-1 truncate font-medium">{p.name}</h3>
-                  {p.local ? <Small>local</Small> : null}
-                </div>
-                <div className="flex flex-col gap-1 px-4 pb-2">
-                  <Small className="text-fg2">Max at once</Small>
-                  <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                  <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
-                </div>
-                {sh.models.map((m) => (
-                  <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
-                    <span className="truncate text-fg2">
-                      {m.label}
-                      {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
-                    </span>
-                    <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-                    <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
-                  </div>
-                ))}
-              </section>
-            )
-          })}
-          {quietLine(g, 'px-4!')}
-          {leftLine(g, idleGrid, 'px-4!')}
-        </Fragment>
-      ))
+  const providerCards = (groups: MainGroup[], idleGrid = false) =>
+    groups.map((g) => (
+      <Fragment key={g.harness}>
+        {g.single || g.usedVisible.length === 0 ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
+        {g.usedVisible.map((p) => providerCard(p))}
+        {quietLine(g.harness, g.usedVisible, 'px-4!')}
+        {leftLine(g, idleGrid, 'px-4!')}
+      </Fragment>
+    ))
   // the desktop table: a heading row for each harness that runs several providers, its providers and their models under it
-  const providerGrid = (label: string, list: LimitProvider[], idleGrid = false) => (
+  const providerGrid = (label: string, groups: MainGroup[], idleGrid = false) => (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
       <colgroup>
         <col className="w-[22%]" />
@@ -769,55 +844,52 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         </tr>
       </thead>
       <tbody>
-        {harnessGroups(list)
-          .filter((g) => groupShown(g, idleGrid))
-          .map((g) => {
-            const line = quietLine(g)
-            const left = leftLine(g, idleGrid)
-            return (
-              <Fragment key={g.harness}>
-                {g.single ? null : <HarnessRow name={g.name} cols={6} />}
-                {g.list.map((p) => {
-                  const sh = shape(p, listed.includes(g.harness))
-                  return sh.hit ? (
-                    <ProviderRows
-                      key={p.provider}
-                      p={p}
-                      v={v}
-                      nested={!g.single}
-                      capOpen={capOpen}
-                      setCapOpen={setCapOpen}
-                      menu={menu}
-                      setMenu={setMenu}
-                      hasSubs={hasSubs(p.provider)}
-                      onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
-                      onSaved={() => askNow.current()}
-                      models={sh.models}
-                      now={now}
-                    />
-                  ) : null
-                })}
-                {line ? (
-                  <tr>
-                    <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
-                      {line}
-                    </td>
-                  </tr>
-                ) : null}
-                {left ? (
-                  <tr>
-                    <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
-                      {left}
-                    </td>
-                  </tr>
-                ) : null}
-              </Fragment>
-            )
-          })}
+        {groups.map((g) => {
+          const line = quietLine(g.harness, g.usedVisible)
+          const left = leftLine(g, idleGrid)
+          return (
+            <Fragment key={g.harness}>
+              {g.single || g.usedVisible.length === 0 ? null : <HarnessRow name={g.name} cols={6} />}
+              {g.usedVisible.map((p) => {
+                const sh = shape(p, listed.includes(g.harness))
+                return sh.hit ? (
+                  <ProviderRows
+                    key={p.provider}
+                    p={p}
+                    v={v}
+                    nested={!g.single}
+                    capOpen={capOpen}
+                    setCapOpen={setCapOpen}
+                    menu={menu}
+                    setMenu={setMenu}
+                    hasSubs={hasSubs(p.provider)}
+                    onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
+                    onSaved={() => askNow.current()}
+                    models={sh.models}
+                    now={now}
+                  />
+                ) : null
+              })}
+              {line ? (
+                <tr>
+                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                    {line}
+                  </td>
+                </tr>
+              ) : null}
+              {left ? (
+                <tr>
+                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                    {left}
+                  </td>
+                </tr>
+              ) : null}
+            </Fragment>
+          )
+        })}
       </tbody>
     </table>
   )
-
   return (
     <div className={clsx('flex w-full flex-col gap-5', phone ? 'px-4 pb-6 pt-4' : 'px-6 pt-5 pb-8')}>
       <section aria-label="Machine limits" className="flex flex-col gap-2">
@@ -1073,20 +1145,76 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         {q && !providersShown ? <Small className="text-pretty">No provider or model matches “{query.trim()}”.</Small> : null}
         {phone ? (
           <div className="flex flex-col gap-3">
-            {providerCards(used)}
+            {providerCards(mainGroups)}
             {idleShown ? (
               <OtherProviders count={idleCount} open>
-                <div className="flex flex-col gap-3">{providerCards(idle, true)}</div>
+                <div className="flex flex-col gap-3">{providerCards(idleGroups, true)}</div>
               </OtherProviders>
+            ) : null}
+            {blockedVisible.length ? (
+              <div className="flex flex-col gap-3">
+                <h3 className="px-1 font-medium text-fg2">Blocked · 0 allowed</h3>
+                {blockedVisible.map((p) => providerCard(p, inHarness(p.harnessName, p.name)))}
+              </div>
             ) : null}
           </div>
         ) : (
           <div className="max-h-[min(70vh,44rem)] max-w-full overflow-auto overscroll-contain">
-            {providerGrid('Providers and models', used)}
+            {providerGrid('Providers and models', mainGroups)}
             {idleShown ? (
               <OtherProviders count={idleCount} open>
-                {providerGrid('Other providers', idle, true)}
+                {providerGrid('Other providers', idleGroups, true)}
               </OtherProviders>
+            ) : null}
+            {blockedVisible.length ? (
+              <div className="flex flex-col gap-2">
+                <h3 className="px-1 text-[0.8125rem] font-medium text-fg2">Blocked · 0 allowed</h3>
+                <table aria-label="Blocked · 0 allowed" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
+                  <colgroup>
+                    <col className="w-[22%]" />
+                    <col className="w-[18%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[6%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[28%]" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th scope="col" className="sticky top-0 left-0 z-30 bg-bg pr-4 pb-2 text-left align-bottom font-medium text-fg3">
+                        Provider · model
+                      </th>
+                      {['Max at once', 'Running now', 'Held', 'Out now', 'Usage'].map((t) => (
+                        <th key={t} scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+                          {t}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {blockedVisible.map((p) => {
+                      const sh = shape(p, false)
+                      return (
+                        <ProviderRows
+                          key={p.provider}
+                          p={p}
+                          v={v}
+                          nested={false}
+                          capOpen={capOpen}
+                          setCapOpen={setCapOpen}
+                          menu={menu}
+                          setMenu={setMenu}
+                          hasSubs={hasSubs(p.provider)}
+                          onClear={() => setBulk({ kind: 'clear', pattern: p.provider, name: inHarness(p.harnessName, p.name) })}
+                          onSaved={() => askNow.current()}
+                          models={sh.models}
+                          now={now}
+                          label={inHarness(p.harnessName, p.name)}
+                        />
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
             ) : null}
           </div>
         )}
@@ -1163,6 +1291,7 @@ function ProviderRows({
   onSaved,
   models,
   now,
+  label,
 }: {
   p: LimitProvider
   v: LimitsView
@@ -1177,7 +1306,10 @@ function ProviderRows({
   /** the models listed under the provider: those that show, and the quiet ones where their fold is open */
   models: LimitProvider['models']
   now: number
+  /** the row's name in words: the provider's, or the provider named with its CLI (the blocked part, where no harness heading is) */
+  label?: string
 }) {
+  const name = label ?? p.name
   const cells = (
     name: string,
     pattern: string,
@@ -1229,8 +1361,8 @@ function ProviderRows({
       <tr>
         <th scope="row" className={clsx('sticky left-0 z-10 bg-bg pr-4 py-1.5 text-left align-top font-normal', nested && 'pl-5')}>
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate font-medium text-fg" title={p.name}>
-              {p.name}
+            <span className="truncate font-medium text-fg" title={name}>
+              {name}
             </span>
             {p.local ? <span className="shrink-0 text-[0.75rem] text-fg3">local</span> : null}
           </span>
