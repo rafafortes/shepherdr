@@ -255,8 +255,7 @@ describe('a turn the provider cut off, end to end', () => {
     mkdirSync(dir, { recursive: true })
     const late = (src as unknown as { lateCuts: Map<string, number> }).lateCuts
     const look = (src as unknown as { lookForLateCut: () => void }).lookForLateCut.bind(src)
-    const THIRD_PARTY =
-      'RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 155h29m14s.'
+    const THIRD_PARTY = 'RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 155h29m14s.'
     const OVERLOADED = '503 UNAVAILABLE: The model is overloaded. Please try again later.'
     /** an agy chat whose mirror holds a user line and a provider error that stands `ago` ms old */
     const chat = (n: string, ago: number, text: string, status: number) => {
