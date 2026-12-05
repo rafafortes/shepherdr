@@ -5,11 +5,14 @@
 // two dialogs that write across levels in one save: "Make this the default" and "Replace a model…". chain-view.ts keeps the
 // words and the rules; ModelsPage.tsx writes.
 
+import { patternWords } from '@shared/harness.ts'
+import { BLOCKED, blockIn, capFor, levelText, type MaxEntry, parseMaxAtOnce } from '@shared/model-caps.ts'
 import { levelChainOf } from '@shared/priority-keys.ts'
 import type { ChainDefaultPlan, ChainDefaultResult, ChainRole, MatrixChain, MatrixRow, MatrixSlot, ModelReplaceResult, ModelsMatrix, UnblockInfo } from '@shared/types.ts'
 import clsx from 'clsx'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { askWaitingMany } from './apply-waiting.tsx'
+import { CapEditor, type CapsText } from './CapCell.tsx'
 import { Pop } from './cell-pop.tsx'
 import { aboveOf, controlsOf, foldWords, followsNormal, isOn, listedSlots, markWords, ownsChain, pickable, quotaMarkTitle, sourceOf, type Target, withValues, writesOf } from './chain-view.ts'
 import { press } from './drag.ts'
@@ -26,6 +29,62 @@ const SHORT = ['Agent', 'Model', 'Effort']
 /** a part of a step: strong where its level sets it, faint where it reads it from above */
 function Part({ on, children }: { on: boolean; children: ReactNode }) {
   return <span className={on ? 'font-medium text-fg' : 'text-fg3'}>{children}</span>
+}
+
+/** the label of the cap column and of the phone's cap row, as Limits & usage names the setting */
+const CAP_LABEL = 'Max at once'
+
+/** the entries one level's text holds, none when it cannot be read (the server refused it, so none of it is kept) */
+const entriesOf = (text: string): MaxEntry[] => {
+  const p = parseMaxAtOnce(text)
+  return p.ok ? p.entries : []
+}
+
+/** one entry's cap at a row, in words. The levels that bind the row: Everywhere's own entries on its row, this machine's
+ *  (Everywhere's while it sets none) on the machine's row, and a space's own stacked on them on its spaces — read most
+ *  specific first for the value shown; the block reads the machine's first, as models-matrix says on the step's mark. The
+ *  entries hold lowercase patterns, as parseMaxAtOnce writes them */
+function capView(caps: CapsText, row: MatrixRow, pattern: string): { words: string; title: string; key: string; blocked: boolean; empty?: true } {
+  const k = pattern.toLowerCase()
+  const machine = entriesOf(levelText('machine', { all: caps.all, machine: caps.machine, space: '' }))
+  const own = row.kind === 'space' ? entriesOf(caps.spaces.find((s) => s.place === row.id)?.text ?? '') : []
+  const at = (scope: 'machine' | 'space') => (scope === 'space' ? (caps.spaces.find((s) => s.place === row.id)?.name ?? 'this space') : caps.machine.trim() ? 'this machine' : 'Everywhere')
+  // blocked: the words only — SHE-215's inline Unblock beside its name stays that model's one way out of the 0, never two
+  // competing ones, so the cap cell here is not a control while a 0 binds it
+  const block = blockIn(machine, own, k)
+  if (block) return { key: k, blocked: true, words: BLOCKED, title: `Blocked: ${patternWords(block.entry.pattern)}=0, set ${at(block.scope)}.` }
+  const byOwn = capFor(own, k)
+  const found = byOwn ?? capFor(machine, k)
+  if (!found) return { key: k, blocked: false, words: 'no cap', title: 'No cap for this model yet. Click to set one.', empty: true }
+  const holder = patternWords(found.pattern)
+  const where = at(byOwn ? 'space' : 'machine')
+  // its own key: the number; a broader entry holding it: said in words, so the value's source shows (`2 · pi · spark`)
+  return found.pattern === k
+    ? { key: k, blocked: false, words: `${found.max}`, title: `Its cap: ${holder}=${found.max}, set ${where}. Click to change.` }
+    : { key: k, blocked: false, words: `${found.max} · ${holder}`, title: `Held by ${holder}=${found.max}, set ${where}. Click to set its own.` }
+}
+
+/** one entry's cap cell: the blocked words as text (the row's Unblock is its control), else the value's words as a button
+ *  that opens this entry's CapEditor — which the row draws under it, because a popover would be painted under the editor
+ *  the cell already has open */
+function CapButton({ view, label, open, onToggle }: { view: ReturnType<typeof capView>; label: string; open: boolean; onToggle: () => void }) {
+  return view.blocked ? (
+    <span data-cap={view.key} data-blocked className="block max-w-full truncate rounded-row px-1.5 py-0.5 text-left tabular-nums font-medium text-need-fg" title={view.title}>
+      {view.words}
+    </span>
+  ) : (
+    <button
+      type="button"
+      data-cap={view.key}
+      aria-expanded={open}
+      aria-label={`Max at once for ${label}: ${view.words}`}
+      title={view.title}
+      onClick={onToggle}
+      className={`press-dim block max-w-full truncate rounded-row px-1.5 py-0.5 text-left tabular-nums hover:bg-hover aria-expanded:bg-sel${view.empty ? ' text-fg3' : ''}`}
+    >
+      {view.words}
+    </button>
+  )
 }
 
 /** a chain's steps as an ordered list: a faint number (1 is the primary) hangs in the margin, so a step that wraps is told
@@ -184,6 +243,7 @@ export function ChainEditor({
   error,
   api,
   unblock,
+  onCapsChanged,
 }: {
   m: ModelsMatrix
   row: MatrixRow
@@ -195,8 +255,12 @@ export function ChainEditor({
   api: ChainApi
   /** a blocked entry's Unblock, which the editor's own line shows too (the control there is the mark itself) */
   unblock?: (info: UnblockInfo) => ReactNode
+  /** a cap changed in an entry's editor: the page reads its view again, so the value shown goes at once */
+  onCapsChanged?: () => void
 }) {
   const [menu, setMenu] = useState<number | null>(null)
+  // the entry whose cap editor is open (one at a time), keyed by its id: `null` or an entry's id closes it
+  const [capOpen, setCapOpen] = useState<string | null>(null)
   const listed = listedSlots(m, row, role)
   const entries = order && order.length === listed.length ? order.map((n) => listed.find((x) => x.n === n) ?? listed[0]) : listed
   const busy = entries !== listed
@@ -212,7 +276,8 @@ export function ChainEditor({
     if (focus) document.querySelector(`[data-chain="${CSS.escape(`${row.id}|${focus}`)}"]`)?.scrollIntoView({ block: 'nearest' })
   }, [focus, row.id])
   return (
-    <div className={clsx('flex flex-col gap-2', phone ? 'pt-1 pb-3' : 'w-[26rem] max-w-[calc(100vw-3rem)] p-1.5')}>
+    // widened so Agent, Model, Effort and Max at once all fit (SHE-217): a phone still gets the sheet's full width
+    <div className={clsx('flex flex-col gap-2', phone ? 'pt-1 pb-3' : 'w-[32rem] max-w-[calc(100vw-3rem)] p-1.5')}>
       <Small className="text-pretty font-medium">{title}</Small>
       <ul aria-label={`${title} chain`} aria-busy={busy} className="flex flex-col gap-1">
         {entries.map((entry, p) => {
@@ -225,6 +290,12 @@ export function ChainEditor({
             .map((c, i) => ({ ...c, label: `${name} ${SHORT[i].toLowerCase()}` }))
           const off = !isOn(row, entry.cli)
           const step = row.chains[role]?.steps.find((s) => s.slot === entry.id)
+          // the model this entry runs (its cap key), or none: no step (off, or a priority that follows Normal), and no
+          // picked model either — the server names it `…/unknown` until one is set, or when its CLI offers no list at all
+          const capKey = step && !step.key.endsWith('/unknown') ? step.key : undefined
+          const capW = capKey ? capView(m.caps, row, capKey) : undefined
+          // the space this row's entries write at (undefined off a space row: the editor opens at this machine)
+          const spaceKey = row.kind === 'space' ? m.caps.spaces.find((s) => s.place === row.id)?.key : undefined
           const label = `${row.name} · ${listed[0].title} · ${name}`
           const shift = (to: number) => {
             const next = entries.map((x) => x.n)
@@ -334,17 +405,37 @@ export function ChainEditor({
                       </dd>
                     </div>
                   ))}
+                  {capW ? (
+                    <div className="flex min-h-11 items-center justify-between gap-3">
+                      <dt className="shrink-0 text-fg2">{CAP_LABEL}</dt>
+                      <dd className="flex max-w-[65%] min-w-0 justify-end">
+                        <CapButton view={capW} label={label} open={capOpen === entry.id} onToggle={() => setCapOpen(capOpen === entry.id ? null : entry.id)} />
+                      </dd>
+                    </div>
+                  ) : null}
                 </dl>
               ) : (
-                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,0.9fr)] gap-x-2">
+                <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_minmax(0,0.9fr)_auto] gap-x-2">
                   {rows.map((c, i) => (
                     <div key={c.key} className="flex min-w-0 flex-col items-start gap-0.5">
                       <span className="text-[0.75rem] text-fg3">{SHORT[i]}</span>
                       <Control row={c} phone={false} set={(v) => api.set(row, entry, c.key, v)} edit={() => undefined} />
                     </div>
                   ))}
+                  <div className="flex min-w-0 flex-col items-start gap-0.5">
+                    <span className="text-[0.75rem] text-fg3">{CAP_LABEL}</span>
+                    {capW ? <CapButton view={capW} label={label} open={capOpen === entry.id} onToggle={() => setCapOpen(capOpen === entry.id ? null : entry.id)} /> : null}
+                  </div>
                 </div>
               )}
+              {capW && !capW.blocked && capOpen === entry.id ? (
+                // the same editor Limits & usage opens (the same three choices, the same write), drawn here because a
+                // popover would be painted under this editor's own; its scope selector says where the value is set from
+                // a space row's editor opens at this space, as the Limits page's does: where its own value would be written
+                <div className="pt-1">
+                  <CapEditor name={capW.key} pattern={capW.key} caps={m.caps} phone={phone} space={spaceKey} onClose={() => setCapOpen(null)} onSaved={onCapsChanged} />
+                </div>
+              ) : null}
             </li>
           )
         })}

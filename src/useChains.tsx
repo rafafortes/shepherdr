@@ -7,11 +7,11 @@ import type { ChainOp, ChainRole, MatrixRow, MatrixSlot, MatrixStep, ModelsMatri
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { OnTop } from './anchored.tsx'
 import { askWaitingMany } from './apply-waiting.tsx'
+import { UnblockMark } from './CapCell.tsx'
 import { firstPickable, followsNormal, listedSlots, OFF, type Target, type Write, writesOf } from './chain-view.ts'
 import { act, useSnap } from './kernel.ts'
 import { SetForEverySpace, writeAt } from './ModelBulk.tsx'
 import { type ChainApi, ChainCell, ChainEditor, MakeDefault } from './ModelChains.tsx'
-import { UnblockMark } from './CapCell.tsx'
 
 /** a chain shown in its new order until the matrix read has caught up */
 type PendingOrder = { order: number[]; words: string[]; settled: boolean }
@@ -169,7 +169,24 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
         onReset={() => void writeChain(row, role, { op: 'reset' })}
         unblock={(info) => unblockOf(info)}
       >
-        <ChainEditor m={m} row={row} role={role} phone={phone} order={orders[id]?.order} focus={open?.focus} error={open?.error} api={api} unblock={(info) => unblockOf(info, true)} />
+        <ChainEditor
+          m={m}
+          row={row}
+          role={role}
+          phone={phone}
+          order={orders[id]?.order}
+          focus={open?.focus}
+          error={open?.error}
+          api={api}
+          unblock={(info) => unblockOf(info, true)}
+          // read the table again after a cap write, not reuse this one: the server's own snapshot follows the write, and
+          // a copy of the old matrix landing last would pin the number that just changed (useChains' move reload does the same)
+          onCapsChanged={() =>
+            void act({ type: 'models-matrix' })
+              .then((next) => setM(next as ModelsMatrix))
+              .catch(() => undefined)
+          }
+        />
       </ChainCell>
     )
   }

@@ -1,6 +1,7 @@
 // Settings → Models, the chains as one compact unit: ten backups in all four roles never widen the table or the phone, the
 // marks on a step that cannot start (not available, blocked, out until …), "Make this the default…" with its preview of who
-// follows and who keeps their own, and "Replace a model…" with its preview of every slot it changes.
+// follows and who keeps their own, "Replace a model…" with its preview of every slot it changes, and each entry's max-at-once
+// cap shown where the models actually apply to it and changed right there (SHE-217).
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { scopePatterns, setScope } from '../server/live/models.ts'
@@ -287,6 +288,135 @@ describe.skipIf(!browser)('Replace a model…', () => {
       await dlg.getByText('No slot sets a model of its own, so there is nothing to replace.').waitFor()
       await dlg.getByRole('button', { name: 'Cancel', exact: true }).click()
       await dlg.waitFor({ state: 'detached' })
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+})
+
+describe.skipIf(!browser)('Max at once, in the chain editor', () => {
+  const MACHINE = 'm:vm-str'
+  /** the cap text a level has, as the settings store holds it */
+  const capsAt = (level: 'all' | 'machine') => vm().pick('models.maxAtOnce', level).value
+  /** open a row's chain editor from its cell in the table */
+  async function openEditor(page: Page, cell: string) {
+    await page.locator(cell).click()
+    return page.getByRole('dialog', { name: 'Edit this chain' })
+  }
+
+  test('desktop: each entry shows the cap its model sits under, at every row; a press opens the editor Limits & usage has, and a save changes it where it is set', async () => {
+    await reset()
+    // Tasks on Claude's Opus wherever; Everywhere puts Opus at 7 and holds pi at 2 with a CLI-level entry (no model of its
+    // own); gtm's backup names a pi model that has none, so it shows what holds it, and this machine's row its own entry once set
+    vm().set('task.model', 'claude-opus-5-5', 'machine')
+    vm().set('models.maxAtOnce', 'claude/claude-opus-5-5=7, pi.spark=2', 'all')
+    vm().set('task.fallback', 'pi', { space: 'gtm' })
+    vm().set('backup.model', 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold', { space: 'gtm' })
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const settings = await openModels(page)
+      // Everywhere's row reads what binds it with no cap of this machine's own yet: Everywhere's value, said as set there
+      let editor = await openEditor(page, '[data-cell="all|task"]')
+      let cap = editor.locator('[data-chain="all|task.0"] [data-cap]')
+      await cap.waitFor()
+      expect(await cap.textContent()).toBe('7')
+      expect(await cap.getAttribute('aria-label')).toMatch(/Max at once for .*· Tasks · Primary: 7$/)
+      expect(await cap.getAttribute('title')).toContain('set Everywhere.')
+      // gtm's row: its backup on pi, held by a broader entry — the value's source shows beside it
+      await settings.getByRole('heading', { name: 'Models', exact: true }).first().click()
+      await editor.waitFor({ state: 'detached' })
+      editor = await openEditor(page, '[data-cell="p:vm-str:gtm|task"]')
+      cap = editor.locator('[data-chain="p:vm-str:gtm|task.1"] [data-cap]')
+      await cap.waitFor()
+      expect(await cap.textContent()).toBe('2 · pi · spark')
+      expect(await cap.getAttribute('title')).toContain('Held by pi · spark=2, set Everywhere.')
+      // this machine's row, once it has an entry of its own: its number, said as set here
+      vm().set('models.maxAtOnce', 'claude/claude-opus-5-5=3', 'machine')
+      await emit()
+      await settings.getByRole('heading', { name: 'Models', exact: true }).first().click()
+      await editor.waitFor({ state: 'detached' })
+      editor = await openEditor(page, `[data-cell="${MACHINE}|task"]`)
+      cap = editor.locator(`[data-chain="${MACHINE}|task.0"] [data-cap]`)
+      await cap.waitFor()
+      expect(await cap.textContent()).toBe('3')
+      // a press opens the same editor Limits & usage has, under the entry: its three choices, at the value in force here
+      await cap.click()
+      const pop = editor.getByRole('group', { name: 'Most claude/claude-opus-5-5 at once', exact: true })
+      await pop.waitFor()
+      expect(await pop.getByRole('radio', { name: 'This machine', exact: true }).isChecked()).toBe(true)
+      expect(await pop.getByRole('radio', { name: 'Limit', exact: true }).isChecked()).toBe(true)
+      // a save writes the same setting in the same place, and the entry shows it at once
+      const tb = pop.getByRole('textbox', { name: /^Limit, from 1 to/ })
+      await tb.fill('5')
+      const save = pop.getByRole('button', { name: 'Save', exact: true })
+      await save.click()
+      await pop.waitFor({ state: 'detached' })
+      expect(capsAt('machine')).toBe('claude/claude-opus-5-5=5')
+      expect(await cap.textContent()).toBe('5')
+      // Everywhere's own value is untouched by a save at this machine
+      expect(capsAt('all')).toBe('claude/claude-opus-5-5=7, pi.spark=2')
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
+  test('desktop: a model held at 0 says the words and keeps its one way out (the Unblock); an entry on a CLI that offers no model has no cap control', async () => {
+    await reset()
+    // this machine: Coordinators on Claude's Haiku, blocked by a 0 of its own
+    vm().set('coordinator.model', 'claude-haiku-5-5', 'machine')
+    vm().set('models.maxAtOnce', 'claude/claude-haiku-5-5=0', 'machine')
+    // gtm: a backup on Codex, which offers no model here — an entry with nothing to show a cap for
+    vm().set('task.fallback', 'Codex', { space: 'gtm' })
+    vm().set('codex.models', 'none', 'machine')
+    setScope('codex', scopePatterns('none'))
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const settings = await openModels(page)
+      // the blocked entry: the words only — a second way out beside SHE-215's Unblock would compete with it
+      let editor = await openEditor(page, `[data-cell="${MACHINE}|coordinator"]`)
+      const cap = editor.locator(`[data-chain="${MACHINE}|coordinator.0"] [data-cap]`)
+      await cap.waitFor()
+      expect(await cap.evaluate((el) => el.tagName)).toBe('SPAN')
+      expect(await cap.textContent()).toBe('blocked · 0 allowed')
+      expect(await cap.getAttribute('title')).toContain('claude/claude-haiku-5-5=0, set this machine.')
+      expect(await editor.locator(`[data-chain="${MACHINE}|coordinator.0"] button[data-cap]`).count()).toBe(0)
+      // the entry's one way out is still there: its own Unblock
+      await editor.locator(`[data-chain="${MACHINE}|coordinator.0"] [data-unblock]`).waitFor()
+      await settings.getByRole('heading', { name: 'Models', exact: true }).first().click()
+      await editor.waitFor({ state: 'detached' })
+      // gtm's backup on a CLI that offers no model: the column is there, the control is not
+      editor = await openEditor(page, '[data-cell="p:vm-str:gtm|task"]')
+      expect(await editor.locator('[data-chain="p:vm-str:gtm|task.1"] [data-cap]').count()).toBe(0)
+      expect(await editor.getByRole('button', { name: 'Backup 1 agent: Codex', exact: true }).count()).toBe(1)
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
+  test('the phone shows the value beside the entry and opens the same editor under it', async () => {
+    await reset()
+    vm().set('task.model', 'claude-opus-5-5', 'machine')
+    vm().set('models.maxAtOnce', 'claude/claude-opus-5-5=4', 'machine')
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await openModels(page, true)
+      // on a phone the editor opens under the cell, not in a dialog
+      await page.locator(`[data-cell="${MACHINE}|task"]`).click()
+      // the entry's line gains a row of its own, with the value on it
+      const cap = page.locator(`[data-chain="${MACHINE}|task.0"] dd [data-cap]`)
+      await cap.waitFor()
+      expect(await cap.textContent()).toBe('4')
+      expect(await cap.getAttribute('aria-label')).toMatch(/Max at once for vm-str · Tasks · Primary: 4$/)
+      // a press opens the same editor under the entry; nothing scrolls sideways
+      await cap.click()
+      await page.getByRole('group', { name: 'Most claude/claude-opus-5-5 at once', exact: true }).waitFor()
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
     } finally {
       await reset()
       await page.close()
