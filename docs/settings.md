@@ -947,6 +947,15 @@ when it is shown again.
   under it). Beside it: **running now** by role (tasks, coordinators, the advisor, reviewers), the tasks named after their
   count, each id a button that opens it (`3 tasks POL-313 POL-314 POL-315 · 1 coordinator`), **held**, **out now** (until
   when), and the **quota**, read only (the details are in Models). A local server is marked local.
+  **Blocked providers are listed last.** Every provider whose own cap is 0, or every model under it blocked (a CLI's 0
+  counts as blocking every model of the CLI), moves to a final part at the bottom of the section under a quiet heading,
+  `Blocked · 0 allowed`: each row there keeps its cap cell and its editor, and names its CLI (`pi · Anthropic API`) where no
+  harness heading sits above it. Inside a provider, the models that can run come first and the blocked ones follow;
+  beyond that, the order is the same as for every other row (in use, then idle; the usual CLI order). A cap change moves a
+  row to its part as soon as the page reads it, but never while an editor, a menu or a bulk dialog is open: the order is
+  held while you work, and moves when the last one closes. A CLI whose every provider is blocked shows only in that part;
+  its line of models the lists leave out stays with its CLI's part above, not inside the blocked part, drawn under the
+  CLI's heading.
 - **Bulk.** A column's ⋯ → **Set for every space…**: for Max tasks and Merge train, each space's own value, or **Everywhere,
   and reset the spaces** (each space and this machine lose their own, so every space reads Everywhere's); for a provider's or
   model's column, the same number as each space's sub-limit, the other entries kept. A provider's ⋯ → **Clear every space's

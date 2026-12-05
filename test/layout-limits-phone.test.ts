@@ -2,7 +2,8 @@
 // queue order, in a real browser (layout.ts). What waits is the Queue tab's (layout-queue.test.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
-import { at, layout, settled } from './layout.ts'
+import { setScope } from '../server/live/models.ts'
+import { at, layout, settled, until } from './layout.ts'
 import { piOffers } from './pi-offers.ts'
 
 // pi lists nvidia and amd-tokenlab, which nothing in the demo uses: they are the providers under Other providers
@@ -10,6 +11,11 @@ const restorePi = piOffers()
 afterAll(restorePi)
 const { browser, world, url } = await layout()
 
+/** the browser, where there is one (the tests below are skipped without it) */
+const chrome = () => {
+  if (!browser) throw new Error('no browser')
+  return browser
+}
 /** the file's tests share one world and one browser: each starts from the demo's own limits, with no column of this browser's */
 async function fresh(page: Page) {
   const set = (key: string, value: string | null, place: string) => world.act({ type: 'setting', key, value, place } as never)
@@ -51,6 +57,58 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a phone', (
       // the providers nothing uses yet, open under Other providers: a card each
       await page.getByRole('region', { name: 'NVIDIA API' }).waitFor()
     } finally {
+      await page.close()
+    }
+  })
+  test('a blocked provider moves to a final part at the bottom: the unblocked provider of a later CLI shows above it', async () => {
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await openLimits(page, true)
+      await set('claude.madeup-beta=0, pi.madeup-alpha=2')
+      const unblocked = page.getByRole('heading', { name: 'Madeup Alpha', exact: true })
+      await until(
+        async () => await unblocked.count(),
+        (n) => n === 1,
+      )
+      const heading = page.getByRole('heading', { name: 'Blocked · 0 allowed' })
+      await until(
+        async () => await heading.count(),
+        (n) => n === 1,
+      )
+      const blocked = page.getByRole('heading', { name: 'Claude Code · Madeup Beta' })
+      await blocked.waitFor()
+      // the unblocked provider of the later CLI is above the final part, and the blocked one is under its heading
+      expect(await follows(unblocked, heading)).toBe(true)
+      expect(await follows(heading, blocked)).toBe(true)
+    } finally {
+      await set(null)
+      await page.close()
+    }
+  })
+  test('a CLI whose providers are all blocked, with models behind its line, draws its line under the CLI’s heading, not in the blocked part', async () => {
+    // Claude Code's list keeps Sonnet only: Opus and Haiku are left out of it (behind its line)
+    setScope('claude', ['claude-sonnet-*'])
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await openLimits(page, true)
+      await set('claude=0')
+      const heading = page.getByRole('heading', { name: 'Claude Code' }).first()
+      await heading.waitFor()
+      const line = page.getByRole('button', { name: /not on the available list/ })
+      await until(
+        async () => await line.count(),
+        (n) => n === 1,
+      )
+      // the CLI's line stays with its CLI's part, under the heading, above the blocked part
+      expect(await follows(heading, line)).toBe(true)
+      const blockedHeading = page.getByRole('heading', { name: 'Blocked · 0 allowed' })
+      await blockedHeading.waitFor()
+      expect(await follows(line, blockedHeading)).toBe(true)
+    } finally {
+      setScope('claude', undefined)
+      await set(null)
       await page.close()
     }
   })
