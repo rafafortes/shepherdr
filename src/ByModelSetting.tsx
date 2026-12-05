@@ -41,6 +41,7 @@ function PathValue({ value, busy, phone, label, onSave }: { value: string; busy:
         disabled={busy}
         aria-pressed={value === ''}
         onClick={() => onSave('')}
+        title="No host rules file for this model (overrides the plain setting)"
         className={clsx(
           'press-dim shrink-0 rounded-row px-2 py-1 text-[0.75rem]',
           value === '' ? 'font-medium text-accent shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'text-fg2 shadow-[inset_0_0_0_1px_var(--line)]',
@@ -48,6 +49,7 @@ function PathValue({ value, busy, phone, label, onSave }: { value: string; busy:
       >
         No file
       </button>
+      {value === '' ? <span className="shrink-0 text-[0.6875rem] text-fg3">overrides plain setting</span> : null}
     </div>
   )
 }
@@ -57,24 +59,33 @@ function parse(kind: Kind, text: string) {
   return kind === 'context' ? parseContextFilesByModel(text) : parseHostRulesByModel(text)
 }
 
-export function ByModelSetting({ row, phone, onSave }: { row: SettingRow; phone: boolean; onSave: (value: string | null) => void }) {
+export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingRow; phone: boolean; onSave: (value: string | null) => void | Promise<void>; onMatrix?: () => Promise<unknown> }) {
   const kind = kindOf(row.key)
   const parsed = parse(kind, row.value)
   const entries: ByModel<string>[] = parsed.ok ? (parsed.entries as ByModel<string>[]) : []
-  const entriesRef = useRef(entries)
-  entriesRef.current = entries
   const rowRef = useRef(row)
   rowRef.current = row
+  // base list for edits: synced from the saved value, and advanced optimistically so rapid edits don't race
+  const base = useRef(entries)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resync only when the saved value changes; entries is derived from row.value
+  useEffect(() => {
+    base.current = entries
+  }, [row.value])
   const [keepable, setKeepable] = useState<{ pattern: string; words: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   // raw edit for an unreadable value
   const [raw, setRaw] = useState(row.value)
   const [level, setLevelPick] = useState<ContextFiles>('project')
+  // serialize saves so two quick edits both land (each builds on the last saved list)
+  const q = useRef(Promise.resolve())
 
+  const onMatrixRef = useRef(onMatrix)
+  onMatrixRef.current = onMatrix
   useEffect(() => {
     let on = true
-    void act({ type: 'models-matrix', priority: true })
+    const load = onMatrixRef.current ?? (() => act({ type: 'models-matrix', priority: true }))
+    void load()
       .then((m) => {
         if (on) setKeepable((m as ModelsMatrix)?.keepable ?? [])
       })
@@ -94,24 +105,23 @@ export function ByModelSetting({ row, phone, onSave }: { row: SettingRow; phone:
   const field = 'min-w-0 rounded-row bg-bg px-2.5 py-1.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
 
   const save = (next: ByModel<string>[]) => {
-    setBusy(true)
     setError('')
-    try {
-      onSave(formatByModel(next) || 'off')
-    } finally {
-      // the real save is async up the tree; busy clears on the next render with the new row value
-      setBusy(false)
-    }
+    q.current = q.current.then(async () => {
+      setBusy(true)
+      try {
+        await onSave(formatByModel(next) || 'off')
+      } finally {
+        setBusy(false)
+      }
+    })
+    return q.current
   }
 
-  const current = () => {
-    const p = parse(kind, rowRef.current.value)
-    return p.ok ? (p.entries as ByModel<string>[]) : entriesRef.current
-  }
+  const current = () => base.current
   const add = (pattern: string) => {
     const list = current()
     if (!pattern || list.some((e) => e.pattern === pattern)) return
-    save([...list, { pattern, value: kind === 'context' ? level : '' }])
+    return save([...list, { pattern, value: kind === 'context' ? level : '' }])
   }
 
   const setLevel = (pattern: string, value: string) => save(current().map((e) => (e.pattern === pattern ? { ...e, value } : e)))
@@ -131,7 +141,7 @@ export function ByModelSetting({ row, phone, onSave }: { row: SettingRow; phone:
             onClick={() => {
               const p = parse(kind, raw)
               if (!p.ok) return setError(p.error)
-              onSave(formatByModel(p.entries as ByModel<string>[]) || 'off')
+              void save(p.entries as ByModel<string>[])
             }}
           >
             Save
@@ -184,6 +194,7 @@ export function ByModelSetting({ row, phone, onSave }: { row: SettingRow; phone:
       ) : (
         <Small>{kind === 'context' ? 'No model-specific instruction level: each model uses Instruction files.' : 'No model-specific host rules file: each model uses Host rules file.'}</Small>
       )}
+      {kind === 'rules' ? <Small>No file means no host rules file for that model, even when Host rules file is set.</Small> : null}
       <div className={clsx('flex flex-wrap items-center gap-2', phone && 'flex-col items-stretch')}>
         {kind === 'context' ? (
           <select aria-label="Level for new entry" value={level} disabled={busy} onChange={(e) => setLevelPick(e.target.value as ContextFiles)} className={clsx(field, phone && 'w-full')}>

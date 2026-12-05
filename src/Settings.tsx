@@ -317,7 +317,7 @@ function PageBody({
             {under(row)}
           </dt>
           <dd>
-            <ByModelSetting row={row} phone={phone} onSave={(v) => set(row.key, v === null ? null : follows(row, v))} />
+            <ByModelSetting row={row} phone={phone} onSave={(v) => set(row.key, v === null ? null : follows(row, v))} onMatrix={() => act({ type: 'models-matrix', priority: true })} />
           </dd>
         </div>
       )
