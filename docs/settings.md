@@ -225,7 +225,9 @@
   or one space). The machine's total is the value at this machine or Everywhere: it counts every space's runs together.
   A space's value is its **sub-limit**: its own runs only, inside the machine's total, and it never replaces the total
   (a space with no value of its own reads the machine's, the same entries). `pi.spark=4` at the machine and `pi.spark=2` for
-  `lyvora-app` means the Spark takes at most four in all, and lyvora-app at most two of them. Off for a space is no
+  `lyvora-app` means the Spark takes at most four in all, and lyvora-app at most two of them. Both apply to every run at
+  that space, so the lower binds what runs: the chain editor shows the lower of the two beside each entry a model holds,
+  and says the other's number in its tip ("pi · spark=4 at Everywhere also applies."). Off for a space is no
   sub-limit of its own; the total still holds for it. Its text is checked when
   it is set: a pattern is a provider or a model key in lowercase, a number from 0 to 200 is needed, a pattern may not
   repeat, and at most 200 entries (a refusal says which). Values are kept as written, lowercased.

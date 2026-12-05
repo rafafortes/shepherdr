@@ -54,14 +54,24 @@ function capView(caps: CapsText, row: MatrixRow, pattern: string): { words: stri
   const block = blockIn(machine, own, k)
   if (block) return { key: k, blocked: true, words: BLOCKED, title: `Blocked: ${patternWords(block.entry.pattern)}=0, set ${at(block.scope)}.` }
   const byOwn = capFor(own, k)
-  const found = byOwn ?? capFor(machine, k)
+  const wider = capFor(machine, k)
+  let found = byOwn ?? wider
+  // the editor opens on the entry that binds (the Limits page's CapEditor does the same), not always on the model key: a
+  // provider-level entry (`pi.spark=2`) caps every model under it, and changing it there edits where that cap is set, never
+  // a model key nothing else holds. With no entry yet the model key itself is the pattern to write.
   if (!found) return { key: k, blocked: false, words: 'no cap', title: 'No cap for this model yet. Click to set one.', empty: true }
+  // a space's own entry sits under the machine's total and both apply to every run there: what binds is the lower of the
+  // two, so that is the value shown; the other is said in the title when they differ, never left to be found by guessing
+  if (byOwn && wider && wider.max < byOwn.max) found = wider
   const holder = patternWords(found.pattern)
-  const where = at(byOwn ? 'space' : 'machine')
+  const where = at(!byOwn || found !== byOwn ? 'machine' : 'space')
+  // the other level's entry, when it also holds this model at another number: "This machine's total (4) also applies."
+  const other = found === byOwn ? wider : byOwn
+  const also = other && other.max !== found.max ? ` ${patternWords(other.pattern)}=${other.max} at ${at(found === byOwn ? 'machine' : 'space')} also applies.` : ''
   // its own key: the number; a broader entry holding it: said in words, so the value's source shows (`2 · pi · spark`)
   return found.pattern === k
-    ? { key: k, blocked: false, words: `${found.max}`, title: `Its cap: ${holder}=${found.max}, set ${where}. Click to change.` }
-    : { key: k, blocked: false, words: `${found.max} · ${holder}`, title: `Held by ${holder}=${found.max}, set ${where}. Click to set its own.` }
+    ? { key: found.pattern, blocked: false, words: `${found.max}`, title: `Its cap: ${holder}=${found.max}, set ${where}.${also} Click to change.` }
+    : { key: found.pattern, blocked: false, words: `${found.max} · ${holder}`, title: `Held by ${holder}=${found.max}, set ${where}.${also} Click to set its own.` }
 }
 
 /** one entry's cap cell: the blocked words as text (the row's Unblock is its control), else the value's words as a button

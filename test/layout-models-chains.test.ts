@@ -3,7 +3,7 @@
 // follows and who keeps their own, "Replace a model…" with its preview of every slot it changes, and each entry's max-at-once
 // cap shown where the models actually apply to it and changed right there (SHE-217).
 import { describe, expect, test } from 'bun:test'
-import type { Page } from 'playwright-core'
+import type { Locator, Page } from 'playwright-core'
 import { scopePatterns, setScope } from '../server/live/models.ts'
 import { rolePairs } from '../server/live/settings.ts'
 import { layout, settled } from './layout.ts'
@@ -31,6 +31,10 @@ async function reset() {
   store.set('task.agent', 'Codex', { space: 'gtm' })
   store.set('space.maxTasks', '2', { space: 'gtm' })
   for (const key of ['claude.models', 'codex.models', 'models.maxAtOnce']) store.set(key, null, 'machine')
+  // caps go back to everywhere they are unset, Everywhere included: a test that seeds one there must not leave it for the
+  // next (a broad entry at Everywhere reads on every row below it)
+  const capLevels: ('all' | 'machine' | { space: string })[] = ['all', 'machine', { space: 'gtm' }, { space: 'herdr-projects' }]
+  for (const level of capLevels) store.set('models.maxAtOnce', null, level)
   setScope('claude', undefined)
   setScope('codex', undefined)
   await emit()
@@ -304,6 +308,16 @@ describe.skipIf(!browser)('Max at once, in the chain editor', () => {
     await page.locator(cell).click()
     return page.getByRole('dialog', { name: 'Edit this chain' })
   }
+  /** wait for a cap cell to read those words: after a save the table may be written and read again by more than one
+   *  request, and what is asserted is the content, not how long it took */
+  async function showsCap(locator: Locator, words: string, tries = 300) {
+    for (let i = 0; i < tries; i++) {
+      const text = await locator.textContent().catch(() => null)
+      if (text === words) return
+      await new Promise((r) => setTimeout(r, 100))
+    }
+    throw new Error(`the entry never showed ${JSON.stringify(words)}, it still shows ${JSON.stringify(await locator.textContent())}`)
+  }
 
   test('desktop: each entry shows the cap its model sits under, at every row; a press opens the editor Limits & usage has, and a save changes it where it is set', async () => {
     await reset()
@@ -354,7 +368,7 @@ describe.skipIf(!browser)('Max at once, in the chain editor', () => {
       await save.click()
       await pop.waitFor({ state: 'detached' })
       expect(capsAt('machine')).toBe('claude/claude-opus-5-5=5')
-      expect(await cap.textContent()).toBe('5')
+      await showsCap(cap, '5', 60)
       // Everywhere's own value is untouched by a save at this machine
       expect(capsAt('all')).toBe('claude/claude-opus-5-5=7, pi.spark=2')
     } finally {
@@ -398,6 +412,84 @@ describe.skipIf(!browser)('Max at once, in the chain editor', () => {
     }
   })
 
+  test('desktop: a space row opens its cap editor at that space, and a save writes there', async () => {
+    await reset()
+    // gtm's backup on pi's spark models, the space holding that model itself at 1; nowhere else sets a cap, so the save
+    // below is fitted down to nothing: its number is written as it is typed
+    vm().set('task.fallback', 'pi', { space: 'gtm' })
+    vm().set('backup.model', 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold', { space: 'gtm' })
+    vm().set('models.maxAtOnce', 'pi.spark/qwen3.8-flash-next-mlx4-mtp-tensorfold=1', { space: 'gtm' })
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openModels(page)
+      const editor = await openEditor(page, '[data-cell="p:vm-str:gtm|task"]')
+      const cap = editor.locator('[data-chain="p:vm-str:gtm|task.1"] [data-cap]')
+      await cap.waitFor()
+      expect(await cap.textContent()).toBe('1')
+      // a press opens the editor at this space's own entry: "This space" is picked, at the number it holds
+      await cap.click()
+      // the editor's own group carries this name exactly; the choices below it carry one of their own, so the match is on
+      // the root and its words alone
+      const pop = editor.getByRole('group', { name: `Most pi.spark/qwen3.8-flash-next-mlx4-mtp-tensorfold at once`, exact: true })
+      await pop.waitFor()
+      // this radio's label holds a select of the spaces beside its words, so the match is on what it starts with
+      expect(await pop.getByRole('radio', { name: 'This space' }).isChecked()).toBe(true)
+      // a save writes the same setting in the same place — gtm's own entry, not this machine's
+      const tb = pop.getByRole('textbox', { name: /^Limit, from 1 to/ })
+      await tb.fill('4')
+      await pop.getByRole('button', { name: 'Save', exact: true }).click()
+      await pop.waitFor({ state: 'detached' })
+      expect(vm().pick('models.maxAtOnce', { space: 'gtm' }).value).toBe('pi.spark/qwen3.8-flash-next-mlx4-mtp-tensorfold=4')
+      // and the table shows it, read again after the write (a fetch of its own can land after the save's own refetch)
+      await showsCap(cap, '4', 60)
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
+  test('desktop: a space row whose own entry sits above the machine total shows the lower of the two, and says the other', async () => {
+    await reset()
+    // Everywhere holds pi's spark at 4; gtm's own backup holds it at 2. Both apply to every run there, so what binds gtm
+    // is its lower one — and the table says which, rather than leaving the other to be found by guessing
+    vm().set('task.fallback', 'pi', { space: 'gtm' })
+    vm().set('backup.model', 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold', { space: 'gtm' })
+    vm().set('models.maxAtOnce', 'pi.spark=2', { space: 'gtm' })
+    vm().set('models.maxAtOnce', 'pi.spark=4', 'all')
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openModels(page)
+      const editor = await openEditor(page, '[data-cell="p:vm-str:gtm|task"]')
+      const cap = editor.locator('[data-chain="p:vm-str:gtm|task.1"] [data-cap]')
+      await cap.waitFor()
+      // the entry that binds is pi's provider-level one, so the words say who holds it
+      expect(await cap.textContent()).toBe('2 · pi · spark')
+      expect(await cap.getAttribute('title')).toContain('Held by pi · spark=2, set gtm.')
+      expect(await cap.getAttribute('title')).toContain('pi · spark=4 at Everywhere also applies.')
+      // the editor opens at the space's own entry; changing it writes gtm's entry and leaves Everywhere alone
+      await cap.click()
+      const pop = editor.getByRole('group', { name: /^Most pi\.spark/ })
+      await pop
+        .first()
+        .waitFor({ timeout: 3000 })
+        .catch(() => {})
+      // this radio's label holds a select of the spaces beside its words, so the match is on what it starts with
+      expect(await pop.getByRole('radio', { name: 'This space' }).isChecked()).toBe(true)
+      const tb = pop.getByRole('textbox', { name: /^Limit, from 1 to/ })
+      await tb.fill('1')
+      await pop.getByRole('button', { name: 'Save', exact: true }).click()
+      // what a save leaves behind is the row's own words, not the editor being gone: the matrix reads again after one
+      await showsCap(cap, '1 · pi · spark', 60)
+      expect(vm().pick('models.maxAtOnce', { space: 'gtm' }).value).toBe('pi.spark=1')
+      expect(capsAt('all')).toBe('pi.spark=4')
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
   test('the phone shows the value beside the entry and opens the same editor under it', async () => {
     await reset()
     vm().set('task.model', 'claude-opus-5-5', 'machine')
@@ -415,8 +507,15 @@ describe.skipIf(!browser)('Max at once, in the chain editor', () => {
       expect(await cap.getAttribute('aria-label')).toMatch(/Max at once for vm-str · Tasks · Primary: 4$/)
       // a press opens the same editor under the entry; nothing scrolls sideways
       await cap.click()
-      await page.getByRole('group', { name: 'Most claude/claude-opus-5-5 at once', exact: true }).waitFor()
+      const pop = page.getByRole('group', { name: 'Most claude/claude-opus-5-5 at once', exact: true })
+      await pop.waitFor()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+      // a save writes the same setting where it is shown from, and the row shows it through
+      const tb = pop.getByRole('textbox', { name: /^Limit, from 1 to/ })
+      await tb.fill('6')
+      await pop.getByRole('button', { name: 'Save', exact: true }).click()
+      expect(capsAt('machine')).toBe('claude/claude-opus-5-5=6')
+      await showsCap(cap, '6', 60)
     } finally {
       await reset()
       await page.close()
