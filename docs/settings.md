@@ -708,12 +708,15 @@ aliases) follow `claude.models`. `all` and `none` are written on their own: `non
   read and asked again at once when the setting changes. The request is public: no key, no cookie, and nothing of this
   machine or its user in it (only the `accept` and `user-agent` headers). Only text models that take tools are kept; routers
   (`auto`, `free`…) and aliases (`~provider/…`) are left out. Each is named `openrouter/<id>` with its price per million
-  tokens, and a model priced at 0 is free whatever its id says, so `:free` is not needed. When the request fails or holds no
-  model, the list saved last is used while it is under 24 hours old (`openrouter-models.json` in Shepherdr's home), and none
-  after that. A model it adds starts by its id (pi says it uses a custom model id). Where pi's `enabledModels` is set and does
-  not name it, the model is kept in `others`: usable by id, not in the menus. Without `enabledModels`, pi's whole list is in
-  the menus, these models too. OpenCode's list, and pi's Command Code models, need none of this: each comes from its
-  provider's own list.
+  tokens, and a model priced at 0 is free whatever its id says, so `:free` is not needed. With `on`, a model of pi's own list
+  that the published list does not hold as a text model taking tools is marked as taking none, so the policy never offers it
+  (pi still runs it by id). OpenRouter's routers and aliases have no price of their own (a router picks whatever model it runs,
+  which may be paid), so Shepherdr gives them none, with the setting on or off, though pi's own catalog says 0 for them. When
+  the request fails or holds no model, the list saved last is used while it is under 24 hours old (`openrouter-models.json` in
+  Shepherdr's home), and none after that. A model it adds starts by its id (pi says it uses a custom model id). Where pi's
+  `enabledModels` is set and does not name it, the model is kept in `others`: usable by id, not in the menus. Without
+  `enabledModels`, pi's whole list is in the menus, these models too. OpenCode's list, and pi's Command Code models, need none of
+  this: each comes from its provider's own list.
 - **The CLI's own older models** (the ones Claude Code and Codex keep outside their menus, offered once one is in use)
   are not part of the list: it picks among the models the CLI offers, and the older ones behave as before. Codex's
   built-in fallback table (used until `codex debug models` answers) is scoped too.
@@ -782,6 +785,8 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 
 - the model catalog (above): whether its CLI still lists it, when it was first seen, whether it is free, and its tier from
   `models.tiers`;
+- whether it takes tools, where its list says so (pi's OpenRouter models, with `pi.openrouterList` on): a model marked as taking
+  none is never admitted and is in no group, so an applied group takes it out of the chain;
 - its cap in `models.maxAtOnce`, and its CLI's list (`<cli>.models`);
 - the evidence of the tasks finished in the last 14 days. A task is credited to the model that did most of its work, not to the
   model it started on: a task that started on a full primary and was finished by its backup counts for the backup. A takeover
@@ -819,8 +824,8 @@ merge rate and the more tasks, and the unproven ones newest first. It fills the 
 resort: when every free model is out of allowance the tasks wait, and the group says so. **Balanced** reserves a position for each
 local and mid-tier model that is enabled (the chain runs it, or its cap in `models.maxAtOnce` is above 0) and not failing; the free
 models fill the positions left, and the chain is then sorted by `models.policy.order`. A model that is failing (its tasks were taken
-off for a fault of its own, at the demote rule's bound), unlisted or blocked is in neither group. Balanced names an untiered model
-it leaves out: give it a tier in `models.tiers` to place it. A top-tier model is in no group. An unproven model with no cap of its
+off for a fault of its own, at the demote rule's bound), unlisted, blocked or marked as taking no tools is in neither group. Balanced
+names an untiered model it leaves out: give it a tier in `models.tiers` to place it. A top-tier model is in no group. An unproven model with no cap of its
 own gets the trial cap of 1 in a group, as in a proposal; a local or mid-tier model never gets a cap from a group, since its room is
 the operator's to set. A group that is the chain now is said so, and there is nothing to apply.
 A group is not dismissed, and the chat is not told of it as news: it is on the screen and in `shepherdr models plan`. Apply one with

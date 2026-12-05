@@ -534,6 +534,43 @@ describe("the price facts of pi's models, from its own catalog", () => {
     expect(piMeta(dir)).toEqual({})
   })
 
+  test('a price comes from a chat entry only: an image entry of the same id neither overrides nor supplies it, and a router or alias under openrouter has none', () => {
+    const dir = tmp('pi-meta-types')
+    writeFileSync(
+      join(dir, 'models-store.json'),
+      JSON.stringify({
+        openrouter: {
+          models: [
+            { id: 'openrouter/auto', type: 'chat', cost: { input: 0, output: 0 }, contextWindow: 2000000 },
+            { id: 'openrouter/auto', type: 'image', cost: { input: 0, output: 0 } },
+            { id: 'openrouter/free', type: 'chat', cost: { input: 0, output: 0 }, contextWindow: 200000 },
+            { id: '~x/y-latest', type: 'chat', cost: { input: 0, output: 0 }, contextWindow: 1000 },
+            { id: 'acme/model', type: 'chat', cost: { input: 1, output: 2 } },
+            { id: 'acme/model', type: 'image', cost: { input: 9, output: 9 } },
+            { id: 'acme/image-first', type: 'image', cost: { input: 5, output: 5 } },
+            { id: 'acme/image-first', type: 'chat', cost: { input: 3, output: 4 } },
+            { id: 'acme/picture', type: 'image', cost: { input: 7, output: 7 }, contextWindow: 4096 },
+            { id: 'acme/typeless', cost: { input: 2, output: 2 } },
+          ],
+        },
+        opencode: {
+          models: [{ id: '~x/y', type: 'chat', cost: { input: 0, output: 0 } }],
+        },
+      }),
+    )
+    expect(piMeta(dir)).toEqual({
+      'openrouter/openrouter/auto': { context: 2000000 },
+      'openrouter/openrouter/free': { context: 200000 },
+      'openrouter/~x/y-latest': { context: 1000 },
+      'openrouter/acme/model': { cost: { input: 1, output: 2 } },
+      'openrouter/acme/image-first': { cost: { input: 3, output: 4 } },
+      'openrouter/acme/picture': { context: 4096 },
+      'openrouter/acme/typeless': { cost: { input: 2, output: 2 } },
+      // another provider's entry is no router: its price stays
+      'opencode/~x/y': { cost: { input: 0, output: 0 } },
+    })
+  })
+
   test('withMeta puts what the catalog says on the models it names; the others keep none, and the list it was given is not changed', () => {
     const c: CliModels = {
       models: [
@@ -727,13 +764,39 @@ describe("pi's list with the models OpenRouter publishes", () => {
     const before = JSON.stringify([pi, published])
     const out = withPublished(pi, published)
     expect(out.models.map((m) => m.id)).toEqual(['openrouter/acme/free', 'openrouter/acme/priced', 'openrouter/acme/bare', 'openrouter/stealth/tinsel-alpha'])
-    // pi's own price stays as it is, and a model it names is the same object
-    expect(out.models[0]).toBe(pi.models[0])
-    expect(out.models[1]?.meta).toEqual({ cost: { input: 2, output: 4 }, context: 100 })
-    expect(out.models[2]?.meta).toEqual({ cost: { input: 1, output: 1 } })
+    // pi's own price stays as it is; each model the published list holds takes tools
+    expect(out.models[0]?.meta).toEqual({ cost: { input: 0, output: 0 }, context: 9, tools: true })
+    expect(out.models[1]?.meta).toEqual({ cost: { input: 2, output: 4 }, context: 100, tools: true })
+    expect(out.models[2]?.meta).toEqual({ cost: { input: 1, output: 1 }, tools: true })
     expect(out.models[3]).toEqual(published[4])
     expect(out.others).toBe(pi.others)
     expect(JSON.stringify([pi, published])).toBe(before)
+  })
+
+  test("withPublished marks pi's own OpenRouter models the published list lacks as taking no tools, keeps their other facts, and leaves the rest alone", () => {
+    const pi: CliModels = {
+      models: [
+        { id: 'openrouter/openrouter/auto', label: 'openrouter/openrouter/auto', efforts: [], meta: { context: 9 } },
+        { id: 'openrouter/acme/image', label: 'openrouter/acme/image', efforts: [], meta: { cost: { input: 1, output: 1 } } },
+        { id: 'openrouter/acme/held', label: 'openrouter/acme/held', efforts: [], meta: { cost: { input: 2, output: 2 }, context: 5 } },
+        { id: 'opencode/acme/priced', label: 'opencode/acme/priced', efforts: [], meta: { cost: { input: 3, output: 3 } } },
+        { id: 'anthropic/bare', label: 'anthropic/bare', efforts: [] },
+      ],
+      efforts: [],
+    }
+    const published: Model[] = [{ id: 'openrouter/acme/held', label: 'openrouter/acme/held', efforts: [], meta: { cost: { input: 4, output: 4 }, context: 100, tools: true } }]
+    const out = withPublished(pi, published)
+    expect(out.models.map((m) => m.meta)).toEqual([
+      { context: 9, tools: false },
+      { cost: { input: 1, output: 1 }, tools: false },
+      { cost: { input: 2, output: 2 }, context: 5, tools: true },
+      { cost: { input: 3, output: 3 } },
+      undefined,
+    ])
+    expect(out.models[3]).toBe(pi.models[3])
+    expect(out.models[4]).toBe(pi.models[4])
+    // a failed read says nothing about tools: an empty published list marks nothing
+    expect(withPublished(pi, []).models.map((m) => m.meta)).toEqual(pi.models.map((m) => m.meta))
   })
 
   test("with the switch on, pi's list also takes the models OpenRouter publishes, found by their ids; with it off nothing is asked", async () => {
@@ -745,10 +808,10 @@ describe("pi's list with the models OpenRouter publishes", () => {
     setOpenRouterList(true)
     const got = await readPi(bin)
     expect(got?.models.map((m) => m.id)).toEqual(['openrouter/nvidia/x:free', 'openrouter/stealth/tinsel-alpha'])
-    // pi's own model takes the published price, which it had none of; the one only OpenRouter lists comes whole
+    // pi's own model takes the published price, which it had none of; the one only OpenRouter lists comes whole. Both take tools
     expect(got?.models.map((m) => m.meta)).toEqual([
-      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000 },
-      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000 },
+      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000, tools: true },
+      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000, tools: true },
     ])
     expect(list.asked).toEqual(['https://openrouter.ai/api/v1/models'])
   })
@@ -759,6 +822,16 @@ describe("pi's list with the models OpenRouter publishes", () => {
     setOpenRouterList(true)
     setOpenRouterFetch(openRouterFetch('oops', 500).f)
     expect(await readPi(bin)).toEqual(own)
+  })
+
+  test("with the switch on, a model of pi's own list that the published list lacks is read as taking no tools: a router, and any model it does not hold", async () => {
+    const bin = fakePi('provider  model  context  thinking  images\nopenrouter  openrouter/auto  1M  no  no\nopenrouter  nvidia/x:free  1M  no  no\n')
+    setOpenRouterList(true)
+    setOpenRouterFetch(openRouterFetch(openRouterAnswer('nvidia/x:free')).f)
+    expect((await readPi(bin))?.models.map((m) => [m.id, m.meta?.tools])).toEqual([
+      ['openrouter/openrouter/auto', false],
+      ['openrouter/nvidia/x:free', true],
+    ])
   })
 
   test('in a test with the switch on and no fetch given, nothing is fetched and pi’s own list is returned', async () => {

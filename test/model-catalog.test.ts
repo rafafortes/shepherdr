@@ -265,6 +265,14 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     expect(out).not.toContain('claude-opus')
   })
 
+  test('a free model that takes no tools reads free, no tools in the Free column, and --free still lists it', () => {
+    const noTools = entry('opencode.opencode/notools-free', { free: 'cost', meta: { cost: { input: 0, output: 0 }, tools: false } })
+    const out = catalogTable(view([hy4, noTools]), { free: true }, 'UTC')
+    expect(out.split('\n')[0]).toBe('2 models not gone, free:')
+    expect(out.split('\n').find((l) => l.startsWith('opencode.opencode/notools-free'))).toMatch(/free, no tools\s+\$0\/\$0 per M/)
+    expect(out.split('\n').find((l) => l.startsWith('opencode.opencode/hy4-flash-free'))).toMatch(/free \(price\)\s+/)
+  })
+
   test('--new DAYS keeps the models first seen in the last days after their CLI baseline: a baseline model is never new', () => {
     // the baseline is BASE for both CLIs: nova (first seen LATER) is new, hy4 and opus (first seen at the baseline) are not
     expect(catalogTable(ALL, { newDays: 7 }, 'UTC').split('\n')[0]).toBe('1 model not gone, first seen in the last 7 days:')

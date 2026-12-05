@@ -33,7 +33,7 @@ describe('parseOpenRouter: the models kept from the list', () => {
       id: 'openrouter/stealth/tinsel-alpha',
       label: 'openrouter/stealth/tinsel-alpha',
       efforts: [],
-      meta: { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000 },
+      meta: { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000, tools: true },
     })
     expect(m && freeOf(m.id, m.meta)).toBe('cost')
   })
@@ -80,11 +80,16 @@ describe('parseOpenRouter: the models kept from the list', () => {
       [],
     )
     expect(got.map((m) => m.meta)).toEqual([
-      { cost: { input: 1, output: 2 }, context: 1048576, released: 1796352012_000 },
-      { cost: { input: 3, output: 4 }, context: 1048576, released: 1796352012_000 },
-      { released: 1796352012_000 },
-      { context: 1048576 },
+      { cost: { input: 1, output: 2 }, context: 1048576, released: 1796352012_000, tools: true },
+      { cost: { input: 3, output: 4 }, context: 1048576, released: 1796352012_000, tools: true },
+      { released: 1796352012_000, tools: true },
+      { context: 1048576, tools: true },
     ])
+  })
+
+  test('every model kept says it takes tools: that is why it was kept, so the policy can tell it from one that takes none', () => {
+    const got = parseOpenRouter(answer(entry('a/one'), entry('a/two', { supported_parameters: ['reasoning', 'tools'] })), THINKING)
+    expect(got.map((m) => m.meta?.tools)).toEqual([true, true])
   })
 
   test('an answer of any other shape gives nothing, and never throws', () => {

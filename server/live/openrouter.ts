@@ -51,10 +51,12 @@ export function parseOpenRouter(json: unknown, thinking: string[]): Model[] {
     const output = perMillion(pricing.completion)
     const context = finite(m.context_length)
     const created = finite(m.created)
+    // kept because it takes tools (checked above), so that is what it says of itself
     const meta: ModelMeta = {
       ...(input !== undefined && output !== undefined ? { cost: { input, output } } : {}),
       ...(context !== undefined && context > 0 ? { context } : {}),
       ...(created !== undefined && created > 0 ? { released: created * 1000 } : {}),
+      tools: true,
     }
     const id = `openrouter/${m.id}`
     out.push({ id, label: id, efforts: params.includes('reasoning') ? [...thinking] : [], meta })

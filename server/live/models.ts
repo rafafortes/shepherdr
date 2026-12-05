@@ -790,6 +790,8 @@ export function parsePi(list: string, help: string): CliModels | undefined {
 /** what pi's models-store.json keeps of one model; any of it may be missing or of another type */
 interface PiStoreModel {
   id?: unknown
+  /** chat, image, classifier…: an entry with no type is taken as a chat model */
+  type?: unknown
   cost?: { input?: unknown; output?: unknown }
   contextWindow?: unknown
 }
@@ -811,11 +813,19 @@ export function piMeta(dir = piHome()): Record<string, ModelMeta> {
     const models = (Array.isArray(entry?.models) ? entry.models : []) as (PiStoreModel | null)[]
     for (const m of models) {
       if (typeof m?.id !== 'string') continue
+      const key = `${provider}/${m.id}`
+      const known = meta[key] ?? {}
+      // one id can be listed as an image model too, and that entry's price is not the chat model's: only a chat entry gives a
+      // price. A router or an alias has no price of its own (it picks whatever model it runs), so under openrouter it has none
+      const chat = m.type === undefined || m.type === 'chat'
+      const router = provider === 'openrouter' && (m.id.startsWith('openrouter/') || m.id.startsWith('~'))
       const input = m.cost?.input
       const output = m.cost?.output
-      const cost = typeof input === 'number' && typeof output === 'number' ? { input, output } : undefined
-      const context = typeof m.contextWindow === 'number' && m.contextWindow > 0 ? m.contextWindow : undefined
-      if (cost || context !== undefined) meta[`${provider}/${m.id}`] = { ...(cost ? { cost } : {}), ...(context !== undefined ? { context } : {}) }
+      const cost = chat && !router && typeof input === 'number' && typeof output === 'number' ? { input, output } : known.cost
+      // a chat entry's size is the model's; another type's entry fills in only what is missing
+      const size = typeof m.contextWindow === 'number' && m.contextWindow > 0 ? m.contextWindow : undefined
+      const context = chat ? (size ?? known.context) : (known.context ?? size)
+      if (cost || context !== undefined) meta[key] = { ...(cost ? { cost } : {}), ...(context !== undefined ? { context } : {}) }
     }
   }
   return meta
@@ -829,15 +839,18 @@ export function withMeta(c: CliModels, meta: Record<string, ModelMeta>): CliMode
 /**
  * A list with the models OpenRouter publishes that it lacks: each one whose id (any case) neither its models nor its others hold
  * is added after pi's own. A model pi lists with no price takes the published one's facts, and keeps its own where the published
- * list has none; a price pi has is never replaced. The list given is not changed.
+ * list has none; a price pi has is never replaced. A model the published list holds takes tools, and one of pi's own OpenRouter
+ * models that it lacks is marked as taking none (its routers and aliases always, as the published list leaves them out). Nothing
+ * is marked on an empty list: a failed read says nothing about tools. The list given is not changed.
  */
 export function withPublished(c: CliModels, published: Model[]): CliModels {
   const have = new Map(published.map((m) => [m.id.toLowerCase(), m]))
   const known = new Set([...c.models, ...(c.others ?? [])].map((m) => m.id.toLowerCase()))
   const models = c.models.map((m) => {
     const p = have.get(m.id.toLowerCase())
-    if (!p?.meta || m.meta?.cost) return m
-    return { ...m, meta: { ...m.meta, ...p.meta } }
+    if (p) return { ...m, meta: { ...(m.meta?.cost ? m.meta : { ...m.meta, ...p.meta }), tools: true } }
+    if (!published.length || !m.id.startsWith('openrouter/')) return m
+    return { ...m, meta: { ...m.meta, tools: false } }
   })
   const added = published.filter((m) => !known.has(m.id.toLowerCase()))
   return { ...c, models: [...models, ...added] }

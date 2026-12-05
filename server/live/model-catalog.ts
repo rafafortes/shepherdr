@@ -130,8 +130,12 @@ export interface CatalogOpts {
 export const contextWords = (n?: number) => (n === undefined ? '-' : n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
 /** a model's price per million tokens, input and output, or a dash when its list names none */
 const priceWords = (cost?: { input: number; output: number }) => (cost ? `$${cost.input}/$${cost.output} per M` : '-')
-/** why a model is free, in the table's words */
-const freeWords = (free?: 'cost' | 'name') => (free === 'cost' ? 'free (price)' : free === 'name' ? 'free (name)' : '')
+/** why a model is free, in the table's words; a free model that takes no tools reads so instead, since the policy never offers it */
+const freeWords = (e: CatalogEntry) => {
+  if (e.free === undefined) return ''
+  if (e.meta?.tools === false) return 'free, no tools'
+  return e.free === 'cost' ? 'free (price)' : 'free (name)'
+}
 
 /**
  * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its tier (when it has one),
@@ -149,7 +153,7 @@ export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: st
   const columns = ['Model', 'Free', 'Tier', 'Price', 'Context', 'First seen', 'Last seen', '']
   const rows = shown.map((e) => [
     e.key,
-    freeWords(e.free),
+    freeWords(e),
     e.tier ?? '',
     priceWords(e.meta?.cost),
     contextWords(e.meta?.context),

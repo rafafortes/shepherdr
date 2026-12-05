@@ -190,6 +190,7 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
       firstSeen: row.firstSeen,
       free: row.free,
       context: row.meta?.context,
+      tools: row.meta?.tools,
       allowed: !excludedKey(row.key),
       cap: capOf(row.key),
       providerCap: providerCapOf(row.key),

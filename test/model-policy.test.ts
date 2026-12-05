@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ModelEvidence } from '../server/live/model-evidence.ts'
 import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
-import type { ChainEntry, PolicyGroup } from '../shared/model-policy.ts'
+import { type ChainEntry, parseAdmit, POLICY_ADMIT_DEFAULT, type PolicyGroup } from '../shared/model-policy.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -297,6 +297,65 @@ describe('admit: a free model the CLI lists is offered', () => {
     expect(after?.chain).toEqual([entryOf(MID), entryOf(GEM)])
     const behindOff = plan([slot(null), slot(MID), slot(null)], models).proposals[0]
     expect(behindOff?.chain).toEqual([entryOf(null), entryOf(MID), entryOf(GEM)])
+  })
+})
+
+describe('tools: a model that takes no tools is never offered, and is in no group', () => {
+  test('admit skips a free model that takes no tools, and the note of the free models left out does not count it', () => {
+    const notools = model(FREE, { tier: 'free', free: 'cost', tools: false })
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), notools, model(FREE2, { tier: 'free', free: 'cost' })])
+    expect(p.proposals.map((x) => x.key)).toEqual([FREE2])
+    expect(plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid' }), model(MID2, { tier: 'mid' }), notools])).toEqual({ proposals: [], notes: [] })
+    const capped = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), notools, model(FREE2, { tier: 'free', free: 'cost' })], { ...POLICY_RULES, maxAdmit: 0 })
+    expect(capped.notes).toEqual([`1 more free model is not offered yet: ${FREE2}.`])
+  })
+
+  test('a free model that takes no tools is in no group: the free pool is empty and the balanced group keeps the model the chain runs', () => {
+    const groups = planGroups({
+      now: NOW,
+      chain: [slot(MID), slot(null)],
+      models: [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', tools: false })],
+      rules: POLICY_RULES,
+    })
+    expect(groups.map((g) => g.id)).toEqual(['group:balanced'])
+    expect(groups[0]?.chain).toEqual([entryOf(MID), entryOf(null)])
+  })
+
+  test('a local or mid model that takes no tools is in no pool, though its chain position keeps it: no group is returned', () => {
+    const groups = planGroups({
+      now: NOW,
+      chain: [slot(TOP), slot(LOCAL)],
+      models: [model(TOP, { tier: 'top' }), model(LOCAL, { tier: 'local', cap: 1, tools: false })],
+      rules: POLICY_RULES,
+    })
+    expect(groups).toEqual([])
+  })
+
+  test('a chain that runs a model that takes no tools keeps it, and its other proposals are as they are for any model', () => {
+    const retired = model(FREE, { tier: 'free', free: 'cost', listed: false, tools: false })
+    const p = plan([slot(FREE), slot(MID), slot(null)], [retired, model(MID, { tier: 'mid' }), model(FREE2, { tier: 'free', free: 'cost' })])
+    expect(p.proposals.map((x) => [x.kind, x.key])).toEqual([
+      ['retire', FREE],
+      ['admit', FREE2],
+    ])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(MID), entryOf(null), entryOf(null)])
+    expect(p.proposals[1]?.chain).toEqual([entryOf(FREE), entryOf(FREE2), entryOf(MID)])
+  })
+
+  test("POLICY_RULES.admit is the setting's default, pi's OpenRouter models included", () => {
+    expect(POLICY_RULES.admit).toEqual(['opencode.opencode/*', 'opencode.opencode-go/*', 'pi.commandcode/*', 'pi.openrouter/*'])
+    expect(parseAdmit(POLICY_ADMIT_DEFAULT)).toEqual({ ok: true, patterns: POLICY_RULES.admit })
+  })
+
+  test('tools a list does not say (undefined) change nothing, for each CLI kind: only a model that takes none is taken out', () => {
+    for (const key of ['claude/claude-free', 'codex/gpt-free', 'pi.commandcode/flint', 'opencode.opencode/hy4-free', 'agy/gemini-free']) {
+      const rules = { ...POLICY_RULES, admit: [key] }
+      const offered = (tools: boolean | undefined) =>
+        plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(key, { tier: 'free', free: 'cost', tools })], rules).proposals.map((x) => x.kind)
+      expect(offered(undefined)).toEqual(['admit'])
+      expect(offered(true)).toEqual(['admit'])
+      expect(offered(false)).toEqual([])
+    }
   })
 })
 

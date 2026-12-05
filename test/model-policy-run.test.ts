@@ -262,6 +262,19 @@ describe('the free models the policy admits', () => {
   })
 })
 
+describe('tools: a catalog row that says it takes none reaches the planner, which never admits it', () => {
+  const offered = (meta: Model['meta']) =>
+    policyOf(suggesting(), catalogOf({ opencode: [m('opencode/minimax-free', meta)] }))
+      .view(NOW)
+      .proposals.map((p) => p.id)
+
+  test('a free model its catalog row says takes tools, or says nothing of, is tried; one that takes none is not', () => {
+    expect(offered(FREE)).toContain(ADMIT)
+    expect(offered({ ...FREE, tools: true })).toContain(ADMIT)
+    expect(offered({ ...FREE, tools: false })).not.toContain(ADMIT)
+  })
+})
+
 describe('apply and undo', () => {
   test('an apply writes the chain, the cap and the list in one go, and undo puts every value back, a key first set is unset again', () => {
     const { live, policy, keys } = admitting()

@@ -3,7 +3,7 @@
 // own finished tasks. It only proposes. The operator applies a proposal or dismisses it, so a rule that is wrong costs a
 // click and never a task. Pure: it reads no file and changes nothing; the caller gives it the facts, and every proposal is
 // computed against the chain as it was given, so each one can be applied or dismissed on its own.
-import { type ChainEntry, GROUP_PREFIX, type PolicyGroup, type PolicyGroupId, type Proposal, sameChain } from '../../shared/model-policy.ts'
+import { type ChainEntry, GROUP_PREFIX, parseAdmit, POLICY_ADMIT_DEFAULT, type PolicyGroup, type PolicyGroupId, type Proposal, sameChain } from '../../shared/model-policy.ts'
 import { matchesKey, type Tier } from '../../shared/model-tiers.ts'
 import { contextWords } from './model-catalog.ts'
 import { type ModelEvidence, wilson } from './model-evidence.ts'
@@ -32,6 +32,8 @@ export interface PolicyModel {
   firstSeen?: number
   free?: 'cost' | 'name'
   context?: number
+  /** whether it takes tools, where its list says so: a model that takes none is never offered, nor in a group */
+  tools?: boolean
   /** its CLI's available list covers it */
   allowed: boolean
   /** its own cap entry; null: none */
@@ -74,9 +76,15 @@ export interface PolicyRules {
   provenOwned: number
 }
 
+/** the admit patterns the setting's default names, read from the same text the setting shows so the two never differ */
+const admitDefault = (): string[] => {
+  const p = parseAdmit(POLICY_ADMIT_DEFAULT)
+  return p.ok ? p.patterns : []
+}
+
 export const POLICY_RULES: PolicyRules = {
   order: ['free', 'local', 'mid'],
-  admit: ['opencode.opencode/*', 'opencode.opencode-go/*', 'pi.commandcode/*'],
+  admit: admitDefault(),
   trialCap: 1,
   minRan: 8,
   leftLow: 0.15,
@@ -301,7 +309,7 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
 
   // a free model the CLI lists and the chain does not run yet is offered, when the chain has an off position to put it in
   const inChain = new Set(chain.flatMap((s) => (s.key === undefined ? [] : [s.key])))
-  const free = models.filter((m) => m.tier === 'free' && m.listed && !m.blocked && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key))).sort(newestFirst)
+  const free = models.filter((m) => m.tier === 'free' && m.listed && !m.blocked && m.tools !== false && !inChain.has(m.key) && rules.admit.some((p) => matchesKey(p, m.key))).sort(newestFirst)
   if (!chain.some((s) => !s.on)) {
     if (free.length) notes.push(`${free.length} ${free.length === 1 ? 'free model is' : 'free models are'} not in the tasks' chain, which is full: ${keysOf(free)}.`)
   } else {
@@ -416,7 +424,8 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
   }
   const judged = (m: PolicyModel) => m.evidence ?? m.evidenceModel
   const proven = (m: PolicyModel): boolean => (judged(m)?.owned ?? 0) >= rules.provenOwned
-  const usable = (m: PolicyModel): boolean => m.listed && !m.blocked && !failing(m)
+  // a model that takes no tools is in no pool: no agent can run on it, so a chain that runs it keeps it but no group offers it
+  const usable = (m: PolicyModel): boolean => m.listed && !m.blocked && m.tools !== false && !failing(m)
   const runRank = (m: PolicyModel): number => runAt.get(m.key) ?? size
 
   // the free models: the proven first, the fewer review rounds (a null count as 3), then the higher merge rate, the more owned; the

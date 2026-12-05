@@ -14,6 +14,8 @@ export interface ModelMeta {
   status?: string
   /** when the model was released, in ms since the epoch */
   released?: number
+  /** whether the model takes tools, where a list says so: false is a model no agent can run on. Unknown stays undefined */
+  tools?: boolean
 }
 
 /** one model the catalog keeps: when it was first and last seen, and what its state is now */
