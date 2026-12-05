@@ -1,17 +1,18 @@
-// Settings → Models is seven tabs of one page; the names that were pages of their own still open it: Limits is its Limits & usage
+// Settings → Models is eight tabs of one page; the names that were pages of their own still open it: Limits is its Limits & usage
 // tab, at whatever level it is asked for, Queue and Waiting its Queue, Models by priority its Priority tab and Ranking its Ranking.
 import { describe, expect, test } from 'bun:test'
 import { pageFor, TABS, tabOf } from '../src/models-tabs.ts'
 
 describe('the tabs of the Models page', () => {
-  test('seven, Routing first with Priority beside it, the Queue between Limits & usage and the Summary, Ranking last; a stored name that is none of them is Routing', () => {
-    expect(TABS.map((t) => t.id)).toEqual(['routing', 'priority', 'available', 'limits', 'queue', 'summary', 'ranking'])
-    expect(TABS.map((t) => t.name)).toEqual(['Routing', 'Priority', 'Available models', 'Limits & usage', 'Queue', 'Summary', 'Ranking'])
+  test('eight, Routing first with Priority beside it, the Queue between Limits & usage and the Summary, Ranking then Policy last; a stored name that is none of them is Routing', () => {
+    expect(TABS.map((t) => t.id)).toEqual(['routing', 'priority', 'available', 'limits', 'queue', 'summary', 'ranking', 'policy'])
+    expect(TABS.map((t) => t.name)).toEqual(['Routing', 'Priority', 'Available models', 'Limits & usage', 'Queue', 'Summary', 'Ranking', 'Policy'])
     expect(tabOf('priority')).toBe('priority')
     expect(tabOf('limits')).toBe('limits')
     expect(tabOf('queue')).toBe('queue')
     expect(tabOf('summary')).toBe('summary')
     expect(tabOf('ranking')).toBe('ranking')
+    expect(tabOf('policy')).toBe('policy')
     expect(tabOf(undefined)).toBe('routing')
     expect(tabOf('nonsense')).toBe('routing')
   })

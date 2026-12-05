@@ -525,9 +525,9 @@ it, and its replies show in the chat. Shepherdr starts it in the agent's herdr p
 ## Models
 
 Settings → How Shepherdr runs → **Models** (after Agents) is the one place where the operator manages model switching and
-limits. It is a page of seven tabs, a real tablist (the arrow keys, Home and End move along it; on a phone each tab keeps its
+limits. It is a page of eight tabs, a real tablist (the arrow keys, Home and End move along it; on a phone each tab keeps its
 name on one line and the row scrolls sideways inside itself, the tab shown brought into view, a count in the tab's corner):
-**Routing**, **Priority**, **Available models**, **Limits & usage**, **Queue**, **Summary** and **Ranking**. The tab shown is kept
+**Routing**, **Priority**, **Available models**, **Limits & usage**, **Queue**, **Summary**, **Ranking** and **Policy**. The tab shown is kept
 with the page, so a reload the app makes itself and a step back in the browser land on it; each tab's code is brought in when it
 is opened (Routing comes with the page). **Limits** is no page of its own any more: it is a name for the Limits & usage tab, and
 anything that opens "Limits" (a link, a plugin's `openPage('Limits', level)`, an old note) lands there. What waits now was part of

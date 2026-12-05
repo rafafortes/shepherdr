@@ -17,7 +17,7 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a phone', () => {
       await page.getByRole('button', { name: 'Spaces', exact: true }).click()
       await page.getByRole('button', { name: 'Settings', exact: true }).click()
       await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).tap()
-      // the seven tabs scroll inside their row on a phone: Ranking, the last, is brought into view by the tap that shows it
+      // the eight tabs scroll inside their row on a phone: Ranking is brought into view by the tap that shows it
       await page.getByRole('tab', { name: 'Ranking', exact: true }).tap()
       // the tab draws nothing of its own until its rows are read: its landmark first, then what it holds is counted
       const s = page.locator('[data-ranking]')

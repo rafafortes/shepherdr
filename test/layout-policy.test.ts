@@ -1,0 +1,183 @@
+// Settings → Models → Policy on a desktop and on a phone, on the screen: the mode, the demo's proposal of a free model with its why
+// and the chain it leaves (the changed position marked), Apply and Undo, Off and Suggest, and on a phone the same card with its
+// buttons at least 44 px tall. A dismissal is kept for 30 days and the demo has no way to take it back, so the Dismiss test is the
+// last one in this file, after every test that needs the proposal to be there.
+import { describe, expect, test } from 'bun:test'
+import type { Browser, Locator, Page } from 'playwright-core'
+import { layout, settled, until } from './layout.ts'
+
+const { browser, url } = await layout()
+/** the file's browser, and a page of it: every test here is skipped where none could start */
+const b = browser as Browser
+const newPage = (o: Parameters<Browser['newPage']>[0]) => b.newPage(o)
+
+/** the proposal the demo's plan holds: its free model, admitted to the tasks' chain (the demo's own free model, Nova Free) */
+const ADMIT = 'Try Nova Free, a free model'
+
+/** the Policy tab of Settings → Models on a desktop, opened from the sidebar: its page, once it has read the policy */
+async function openPolicy(page: Page) {
+  await page.goto(url())
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const settings = page.getByRole('region', { name: 'Settings' })
+  await settings.getByRole('button', { name: 'Models', exact: true }).click()
+  await page.getByRole('tab', { name: 'Policy', exact: true }).click()
+  // the tab is a lazy chunk, and draws nothing of its own until the policy is read: its page is waited for before anything counts it
+  const policy = page.locator('[data-policy]')
+  await policy.waitFor()
+  await settled(page)
+  return policy
+}
+/** the proposals' list, and the card of the Nova Free proposal in it (the Applied list has a row of the same title, so the two are kept apart) */
+const proposals = (policy: Locator) => policy.getByRole('region', { name: 'Proposals' })
+const admitCard = (policy: Locator) => proposals(policy).locator('li').filter({ hasText: ADMIT })
+const appliedRow = (policy: Locator) => policy.getByRole('region', { name: 'Applied' }).locator('li').filter({ hasText: ADMIT })
+
+describe.skipIf(!browser)('Settings → Models → Policy on a desktop', () => {
+  test('it opens on Suggest, and the free model is proposed with its why and a changed position in the chain it leaves', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const policy = await openPolicy(page)
+      expect(await page.getByRole('tab', { name: 'Policy', exact: true }).getAttribute('aria-selected')).toBe('true')
+      expect(await policy.textContent()).toContain("The policy proposes changes to the tasks' chain")
+      expect(await policy.getByRole('button', { name: 'Suggest', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      expect(await policy.getByRole('button', { name: 'Off', exact: true }).getAttribute('aria-pressed')).toBe('false')
+      // the heading with its count, and the card: its kind in words, its title, the why as a line of its own
+      expect(
+        await proposals(policy)
+          .getByRole('heading', { name: /^Proposals/ })
+          .textContent(),
+      ).toMatch(/^Proposals\s*\d+$/)
+      const card = admitCard(policy)
+      await card.waitFor()
+      expect(await card.getByText('Admit', { exact: true }).count()).toBe(1)
+      expect(await card.getByText('It is free by its price.', { exact: true }).count()).toBe(1)
+      // the chain after: a numbered list of the on positions, the free model in it, and a position that differs from the chain now marked
+      const chain = card.getByRole('list', { name: 'Chain after', exact: true })
+      expect(await chain.locator('li').count()).toBeGreaterThan(0)
+      expect(await chain.textContent()).toContain('opencode/demo-nova-free')
+      expect(await chain.getByRole('img', { name: 'changed', exact: true }).count()).toBeGreaterThan(0)
+      expect(await chain.locator('li', { hasText: 'opencode/demo-nova-free' }).getByRole('img', { name: 'changed', exact: true }).count()).toBe(1)
+      expect(await card.getByRole('button', { name: 'Apply', exact: true }).count()).toBe(1)
+      expect(await card.getByRole('button', { name: 'Dismiss', exact: true }).count()).toBe(1)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('Apply makes the proposal go and lists the change as applied with its Undo; Undo brings the proposal back and the row reads Undone', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const policy = await openPolicy(page)
+      await admitCard(policy).getByRole('button', { name: 'Apply', exact: true }).click()
+      expect(
+        await until(
+          () => admitCard(policy).count(),
+          (n) => n === 0,
+        ),
+      ).toBe(0)
+      // the change is listed at the top of Applied, with the time it was applied and its Undo
+      const row = appliedRow(policy)
+      await row.waitFor()
+      expect(await policy.getByRole('region', { name: 'Applied' }).getByRole('heading', { name: 'Applied', exact: true }).count()).toBe(1)
+      expect(await row.getByRole('button', { name: 'Undo', exact: true }).count()).toBe(1)
+      await row.getByRole('button', { name: 'Undo', exact: true }).click()
+      // the proposal is back, and its row reads Undone, with no Undo left on it
+      expect(
+        await until(
+          () => admitCard(policy).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      expect(
+        await until(
+          () => row.getByText('Undone', { exact: true }).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      expect(await row.getByRole('button', { name: 'Undo', exact: true }).count()).toBe(0)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('Off says the policy is off and shows nothing to decide; Suggest brings the proposals back', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const policy = await openPolicy(page)
+      await policy.getByRole('button', { name: 'Off', exact: true }).click()
+      expect(
+        await until(
+          () => policy.getByText('The model policy is off.', { exact: true }).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      expect(await policy.getByRole('button', { name: 'Off', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      expect(await proposals(policy).count()).toBe(0)
+      expect(await policy.getByRole('button', { name: 'Apply', exact: true }).count()).toBe(0)
+      await policy.getByRole('button', { name: 'Suggest', exact: true }).click()
+      expect(
+        await until(
+          () => admitCard(policy).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      expect(await policy.getByText('The model policy is off.', { exact: true }).count()).toBe(0)
+    } finally {
+      await page.close()
+    }
+  })
+})
+
+describe.skipIf(!browser)('Settings → Models → Policy on a phone', () => {
+  test('the proposal is a card with its two buttons at least 44 px tall, and nothing wider than the screen', async () => {
+    const page = await newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+    try {
+      await page.goto(url())
+      await page.getByRole('button', { name: 'Spaces', exact: true }).click()
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).tap()
+      // the eight tabs scroll inside their row: Policy, the last, is brought into view by the tap that shows it
+      await page.getByRole('tab', { name: 'Policy', exact: true }).tap()
+      const policy = page.locator('[data-policy]')
+      await policy.waitFor()
+      await settled(page)
+      const card = admitCard(policy)
+      await card.waitFor()
+      expect(await card.getByText('Admit', { exact: true }).count()).toBe(1)
+      expect(await card.getByRole('list', { name: 'Chain after', exact: true }).getByRole('img', { name: 'changed', exact: true }).count()).toBeGreaterThan(0)
+      // every button of the page is a finger's height: the two modes, Apply and Dismiss
+      const heights = await policy.getByRole('button').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().height)))
+      expect(heights.length).toBeGreaterThanOrEqual(4)
+      expect(Math.min(...heights)).toBeGreaterThanOrEqual(44)
+      expect(await card.getByRole('button', { name: 'Apply', exact: true }).evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBeGreaterThanOrEqual(44)
+      expect(await card.getByRole('button', { name: 'Dismiss', exact: true }).evaluate((e) => Math.round(e.getBoundingClientRect().height))).toBeGreaterThanOrEqual(44)
+      // nothing slides off the side of the phone
+      expect(await policy.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
+      await page.close()
+    }
+  })
+})
+
+describe.skipIf(!browser)('Settings → Models → Policy: a dismissal', () => {
+  // kept for 30 days in the demo's policy, which has no way to take it back: this runs last in the file
+  test('Dismiss hides the proposal and says how many were dismissed', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const policy = await openPolicy(page)
+      const card = admitCard(policy)
+      await card.waitFor()
+      await card.getByRole('button', { name: 'Dismiss', exact: true }).click()
+      expect(
+        await until(
+          () => card.count(),
+          (n) => n === 0,
+        ),
+      ).toBe(0)
+      expect(await policy.getByText('1 dismissed', { exact: true }).count()).toBe(1)
+    } finally {
+      await page.close()
+    }
+  })
+})

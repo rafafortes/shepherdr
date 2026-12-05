@@ -1,8 +1,9 @@
-// Settings → Models is one page of seven tabs. The tab shown is kept in the Settings screen (ui.settings.tab, set by setModelsTab in
+// Settings → Models is one page of eight tabs. The tab shown is kept in the Settings screen (ui.settings.tab, set by setModelsTab in
 // settings-parts.tsx), so a reload and a step back in the browser land on it, as they do on the page. Names that were pages of their
 // own stay names: "Limits" is the Limits & usage tab, at whatever level it is opened. What waits now was a part of the Limits & usage
 // tab and is the Queue tab: the names it was known by open it. "Models by priority" is the Priority tab and "Ranking" the Ranking tab:
-// the two menu items of Settings that moved in, and the names anything that opened them still says.
+// the two menu items of Settings that moved in, and the names anything that opened them still says. Policy is the newest tab, the
+// model policy's proposals for the tasks' chain, and comes last.
 
 export const TABS = [
   { id: 'routing', name: 'Routing' },
@@ -12,6 +13,7 @@ export const TABS = [
   { id: 'queue', name: 'Queue' },
   { id: 'summary', name: 'Summary' },
   { id: 'ranking', name: 'Ranking' },
+  { id: 'policy', name: 'Policy' },
 ] as const
 export type ModelsTab = (typeof TABS)[number]['id']
 
