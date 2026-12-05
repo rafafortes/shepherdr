@@ -21,8 +21,15 @@ function PathValue({ value, busy, phone, label, onSave, draft: isDraft }: { valu
   const field = 'min-w-0 rounded-row bg-bg px-2.5 py-1.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
   const commit = () => {
     const next = text.trim()
+    if (!next) {
+      // empty means unchanged for a saved entry; for a draft it means "choose No file explicitly"
+      if (!isDraft) {
+        setText(value)
+        return
+      }
+      return
+    }
     if (!isDraft && next === value) return
-    if (isDraft && !next) return
     onSave(next)
   }
   return (
@@ -121,8 +128,6 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
       setBusy(true)
       try {
         await onSave(formatByModel(next) || 'off')
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "That didn't go through.")
       } finally {
         setBusy(false)
       }
