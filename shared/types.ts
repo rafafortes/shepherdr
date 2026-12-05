@@ -1923,6 +1923,8 @@ export interface RankingRow {
   editTarget?: { row: string; slot: string }
 }
 
+export type { CatalogEvent, ModelCatalogView } from './model-catalog.ts'
+
 /** the answer to a model-ranking action: what it was asked, what it weighed, and the rows it ranked */
 export interface ModelRanking {
   at: number
@@ -2108,6 +2110,9 @@ export type Action =
   | { type: 'read'; chats: Record<string, number> }
   /** Settings → Models → Ranking: the ranked rows for a query (read only; its own preset is kept by ranking-weights) */
   | { type: 'model-ranking'; days?: number; space?: string; role?: RankingRole; preset?: RankingPreset; weights?: Partial<RankingWeights>; cleanOnly?: boolean; byEffort?: boolean; minSample?: number }
+  /** the models each CLI lists, with when each was first and last seen (model-catalog.ts), as a ModelCatalogView (read only).
+   *  refresh: each CLI's list is read first */
+  | { type: 'model-catalog'; refresh?: boolean }
   /** Settings → Models → Ranking: what the human's own preset weighs (model-eval.json keeps it) */
   | { type: 'ranking-weights'; weights: RankingWeights }
   /** what the human says of a finished task's work (null clears it): its rating of the model that did it */

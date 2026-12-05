@@ -17,7 +17,7 @@ const { ROW_MAX } = await import('../shared/types.ts')
 
 /** SHA-256 of the bare-help page: the split must not drift its bytes by accident. The docs check ties HELP to the
  *  dispatch verbs; this pins the text itself. Update it when help text is meant to change (as with --json on the lists). */
-const ORIGINAL_HELP_SHA = '17db35902b4749480c89f57ddeeeaa5e6975d0285443b7c280bca54ace82966d'
+const ORIGINAL_HELP_SHA = 'ca9ceebf8069fcc71d70f9e1170de3edda50b8eb223769c28e04cb91288cff1a'
 
 const src = new LiveSource()
 afterAll(() => src.stop())

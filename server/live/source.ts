@@ -26,6 +26,7 @@ import {
   type Artifact,
   asEmoji,
   type CardAsk,
+  type CatalogEvent,
   type Chat,
   type Folders,
   type GateLogAsk,
@@ -94,7 +95,8 @@ import { boxDir } from './mfs.ts'
 import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
-import { excludedKey, findModel, modelsOf, noModelsKey, SCOPE_KEYS } from './models.ts'
+import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
+import { ModelCatalog } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
@@ -341,6 +343,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   mirror = BOX ? new Mirror(BOX) : null
   /** Settings → Models → profiles (profiles.ts): this machine's named settings, kept in profiles.json */
   private profileStore = new ProfileStore()
+  /** the models each CLI lists, by when each was first and last seen (model-catalog.ts), kept in model-catalog.json */
+  catalog = new ModelCatalog()
   profiles = new Profiles(
     this.profileStore,
     () => this.profileSite(),
@@ -606,6 +610,12 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     // a reply in a turn that goes on (or one only background work follows) changes no status: looked for here
     this.timers.push(setInterval(() => this.stall.run('fresh', () => Object.keys(this.agents.records).forEach((k) => this.agents.status(k) !== 'gone' && this.fresh(k))), 5000))
     this.timers.push(setInterval(() => this.stall.run('runSchedules', () => this.runSchedules()), 60_000))
+    // the models each CLI lists, read again every ten minutes on the main machine (the first read half a minute after start)
+    if (process.env.NODE_ENV !== 'test') {
+      // coverage-exempt: the timer wiring, guarded like the sweeps above; refreshCatalog is test/model-catalog-source.test.ts's
+      const catalog = () => this.stall.run('refreshCatalog', () => void this.refreshCatalog().catch(() => undefined))
+      this.timers.push(setTimeout(catalog, 30_000) as unknown as ReturnType<typeof setInterval>, setInterval(catalog, 600_000))
+    }
     // the quota reads: each minute looks for the reads that are due (each every ten minutes), the first one at once
     if (process.env.NODE_ENV !== 'test') {
       void this.stall.run('quotas.tick', () => void this.quotas.tick())
@@ -870,6 +880,29 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       spaces: this.matrixSpaces(),
       ...(externalBench.size ? { externalBench } : {}),
     })
+  }
+
+  /** whether a catalog refresh is reading the CLIs now (refreshCatalog): two never run at once */
+  private catalogReading = false
+
+  /**
+   * Reads each CLI's list now and observes it in the catalog (model-catalog.ts), returning what changed. On the main machine
+   * only: a worker keeps no catalog. A CLI whose read fails is skipped and the others are still observed. A refresh while one
+   * runs returns nothing, so the timer and a `model-catalog` with refresh never read the CLIs twice at once.
+   */
+  async refreshCatalog(now = Date.now(), read: (kind: string) => Promise<CliModels | undefined> = refresh): Promise<CatalogEvent[]> {
+    if (BOX || this.catalogReading) return []
+    this.catalogReading = true
+    try {
+      const events: CatalogEvent[] = []
+      for (const kind of SCOPED_CLIS) {
+        const c = await read(kind).catch(() => undefined)
+        if (c) events.push(...this.catalog.observe(kind, [...c.models, ...(c.others ?? [])], now))
+      }
+      return events
+    } finally {
+      this.catalogReading = false
+    }
   }
 
   /** turns the tasks that finished before the evaluation ledger existed into its records, once per start: the engine's
@@ -4981,6 +5014,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       }
       case 'model-ranking':
         return this.modelRanking(a)
+      case 'model-catalog':
+        if (a.refresh) await this.refreshCatalog()
+        return this.catalog.view(Date.now())
       case 'ranking-weights': {
         const weights = this.evalLedger.setCustomWeights(a.weights)
         this.emit('snapshot')

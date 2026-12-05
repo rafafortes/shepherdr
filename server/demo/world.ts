@@ -76,7 +76,8 @@ import { excerpt } from '../live/chatlines.ts'
 import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
 import { entryPatterns, type HeldFact, knownOf, limitsView, queueView } from '../live/limits-view.ts'
 import { computeModelRanking } from '../live/model-ranking.ts'
-import { findModel, TABLE } from '../live/models.ts'
+import { findModel, type Model, rawOf, SCOPED_CLIS, TABLE } from '../live/models.ts'
+import { ModelCatalog } from '../live/model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
 import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
@@ -115,6 +116,12 @@ const OTHER_CONTROLS = () => ({ models: [], model: 0, efforts: [], effort: 0 })
 
 const DAY = 86_400_000
 const HOUR = 3_600_000
+
+/** OpenCode's models in the demo, where no CLI runs to list them: the ones its usage names. The free one is free by its price */
+const DEMO_OPENCODE: Model[] = [
+  { id: 'opencode/minimax-m3.1-flash-free', label: 'MiniMax M3.1 Flash Free', efforts: [], meta: { cost: { input: 0, output: 0 } } },
+  { id: 'opencode-go/deepseek-v4.1-flash', label: 'DeepSeek V4.1 Flash', efforts: [] },
+]
 
 /**
  * The demo's finished tasks, as the evaluation ledger keeps them: the five CLIs on two or more spaces each, with the
@@ -226,6 +233,19 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
     const now = Date.now()
     for (const rec of demoEvalRecords(now)) ledger.recordTask(rec)
     return ledger
+  })()
+  /** Settings → Models → Available models in the demo (model-catalog.ts): each CLI's list read two days ago, then one free
+   *  OpenCode model listed a day ago. In memory only */
+  catalog = (() => {
+    const catalog = new ModelCatalog(true)
+    const now = Date.now()
+    for (const kind of SCOPED_CLIS) {
+      const c = rawOf(kind)
+      catalog.observe(kind, kind === 'opencode' ? DEMO_OPENCODE : [...(c?.models ?? []), ...(c?.others ?? [])], now - 2 * DAY)
+    }
+    const nova: Model = { id: 'opencode/demo-nova-free', label: 'Nova Free', efforts: [], meta: { cost: { input: 0, output: 0 } } }
+    catalog.observe('opencode', [...DEMO_OPENCODE, nova], now - DAY)
+    return catalog
   })()
   /** the demo tasks that keep backups of their own (task add --set): a backup change's question reaches them */
   ownBackups = new Set<string>()
@@ -1242,6 +1262,9 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       }
       case 'model-ranking':
         return this.modelRanking(a)
+      case 'model-catalog':
+        // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers
+        return this.catalog.view(Date.now())
       case 'ranking-weights': {
         const weights = this.evals.setCustomWeights(a.weights)
         this.emit('snapshot')

@@ -238,4 +238,16 @@ describe('a worker for another machine', () => {
     ;(src as unknown as { profileSchedules: { tick(now: number): void } }).profileSchedules.tick(Date.now() + 10 * 86_400_000)
     expect(await src.cli(['profile', 'list'], {})).toEqual({ out: `${PROFILES_ON_MAIN}\n`, code: 1 })
   })
+
+  test('a worker keeps no model catalog: its refresh reads no CLI and observes nothing', async () => {
+    let reads = 0
+    expect(
+      await src.refreshCatalog(Date.now(), async () => {
+        reads++
+        return undefined
+      }),
+    ).toEqual([])
+    expect(reads).toBe(0)
+    expect(((await src.act({ type: 'model-catalog', refresh: true })) as { entries: unknown[] }).entries).toEqual([])
+  })
 })

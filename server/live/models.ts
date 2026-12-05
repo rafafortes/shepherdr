@@ -520,16 +520,30 @@ function ask(kind: string) {
   const c = cache[kind]
   const from = fromOf[kind]?.()
   if (stillHolds(kind, c, from)) return
-  if (asking.has(kind)) return
+  void keep(kind, from)
+}
+
+/** reads a CLI's list and keeps it (the cache and cli-models.json) as the list it gave: nothing is kept when the read fails,
+ *  lists no model, or another read of this CLI is still running (one at a time, so it is never asked twice at once) */
+function keep(kind: string, from: string | undefined): Promise<CliModels | undefined> {
+  if (asking.has(kind)) return Promise.resolve(undefined)
   asking.add(kind)
-  read(kind, from)
+  return read(kind, from)
     .then((got) => {
-      if (!got?.models.length) return
-      cache = { ...cache, [kind]: { ...got, from, at: Date.now() } }
+      if (!got?.models.length) return undefined
+      const kept = { ...got, from, at: Date.now() }
+      cache = { ...cache, [kind]: kept }
       writeJson('cli-models.json', cache)
+      return kept
     })
-    .catch(() => {})
+    .catch(() => undefined)
     .finally(() => asking.delete(kind))
+}
+
+/** a CLI's list read now, whatever stillHolds says, and kept as ask keeps it. The model catalog reads every CLI this way: OpenCode's
+ *  and pi's lists change on their providers' side, where no file of theirs does, so ask alone would miss a new free model for hours */
+export function refresh(kind: string): Promise<CliModels | undefined> {
+  return keep(kind, fromOf[kind]?.())
 }
 
 /** when each named file of a folder last changed, as `<name>@<mtime>` (0 when there is none): only looked at, never read */

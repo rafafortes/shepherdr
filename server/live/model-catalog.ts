@@ -3,41 +3,16 @@
 // returns what changed: a model that appeared, one gone (two reads in a row without it: one short or partial list ends no
 // model), one back, one that turned free or paid. The first read of a CLI is its baseline, never news. Keys are the model
 // keys the caps use (modelKey). Kept in model-catalog.json in Shepherdr's home; a world of its own (the demo's) keeps it in memory.
-import { freeOf, type ModelMeta } from '../../shared/model-catalog.ts'
+import { type CatalogEntry, type CatalogEvent, freeOf, type ModelCatalogView } from '../../shared/model-catalog.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { Model } from './models.ts'
-import { modelKey } from './usage-ledger.ts'
+import { dayOf, modelKey } from './usage-ledger.ts'
 
 const DAY = 86_400_000
 /** a model gone for longer than this is dropped: back after that, it is news again */
 const GONE_KEEP = 60 * DAY
 /** the reads in a row without a model before it is gone */
 const MISSES = 2
-
-export interface CatalogEntry {
-  /** the model key (modelKey): the caps' key of the model */
-  key: string
-  /** the CLI it is listed by: claude, codex, pi, opencode, agy */
-  kind: string
-  /** what the CLI takes */
-  id: string
-  label: string
-  /** when it was first and last in a list */
-  firstSeen: number
-  lastSeen: number
-  /** reads in a row without it, since its last sighting */
-  misses?: number
-  /** when it was taken to be gone */
-  gone?: number
-  /** why it is free, as freeOf says it now */
-  free?: 'cost' | 'name'
-  meta?: ModelMeta
-}
-
-export interface CatalogEvent {
-  type: 'appeared' | 'gone' | 'back' | 'free' | 'paid'
-  entry: CatalogEntry
-}
 
 interface CatalogFile {
   /** when each CLI was first read: its baseline */
@@ -116,7 +91,58 @@ export class ModelCatalog {
     return Object.hasOwn(this.file.entries, key) ? { ...this.file.entries[key] } : undefined
   }
 
+  /** the catalog as the screens and the CLI read it, at a time: every model kept, and each CLI's baseline */
+  view(now: number): ModelCatalogView {
+    return { entries: this.entries(), seeded: { ...this.file.seeded }, at: now }
+  }
+
   private save() {
     if (this.dir) writeJson('model-catalog.json', this.file, this.dir)
   }
+}
+
+/** what `shepherdr models catalog` narrows the catalog to: only the free ones, only those first seen in the last newDays
+ *  days (and after their CLI's baseline), only the gone ones. Nothing set: the models not gone */
+export interface CatalogOpts {
+  free?: boolean
+  newDays?: number
+  gone?: boolean
+}
+
+/** a context window in tokens, as the table shows it: 1M, 200k, 4096 */
+const contextWords = (n?: number) => (n === undefined ? '-' : n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
+/** a model's price per million tokens, input and output, or a dash when its list names none */
+const priceWords = (cost?: { input: number; output: number }) => (cost ? `$${cost.input}/$${cost.output} per M` : '-')
+/** why a model is free, in the table's words */
+const freeWords = (free?: 'cost' | 'name') => (free === 'cost' ? 'free (price)' : free === 'name' ? 'free (name)' : '')
+
+/**
+ * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its price and context, and
+ * the days it was first and last seen (and gone). A model first seen in a CLI's own baseline is never new. The times are
+ * days in the settings' zone; a view with nothing to show says so in a sentence.
+ */
+export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: string): string {
+  if (!view.entries.length) return 'No model is kept yet: no CLI has listed one. The lists are read every ten minutes on the main machine, or now with --refresh.'
+  const fresh = (e: CatalogEntry) => e.firstSeen >= view.at - (opts.newDays ?? 0) * DAY && e.firstSeen > (view.seeded[e.kind] ?? Number.POSITIVE_INFINITY)
+  const shown = view.entries.filter((e) => (opts.gone ? e.gone !== undefined : e.gone === undefined) && (!opts.free || e.free !== undefined) && (opts.newDays === undefined || fresh(e)))
+  const flags = [opts.free && '--free', opts.newDays !== undefined && `--new ${opts.newDays}`, opts.gone && '--gone'].filter(Boolean).join(' ')
+  if (!shown.length) return `No model matches ${flags || 'what is listed now (not gone)'}.`
+  const columns = ['Model', 'Free', 'Price', 'Context', 'First seen', 'Last seen', '']
+  const rows = shown.map((e) => [
+    e.key,
+    freeWords(e.free),
+    priceWords(e.meta?.cost),
+    contextWords(e.meta?.context),
+    dayOf(e.firstSeen, zone),
+    dayOf(e.lastSeen, zone),
+    e.gone !== undefined ? `gone ${dayOf(e.gone, zone)}` : '',
+  ])
+  const widths = columns.map((c, i) => Math.max(c.length, ...rows.map((row) => row[i]?.length ?? 0)))
+  const line = (cells: string[]) =>
+    cells
+      .map((c, i) => c.padEnd(widths[i] ?? 0))
+      .join('  ')
+      .trimEnd()
+  const head = `${shown.length} model${shown.length === 1 ? '' : 's'} ${opts.gone ? 'gone' : 'not gone'}${opts.free ? ', free' : ''}${opts.newDays !== undefined ? `, first seen in the last ${opts.newDays} days` : ''}:`
+  return [head, line(columns), ...rows.map((row) => line(row))].join('\n')
 }

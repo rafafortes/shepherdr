@@ -13,6 +13,10 @@ const FLAGS = new Set([
   'other',
   'multi',
   'json',
+  // models catalog: bare, so the word after one is never taken for its value
+  'free',
+  'gone',
+  'refresh',
   'project-coordinator',
   'off',
   'help',
@@ -429,6 +433,13 @@ export const TOPIC = {
                                                  --by-effort ranks one row a model and effort, --min N is the sample
                                                  floor, and PRESET is balanced, quality, reliability, efficiency or
                                                  custom
+  shepherdr models catalog [--free] [--new DAYS] [--gone] [--refresh] [--json]
+                                                 every model a CLI lists, with when it was first and last seen (each list is
+                                                 read every ten minutes on the main machine): its key, whether it is free and by
+                                                 what (its price, or a -free / :free name), its price and context; --free only the
+                                                 free ones, --new DAYS only those first seen in the last DAYS days (7 with no
+                                                 number) after their CLI's first read, --gone only those gone (by default the
+                                                 models not gone), --refresh reads the lists first; as JSON it is the whole catalog
   shepherdr profile list [--json]                the saved profiles (named settings of this machine, see Models), which one is in
                                                  force, and the undo point
   shepherdr profile save <name> [--limits] [--force]

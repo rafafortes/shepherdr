@@ -19,6 +19,7 @@ import {
   type Action,
   type Alert,
   doneNewestFirst,
+  type ModelCatalogView,
   type ModelRanking,
   type Peer,
   type Place,
@@ -62,6 +63,7 @@ import type { Machines } from './machines.ts'
 import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
 import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, noModels, scopeKeyOf, scopeView } from './models.ts'
+import { type CatalogOpts, catalogTable } from './model-catalog.ts'
 import { keyOf, keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
@@ -1113,6 +1115,16 @@ export class CliCommands {
         if (a1 === 'rank') {
           const ranking = this.modelRanking(this.rankingQuery(p))
           return p.flags.has('json') ? JSON.stringify(ranking, null, 2) : rankingTable(ranking)
+        }
+        if (a1 === 'catalog') {
+          // --new alone is the last 7 days; --new DAYS takes its own number
+          const raw = one(p, 'new')
+          const newDays = p.flags.has('new') ? 7 : raw === undefined ? undefined : Number.parseFloat(raw)
+          if (newDays !== undefined && !(newDays > 0)) throw new Error(`--new takes a number of days, not "${raw}".`)
+          const view = (await this.act({ type: 'model-catalog', refresh: p.flags.has('refresh') })) as ModelCatalogView
+          if (p.flags.has('json')) return JSON.stringify(view, null, 2)
+          const opts: CatalogOpts = { free: p.flags.has('free'), gone: p.flags.has('gone'), ...(newDays !== undefined ? { newDays } : {}) }
+          return catalogTable(view, opts, this.settings.zone())
         }
         if (p.flags.has('check')) {
           const { warnings, compared } = checkModelTable()

@@ -4,9 +4,9 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { ModelCatalog } from '../server/live/model-catalog.ts'
+import { catalogTable, ModelCatalog } from '../server/live/model-catalog.ts'
 import type { Model } from '../server/live/models.ts'
-import { freeOf, type ModelMeta } from '../shared/model-catalog.ts'
+import { type CatalogEntry, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
 import { tmp } from './tmp.ts'
 
 const at = (iso: string) => Date.parse(iso)
@@ -163,5 +163,102 @@ describe('ModelCatalog: what each read changed', () => {
     c.observe('claude', [model('claude-opus-5-5'), model('claude-sonnet-5-5')], T1)
     expect(c.entries()).toHaveLength(2)
     expect(existsSync(join(dir, 'model-catalog.json'))).toBe(false)
+  })
+})
+
+describe('ModelCatalog: the view the screens and the CLI read', () => {
+  test('view hands out the entries sorted by key, each CLI baseline and the time it was asked at, all as copies', () => {
+    const c = new ModelCatalog(true)
+    c.observe('opencode', [model('opencode/b'), model('opencode/a')], T0)
+    c.observe('claude', [model('claude-opus-5-5')], T1)
+    const v = c.view(T2)
+    expect(v.at).toBe(T2)
+    expect(v.seeded).toEqual({ opencode: T0, claude: T1 })
+    expect(v.entries.map((e) => e.key)).toEqual(['claude/claude-opus-5-5', 'opencode.opencode/a', 'opencode.opencode/b'])
+    v.seeded.pi = T3
+    v.entries[0].gone = T3
+    expect(c.view(T2).seeded).toEqual({ opencode: T0, claude: T1 })
+    expect(c.view(T2).entries[0]).not.toHaveProperty('gone')
+  })
+})
+
+describe('catalogTable: the lines of shepherdr models catalog', () => {
+  const day = (iso: string) => Date.parse(iso)
+  const BASE = day('2026-12-01T10:00:00Z')
+  const LATER = day('2026-12-03T12:00:00Z')
+  const NOW = day('2026-12-04T14:00:00Z')
+  const TIME_MOST = day('2026-12-02T01:00:00Z')
+  const entry = (key: string, o: Partial<CatalogEntry>): CatalogEntry => ({
+    key,
+    kind: key.split('.')[0].split('/')[0],
+    id: key.split('/').slice(1).join('/'),
+    label: key,
+    firstSeen: BASE,
+    lastSeen: NOW,
+    ...o,
+  })
+  const hy4: CatalogEntry = entry('opencode.opencode/hy4-flash-free', { free: 'cost', meta: { cost: { input: 0, output: 0 }, context: 1_048_576 } })
+  const nova: CatalogEntry = entry('opencode.opencode/demo-nova-free', { firstSeen: LATER, free: 'name' })
+  const deepseek: CatalogEntry = entry('opencode.opencode-go/deepseek-v4', {
+    firstSeen: BASE,
+    lastSeen: BASE,
+    gone: LATER,
+    meta: { cost: { input: 0.834, output: 2.501 }, context: 200_000 },
+  })
+  const opus: CatalogEntry = entry('claude/claude-opus-5-5', { kind: 'claude' })
+  const view = (entries: CatalogEntry[], at = NOW): ModelCatalogView => ({ entries, seeded: { claude: BASE, opencode: BASE }, at })
+  const ALL = view([hy4, nova, deepseek, opus])
+
+  test('by default the models not gone, one line each under a head, with the key, its free word, price, context and first and last seen', () => {
+    const out = catalogTable(ALL, {}, 'UTC')
+    const lines = out.split('\n')
+    expect(lines[0]).toBe('3 models not gone:')
+    expect(lines[1]).toMatch(/^Model\s+Free\s+Price\s+Context\s+First seen\s+Last seen$/)
+    expect(out).not.toContain('deepseek')
+    expect(lines.find((l) => l.startsWith('opencode.opencode/hy4-flash-free'))).toMatch(/free \(price\)\s+\$0\/\$0 per M\s+1M\s+2026-12-01\s+2026-12-04$/)
+    expect(lines.find((l) => l.startsWith('opencode.opencode/demo-nova-free'))).toMatch(/free \(name\)\s+-\s+-\s+2026-12-03\s+2026-12-04$/)
+    expect(lines.find((l) => l.startsWith('claude/claude-opus-5-5'))).toMatch(/2026-12-01\s+2026-12-04$/)
+  })
+
+  test('--free keeps the free ones, by price or by name', () => {
+    const out = catalogTable(ALL, { free: true }, 'UTC')
+    expect(out.split('\n')[0]).toBe('2 models not gone, free:')
+    expect(out).toContain('hy4-flash-free')
+    expect(out).toContain('demo-nova-free')
+    expect(out).not.toContain('claude-opus')
+  })
+
+  test('--new DAYS keeps the models first seen in the last days after their CLI baseline: a baseline model is never new', () => {
+    // the baseline is BASE for both CLIs: nova (first seen LATER) is new, hy4 and opus (first seen at the baseline) are not
+    expect(catalogTable(ALL, { newDays: 7 }, 'UTC').split('\n')[0]).toBe('1 model not gone, first seen in the last 7 days:')
+    expect(catalogTable(ALL, { newDays: 7 }, 'UTC')).toContain('demo-nova-free')
+    expect(catalogTable(ALL, { newDays: 7 }, 'UTC')).not.toContain('hy4-flash-free')
+    // a day back, nova (first seen two days ago) is out of the window
+    expect(catalogTable(ALL, { newDays: 1 }, 'UTC')).toBe('No model matches --new 1.')
+    // alone in the view, nova is still new: its CLI's baseline is in the view
+    expect(catalogTable(view([nova], NOW), { newDays: 7 }, 'UTC')).toContain('demo-nova-free')
+  })
+
+  test('--gone keeps the gone ones with the day they went, and nothing else', () => {
+    const out = catalogTable(ALL, { gone: true }, 'UTC')
+    expect(out.split('\n')[0]).toBe('1 model gone:')
+    expect(out).toContain('deepseek-v4')
+    expect(out).toContain('0.834')
+    expect(out).toContain('$0.834/$2.501 per M')
+    expect(out).toContain('200k')
+    expect(out).toContain('gone 2026-12-03')
+    expect(out).not.toContain('hy4-flash-free')
+  })
+
+  test('the days are the settings zone: a moment after midnight UTC is the day before in Sao Paulo', () => {
+    const late = view([entry('opencode.opencode/late-free', { firstSeen: TIME_MOST, free: 'name' })])
+    expect(catalogTable(late, {}, 'UTC')).toContain('2026-12-02')
+    expect(catalogTable(late, {}, 'America/Sao_Paulo')).toContain('2026-12-01')
+  })
+
+  test('a view with nothing to show says so in a sentence', () => {
+    expect(catalogTable(view([]), {}, 'UTC')).toBe('No model is kept yet: no CLI has listed one. The lists are read every ten minutes on the main machine, or now with --refresh.')
+    expect(catalogTable(view([hy4]), { free: true, gone: true }, 'UTC')).toBe('No model matches --free --gone.')
+    expect(catalogTable(view([deepseek]), {}, 'UTC')).toBe('No model matches what is listed now (not gone).')
   })
 })

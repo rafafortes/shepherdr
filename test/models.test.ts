@@ -25,7 +25,9 @@ import {
   piEnabled,
   piFrom,
   piMeta,
+  rawOf,
   read,
+  refresh,
   scopeModels,
   scopeOpencodeText,
   scopePatterns,
@@ -582,5 +584,58 @@ esac
     ].flat()
     expect(models.map((m) => m?.id)).toEqual(['claude-opus-5-5', 'gpt-6-sol', 'gemini-3.8-flash'])
     for (const m of models) expect(m).not.toHaveProperty('meta')
+  })
+})
+
+describe('a forced read of a CLI list: refresh', () => {
+  test('refresh reads the list now and keeps it as ask does; a read that fails or lists no model keeps the list it had', async () => {
+    const bin = tmp('refresh-bin')
+    const listFile = join(bin, 'list.txt')
+    writeFileSync(
+      join(bin, 'pi'),
+      `#!/bin/sh
+case "$1" in
+  --list-models) cat '${listFile}' ;;
+  --help) printf '%s\n' '  --thinking <level>  Set thinking level: off, minimal, low, medium, high' ;;
+esac
+`,
+    )
+    chmodSync(join(bin, 'pi'), 0o755)
+    const head = 'provider  model  context  thinking  images\n'
+    writeFileSync(listFile, `${head}opencode  hy4-flash  1M  yes  no\n`)
+    const path = process.env.PATH
+    const saved = process.env.PI_CODING_AGENT_DIR
+    process.env.PATH = `${bin}:${path}`
+    process.env.PI_CODING_AGENT_DIR = tmp('refresh-pi-home')
+    setModels('pi', undefined)
+    try {
+      const first = await refresh('pi')
+      expect(first?.models.map((m) => m.id)).toEqual(['opencode/hy4-flash'])
+      expect(first?.from).toBe(piFrom())
+      expect(typeof first?.at).toBe('number')
+      expect(rawOf('pi')?.models.map((m) => m.id)).toEqual(['opencode/hy4-flash'])
+
+      writeFileSync(listFile, `${head}opencode  hy4-flash  1M  yes  no\nopenrouter  nvidia/x:free  1M  no  no\n`)
+      // one read of a CLI at a time: a refresh asked while this one runs reads nothing
+      const pending = refresh('pi')
+      expect(await refresh('pi')).toBeUndefined()
+      expect((await pending)?.models.map((m) => m.id)).toEqual(['opencode/hy4-flash', 'openrouter/nvidia/x:free'])
+      expect(rawOf('pi')?.models.length).toBe(2)
+
+      // a list with no model in it is no answer: the list kept before stays
+      writeFileSync(listFile, 'nothing to read\n')
+      expect(await refresh('pi')).toBeUndefined()
+      expect(rawOf('pi')?.models.length).toBe(2)
+
+      // a read that cannot start (no pi on PATH) is no answer either
+      process.env.PATH = tmp('refresh-without-pi')
+      expect(await refresh('pi')).toBeUndefined()
+      expect(rawOf('pi')?.models.length).toBe(2)
+    } finally {
+      process.env.PATH = path
+      if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR
+      else process.env.PI_CODING_AGENT_DIR = saved
+      setModels('pi', undefined)
+    }
   })
 })

@@ -732,6 +732,13 @@ or Available models).
 - The read actions are `models-available` (each CLI's models with which are available and where each is named) and
   `models-move-blocked` (`apply: true` moves; without it, the preview).
 
+Shepherdr reads each CLI's model list every ten minutes on the main machine (the first read half a minute after start), and
+remembers per model when it was first and last seen, whether it is gone, and whether it is free: by its price where the CLI's
+list says one (OpenCode's and pi's do), by a `-free` or `:free` name otherwise (Claude Code's, Codex's and Antigravity's lists
+name no price, so only the name counts there). The record is kept in `model-catalog.json` in Shepherdr's home. A CLI's first
+read is its baseline, so its models are not news. `shepherdr models catalog` prints it: `--free`, `--new DAYS` (the last DAYS
+days, after the baseline), `--gone`, `--refresh` to read the lists first, `--json` for the whole record.
+
 ### Summary
 
 The **Summary** tab shows where the work runs, per provider and per model, and what the providers have been doing; its tab
