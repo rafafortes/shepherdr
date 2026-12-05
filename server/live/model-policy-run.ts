@@ -29,12 +29,19 @@ import { excludedKey, scopeKeyOf } from './models.ts'
 import { isLocal, keyOf } from './models-summary.ts'
 import { ownAt } from './profiles.ts'
 import { CLI_NAME, kindOf, roleKeys, type Settings } from './settings.ts'
+import { dayOf } from './usage-ledger.ts'
 
 const DAY = 86_400_000
 /** the most applied proposals kept: an undo reaches back through them, the newest last */
 const APPLIED_KEEP = 50
 /** how long a dismissed proposal stays out of the plan */
-const DISMISS_DAYS = 30
+export const DISMISS_DAYS = 30
+/** how long a proposal the chat was told of is remembered once it has left the plan: a proposal back after that is news again */
+const TOLD_DAYS = 30
+/** how many applied proposals `shepherdr models plan` lists */
+const APPLIED_SHOWN = 5
+/** how many titles the card for new proposals names before it says how many more there are */
+const NEWS_TITLES = 3
 
 /** what a worker answers: the policy is kept and run on the main machine only */
 export const POLICY_ON_MAIN = 'The model policy runs on the main machine.'
@@ -51,9 +58,11 @@ interface PolicyFile {
   /** when each dismissed proposal was dismissed, by its id */
   dismissed: Record<string, number>
   applied: PolicyApplied[]
+  /** when the chat was told of each proposal, by its id: a proposal is said once while it stays in the plan */
+  told: Record<string, number>
 }
 
-/** model-policy.json: the dismissed proposals and the applied ones */
+/** model-policy.json: the dismissed proposals, the applied ones and the proposals the chat was told of */
 export class PolicyStore {
   f: PolicyFile
   private dir: string | null
@@ -61,7 +70,7 @@ export class PolicyStore {
   constructor(memory = false) {
     this.dir = memory ? null : home()
     const raw = this.dir ? readJson<Partial<PolicyFile>>('model-policy.json', {}, this.dir) : {}
-    this.f = { dismissed: raw.dismissed ?? {}, applied: Array.isArray(raw.applied) ? raw.applied : [] }
+    this.f = { dismissed: raw.dismissed ?? {}, applied: Array.isArray(raw.applied) ? raw.applied : [], told: raw.told ?? {} }
   }
 
   save() {
@@ -238,6 +247,24 @@ export class ModelPolicy {
     return { mode: 'suggest', level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
   }
 
+  /** the proposals the chat was not told of yet, not dismissed, marked as told now: the policy's news, said once. A proposal that
+   *  left the plan is forgotten after TOLD_DAYS, so it is news again when it comes back. Nothing while the policy is off */
+  fresh(now: number): Proposal[] {
+    const site = this.site(now)
+    if (modeOf(site.settings) === 'off') return []
+    const planned = planOf(site, now).proposals
+    const hidden = this.hidden(now)
+    const f = this.store.f
+    const news = planned.filter((p) => !hidden.has(p.id) && !Object.hasOwn(f.told, p.id))
+    const ids = new Set(planned.map((p) => p.id))
+    const told = Object.fromEntries(Object.entries(f.told).filter(([id, at]) => ids.has(id) || now - at < TOLD_DAYS * DAY))
+    const forgotten = Object.keys(f.told).length - Object.keys(told).length
+    for (const p of news) told[p.id] = now
+    f.told = told
+    if (news.length || forgotten) this.store.save()
+    return news
+  }
+
   /** applies a proposal of the plan, in suggest mode only: its chain, its cap and its list in one write of the settings, all of it
    *  or none. The values it replaces are kept as an undo point */
   apply(id: string, now: number): { ok: true; applied: PolicyApplied } | { ok: false; error: string } {
@@ -302,4 +329,61 @@ export function policyAnswer(
 ): { ok: boolean; error?: string; policy: ModelPolicyView } {
   const r = a.type === 'model-policy-apply' ? policy.apply(a.id, now) : a.type === 'model-policy-dismiss' ? policy.dismiss(a.id, now) : policy.undo(a.id, now)
   return { ok: r.ok, ...(r.ok ? {} : { error: r.error }), policy: policy.view(now) }
+}
+
+/** the card the home chat gets when the plan has new proposals: one names its title, more name up to NEWS_TITLES of theirs and how
+ *  many more there are */
+export function policyNewsWords(proposals: Proposal[]): string {
+  const tail = 'Settings → Models → Policy, or shepherdr models plan.'
+  if (proposals.length === 1) return `Model policy: 1 new proposal: ${proposals[0].title}. ${tail}`
+  const shown = proposals.slice(0, NEWS_TITLES).map((p) => p.title)
+  const more = proposals.length - shown.length
+  const titles = more ? `${shown.join('; ')} and ${more} more` : shown.join('; ')
+  return `Model policy: ${proposals.length} new proposals: ${titles}. ${tail}`
+}
+
+const OFF_WORDS = 'The model policy is off. The human turns it on in Settings → Models → Policy, or with shepherdr set models.policy suggest.'
+
+/** the on positions of a chain, numbered in the order they run: `1. Claude Code its default model, 2. Codex gpt-6` */
+function chainWords(chain: ChainEntry[]): string {
+  const on = chain.filter((e) => e.cli !== 'off')
+  if (!on.length) return 'no position is on.'
+  return on.map((e, i) => `${i + 1}. ${e.cli} ${e.model === 'default' ? 'its default model' : e.model}`).join(', ')
+}
+
+/** one proposal as `shepherdr models plan` lists it: its id, its title, its reasons, the chain after it and what it writes */
+function proposalWords(p: Proposal): string {
+  const lines = [p.id, p.title, ...p.why, `The chain after: ${chainWords(p.chain)}`]
+  for (const c of p.caps ?? []) lines.push(`Cap: ${c.key} = ${c.cap}`)
+  for (const a of p.allow ?? []) lines.push(`Adds ${a.model} to ${scopeKeyOf(a.kind)}.`)
+  return lines.join('\n')
+}
+
+/** one applied proposal: its day, title and id, then its undo: the day it was undone, or the command that undoes it */
+function appliedWords(a: PolicyApplied, zone: string): string {
+  const state = a.undone === undefined ? `shepherdr models plan undo ${a.id}` : `undone ${dayOf(a.undone, zone)}`
+  return `${dayOf(a.at, zone)} ${a.title} (${a.id}) · ${state}`
+}
+
+/** the policy's view in the words of `shepherdr models plan`: off, or the chain, each proposal with what applying it writes, the
+ *  notes, how many are dismissed, and the last applied ones, newest first */
+export function planWords(view: ModelPolicyView, zone: string): string {
+  const applied = view.applied.length
+    ? [
+        'Applied:',
+        ...view.applied
+          .slice(-APPLIED_SHOWN)
+          .reverse()
+          .map((a) => appliedWords(a, zone)),
+      ].join('\n')
+    : ''
+  if (view.mode === 'off') return [OFF_WORDS, applied].filter(Boolean).join('\n\n')
+  const parts = [`Model policy: suggest, on the tasks' chain set ${view.level === 'all' ? 'Everywhere' : 'at this machine'}.\nThe chain now: ${chainWords(view.chain)}`]
+  if (!view.proposals.length) parts.push('Nothing to propose now.')
+  for (const p of view.proposals) parts.push(proposalWords(p))
+  if (view.proposals.length) parts.push(`To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for ${DISMISS_DAYS} days).`)
+  if (view.notes.length) parts.push(view.notes.join('\n'))
+  if (view.dismissed) parts.push(`${view.dismissed} dismissed.`)
+  if (applied) parts.push(applied)
+  return parts.join('\n\n')
 }

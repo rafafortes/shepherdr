@@ -191,6 +191,14 @@ describe('admit: a free model the CLI lists is offered', () => {
     expect(p.proposals[0]?.caps).toEqual([{ key: FREE, cap: 3 }])
   })
 
+  test('the review rounds of a free model that ran here are said beside its merge share, one decimal, and only when it has some', () => {
+    const with_rounds = (rounds: number | null) =>
+      plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', evidenceModel: ev({ ran: 18, owned: 18, merged: 18, rounds }) })]).proposals[0]?.why
+    expect(with_rounds(4)).toEqual(['It is free by its price.', 'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.', 'Its tasks took 4.0 review rounds on average.'])
+    expect(with_rounds(2.7)).toContain('Its tasks took 2.7 review rounds on average.')
+    expect(with_rounds(null)).toEqual(['It is free by its price.', 'The same model ran 18 tasks here and merged 100 % of the 18 it did most of.'])
+  })
+
   test('a free model that ran here says so and the share it merged; a cap it has and an allowance it lacks are written', () => {
     const models = [model(MID, { tier: 'mid' }), model(FLINT, { tier: 'free', free: 'name', context: 1_000_000, cap: 5, allowed: false, evidenceModel: ev({ ran: 9, owned: 8, merged: 6 }) })]
     const admit = plan([slot(MID), slot(null)], models).proposals[0]
@@ -284,7 +292,7 @@ describe('reorder: the tiers in the order of the rules', () => {
     expect(p).toEqual({
       proposals: [
         {
-          id: `reorder:${FREE}>${LOCAL}>${MID}`,
+          id: 'reorder:e714697f',
           kind: 'reorder',
           title: "Put the tasks' chain in tier order",
           why: ['The order is free, local, mid.', 'hy4-flash-free (free) moves ahead of qwen-a (local).'],
@@ -299,9 +307,22 @@ describe('reorder: the tiers in the order of the rules', () => {
     const models = [model(UNTIERED), model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })]
     const p = plan([slot(UNTIERED), slot(MID), slot(FREE), slot(null)], models)
     expect(p.proposals.map((x) => x.kind)).toEqual(['reorder'])
-    expect(p.proposals[0]?.id).toBe(`reorder:${UNTIERED}>${FREE}>${MID}`)
+    expect(p.proposals[0]?.id).toBe('reorder:f9ef22fc')
     expect(p.proposals[0]?.why).toEqual(['The order is free, local, mid.', 'hy4-flash-free (free) moves ahead of deepseek (mid).'])
     expect(p.proposals[0]?.chain).toEqual([entryOf(UNTIERED), entryOf(FREE), entryOf(MID), entryOf(null)])
+  })
+
+  test('the id of a reorder is a short hash of its order: the same order gives the same id, another order another one', () => {
+    const models = [model(MID, { tier: 'mid' }), model(LOCAL, { tier: 'local' }), model(FREE, { tier: 'free' }), model(UNTIERED)]
+    const id = (chain: ChainSlot[]) => plan(chain, models).proposals.find((x) => x.kind === 'reorder')?.id
+    const first = id([slot(MID), slot(LOCAL), slot(FREE), slot(null)])
+    expect(first).toMatch(/^reorder:[0-9a-f]{8}$/)
+    // the same order in a longer chain, with an off position more, is the same proposal
+    expect(id([slot(MID), slot(LOCAL), slot(FREE), slot(null), slot(null)])).toBe(first)
+    // an untiered model in front keeps its place, so the order is another one
+    const other = id([slot(UNTIERED), slot(MID), slot(FREE), slot(null)])
+    expect(other).toMatch(/^reorder:[0-9a-f]{8}$/)
+    expect(other).not.toBe(first)
   })
 
   test('nothing to move, no reorder', () => {
@@ -339,7 +360,7 @@ describe('the plan as a whole', () => {
   const p = plan(chain, models)
 
   test('proposes retire, reserve, demote, admit and reorder, in that order of kinds', () => {
-    expect(p.proposals.map((x) => x.id)).toEqual([`retire:${MID}`, `reserve:${TOP}`, `demote:${LOCAL}`, `admit:${GEM}`, `reorder:${FREE}>${LOCAL}>${MID}>${UNTIERED}>${TOP}>${FLINT}`])
+    expect(p.proposals.map((x) => x.id)).toEqual([`retire:${MID}`, `reserve:${TOP}`, `demote:${LOCAL}`, `admit:${GEM}`, 'reorder:0c5cd79c'])
     expect(p.notes).toEqual([])
   })
 

@@ -12,6 +12,7 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
+import type { ModelPolicyView } from '../../shared/model-policy.ts'
 import { TIERS, type Tier } from '../../shared/model-tiers.ts'
 import { firstInLine, maxPriorityOf, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { CAPS_KEY, humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
@@ -65,6 +66,7 @@ import * as task from './mfs.ts'
 import { boxDir } from './mfs.ts'
 import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, noModels, scopeKeyOf, scopeView } from './models.ts'
 import { type CatalogOpts, catalogTable } from './model-catalog.ts'
+import { DISMISS_DAYS, planWords } from './model-policy-run.ts'
 import { keyOf, keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
@@ -510,6 +512,24 @@ export class CliCommands {
     const r = this.engine.report(t.id, line, Number(done), left)
     const cut = r.msg !== line.replace(/\s+/g, ' ') ? ` (cut to ${STATUS_MAX} characters; ask for at most ${ROW_MAX})` : ''
     return `Noted: ${t.id} shows "${r.msg}"${cut}, ${r.progress}% done${r.left !== undefined ? `, about ${r.left} min left` : ''}.`
+  }
+
+  /** `shepherdr models plan`: the model policy's plan in words (--json: the view), and its apply, dismiss and undo of a proposal.
+   *  The three writes are the human's: a chat, an agent's or a coordinator's, reads the plan and never changes it */
+  private async planCommand(words: string[], p: Parsed, ctx: { chat?: string }): Promise<string> {
+    const [verb, id] = words
+    if (!verb) {
+      const view = (await this.act({ type: 'model-policy' })) as ModelPolicyView
+      return p.flags.has('json') ? JSON.stringify(view, null, 2) : planWords(view, this.settings.zone())
+    }
+    if (!Object.hasOwn(POLICY_WRITES, verb)) throw new Error(`shepherdr models plan takes apply, dismiss or undo with a proposal's id, or nothing; not "${verb}".`)
+    if (ctx.chat) throw new Error(POLICY_HUMAN)
+    if (!id) throw new Error(`shepherdr models plan ${verb} <id>: the id of a proposal, as the plan shows it.`)
+    const r = (await this.act({ type: POLICY_WRITES[verb as keyof typeof POLICY_WRITES], id })) as { ok: boolean; error?: string; policy: ModelPolicyView }
+    if (!r.ok) throw new Error(r.error ?? 'Nothing was changed.')
+    if (verb === 'dismiss') return `Dismissed ${id} for ${DISMISS_DAYS} days.`
+    const title = r.policy.applied.findLast((a) => a.id === id)?.title ?? id
+    return verb === 'apply' ? `Applied: ${title}.` : `Undone: ${title}.`
   }
 
   /** what a profile's change does to the waiting tasks it reaches: counted, or moved with --apply-waiting (the question on
@@ -1117,6 +1137,7 @@ export class CliCommands {
           const ranking = this.modelRanking(this.rankingQuery(p))
           return p.flags.has('json') ? JSON.stringify(ranking, null, 2) : rankingTable(ranking)
         }
+        if (a1 === 'plan') return this.planCommand(rest, p, ctx)
         if (a1 === 'catalog') {
           // --new alone is the last 7 days; --new DAYS takes its own number
           const raw = one(p, 'new')
@@ -2239,6 +2260,11 @@ async function mainCli(args: string[]): Promise<{ out: string; code: number }> {
     return { out: "The main machine's Shepherdr can't be reached right now (it may be restarting): try again in a minute.", code: 1 }
   }
 }
+
+/** the model policy's three writes, by the verb `shepherdr models plan` takes them with */
+const POLICY_WRITES = { apply: 'model-policy-apply', dismiss: 'model-policy-dismiss', undo: 'model-policy-undo' } as const
+/** what a chat is told when it asks for one of the writes: a proposal of the policy is the human's to decide */
+const POLICY_HUMAN = "A proposal of the model policy is the human's to apply, dismiss or undo: tell the human which one and why."
 
 /** Preserve all task options when a helper asks for a task on another machine. */
 /** a row's number in words, or an en dash when nothing recorded can say it */

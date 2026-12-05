@@ -69,6 +69,14 @@ export interface PolicyPlan {
   notes: string[]
 }
 
+/** a short id for a text: 32-bit FNV-1a in eight lower-case hex digits. A proposal's id is a shell word the operator types after
+ *  `shepherdr models plan apply`, so it must be short and free of `>`; the same text gives the same id, another text another one */
+function shortHash(text: string): string {
+  let h = 0x811c9dc5
+  for (const byte of new TextEncoder().encode(text)) h = Math.imul(h ^ byte, 0x01000193)
+  return (h >>> 0).toString(16).padStart(8, '0')
+}
+
 /** the entry an empty position holds: the settings' off */
 const OFF: ChainEntry = { cli: 'off', model: 'default', effort: 'default' }
 
@@ -213,8 +221,11 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
       if (m.context !== undefined) why.push(`Its context is ${contextWords(m.context)}.`)
       if (m.firstSeen !== undefined) why.push(`It was first seen ${agoWords(now, m.firstSeen)}.`)
       const ev = m.evidenceModel
-      if (ev && ev.owned > 0) why.push(`The same model ran ${ev.ran} tasks here and merged ${pct(ev.merged / ev.owned)} % of the ${ev.owned} it did most of.`)
-      else why.push(`It never ran here, so it starts with at most ${rules.trialCap} at once.`)
+      if (ev && ev.owned > 0) {
+        why.push(`The same model ran ${ev.ran} tasks here and merged ${pct(ev.merged / ev.owned)} % of the ${ev.owned} it did most of.`)
+        // the share alone flatters a model whose tasks took many review rounds, so the rounds are said beside it
+        if (ev.rounds !== null) why.push(`Its tasks took ${ev.rounds.toFixed(1)} review rounds on average.`)
+      } else why.push(`It never ran here, so it starts with at most ${rules.trialCap} at once.`)
       const proposal: Proposal = { id: `admit:${m.key}`, kind: 'admit', key: m.key, title: `Try ${m.label}, a free model`, why, chain: admitted(chain, m, tierAt) }
       if (m.cap === null) proposal.caps = [{ key: m.key, cap: rules.trialCap }]
       if (!m.allowed) proposal.allow = [{ kind: m.kind, model: m.model }]
@@ -247,7 +258,7 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
     })
     const newOn = onSlots.map((p) => nameOf(chain[from[p]]))
     proposals.push({
-      id: `reorder:${newOn.join('>')}`,
+      id: `reorder:${shortHash(newOn.join('>'))}`,
       kind: 'reorder',
       title: "Put the tasks' chain in tier order",
       why: [`The order is ${rules.order.join(', ')}.`, ...moves.slice(0, NAMED)],

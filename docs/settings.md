@@ -367,19 +367,9 @@
   `shepherdr set models.tiers "opencode.opencode-go/*=mid, pi.spark/*=local" --machine`; `off` keeps no entry, so only the
   rules apply. It is set Everywhere or at this machine, never per space, and only by the human: a coordinator's chat and a
   task's agent cannot set it. A bad tier, a bad pattern or a pattern given twice is refused where it is set.
-- **Model policy** (`models.policy`, the Machine section, under the tiers): `off` (the default) proposes nothing; `suggest`
-  plans changes to the tasks' chain from each model's tier, whether its CLI still lists it, its cap, and the evidence of its
-  finished tasks: a model that left its list is taken out, a top-tier one is kept for review, one taken off for its own faults
-  often enough moves to the end, a free model the policy may offer is tried after the last free position, and the chain is
-  put in tier order. A proposal is applied only when the human applies it, all of its changes at once, and an undo puts back
-  each value it replaced. It is set Everywhere or at this machine, and only by the human.
-- **Free models the policy may offer** (`models.policy.admit`, under the model policy): glob patterns on model keys, comma
-  separated, naming whose free models the policy may propose: the default is `opencode.opencode/*, opencode.opencode-go/*,
-  pi.commandcode/*`; `off` offers none. A free model the CLI lists and the chain does not run yet is proposed only when it
-  matches a pattern here. At most 50 patterns, each given once.
-- **Tiers of the tasks' chain, in order** (`models.policy.order`, under the model policy): the tiers the policy puts the
-  tasks' chain in, in this order, each one of `free`, `local`, `mid` or `top`, none twice, at least one. The default is
-  `free, local, mid`; a position of a tier not listed is never moved.
+- **Model policy** (`models.policy`, `models.policy.admit` and `models.policy.order`, the Machine section, under the tiers): the
+  planner that proposes changes to the tasks' chain, and the human who applies them. [Model policy](#model-policy) says what it
+  reads, proposes and writes.
 - Secrets (How Shepherdr runs) holds the keys, tokens and passwords agents use, by name: add, replace and remove them
   in masked boxes, Everywhere, for a machine or for a space; the most specific one wins. An agent that needs one asks
   with `shepherdr secret ask NAME --why "…"`: its chat shows a masked box, and the agent is told by name once it is
@@ -764,7 +754,67 @@ read is its baseline, so its models are not news. `shepherdr models catalog` pri
 days, after the baseline), `--gone`, `--tier free|local|mid|top` (each model's tier: see Model tiers above),
 `--refresh` to read the lists first, `--json` for the whole record. A new free model, or one that
 turned free, is said in a card in the home chat; a model that left its CLI's list or stopped being free while a chain still names it
-is said in a card and an alert.
+is said in a card and an alert. New proposals of the [model policy](#model-policy) are said in a card of their own.
+
+### Model policy
+
+The model policy proposes changes to the tasks' chain, the models a task starts on and falls back to (see [A chain of
+backups](#a-chain-of-backups)). Its switch is `models.policy`: `off` (the default) proposes nothing, and `suggest` plans the
+changes and shows them as proposals. In suggest mode nothing is applied by itself: the human applies a proposal, dismisses it,
+or undoes an applied one, in Settings → Models → Policy or with `shepherdr models plan`. An agent cannot, and no refresh or
+restart does. It is set Everywhere (`shepherdr set models.policy suggest`) or at this machine (with `--machine`), and only by
+the human: a coordinator's chat and a task's agent cannot set the three keys.
+
+**What it reads.** This machine's tasks' chain, as this machine reads it, and for each model it knows:
+
+- the model catalog (above): whether its CLI still lists it, when it was first seen, whether it is free, and its tier from
+  `models.tiers`;
+- its cap in `models.maxAtOnce`, and its CLI's list (`<cli>.models`);
+- the evidence of the tasks finished in the last 14 days. A task is credited to the model that did most of its work, not to the
+  model it started on: a task that started on a full primary and was finished by its backup counts for the backup. A takeover
+  counts against the model it was taken off for a fault of its own; a sign-out counts against no model. Every rate
+  comes with its 95 % interval, so a rate on a few tasks says how little it knows.
+
+**The proposals.** There are five kinds, with the thresholds the planner has (`POLICY_RULES` in `server/live/model-policy.ts`):
+
+- **Retire**: a model its CLI no longer lists is taken out of the chain, unless it is the only model the chain runs.
+- **Reserve**: a top-tier model is taken out of the chain and kept for review and coordination, so the tasks do not spend it on
+  work a cheaper model does. Not when it is the only model the chain runs.
+- **Demote**: a model taken off for a fault of its own in at least 15 % of its tasks, at 95 % confidence (the lower end of the
+  interval is 15 % or more), over 8 tasks or more, moves to the end of the chain, where a task reaches it last.
+- **Admit**: a free model the CLI lists and the chain does not run yet is tried after the last free position of the chain, or
+  after the first position when no free one is on, so an untried model is never the primary. It gets a cap of 1 when it has none.
+  Only the free models `models.policy.admit` names are offered, at most ten at once, and only where the chain has an off position
+  to take them. A model with a cap of 0 is never offered. The default names OpenCode's and Command Code's free models
+  (`opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*`); `off` offers none.
+- **Reorder**: the positions of the tiers in `models.policy.order` (`free, local, mid` by default) are filled in that order; a
+  position of a tier the order leaves out keeps its place.
+
+**What applying writes.** A proposal is one write of the settings, all of it or none: the chain, at this machine when this machine
+sets any key of the tasks' chain and Everywhere otherwise; the cap an admit gives its model; and the model added to its CLI's list
+when the list leaves it out (a list that says `none` is replaced by the model, any other list gets it appended, and an empty or
+`all` list is left alone). Applying keeps the values it replaced, so **Undo** puts each one back where it still reads as the apply
+left it. An undo is refused, and says so, once a value it wrote has changed by hand: that change is then made by hand. The last 50
+applied proposals are kept. **Dismiss** hides a proposal for 30 days.
+
+**What it does not reach.** The reviewer's, coordinator's and advisor's chains, and the chains of a priority ([Models by
+priority](#models-by-priority)), are not planned or written. A space that sets its own tasks' chain keeps it, and the plan names
+those spaces. A worker keeps no policy: the policy runs on the main machine.
+
+**New proposals.** Each catalog read (every ten minutes on the main machine) tells the home chat of the proposals it has not told
+of yet, in one card: `Model policy: 1 new proposal: <title>. Settings → Models → Policy, or shepherdr models plan.`, or with more,
+up to three titles and how many more. No alert is raised. A proposal is said once while it stays in the plan; one that has left
+the plan is forgotten after 30 days, so it is said again if it comes back. A dismissed proposal is never said.
+
+**The command.** `shepherdr models plan` prints the plan: the chain now, each proposal with its reasons, the chain after it and
+what it writes, the notes, how many are dismissed, and the last five applied ones with their undo. `--json` prints the view.
+`shepherdr models plan apply <id>`, `dismiss <id>` and `undo <id>` make the three writes and answer in one line. A chat, an
+agent's or a coordinator's, can read the plan, but its writes are refused: the human applies, dismisses and undoes.
+
+**Where it is kept.** `model-policy.json` in Shepherdr's home: the dismissed proposals, the applied ones with the values each write
+replaced, and the proposals the chat was told of. The screen and the command use four actions: `model-policy` answers the view;
+`model-policy-apply`, `model-policy-dismiss` and `model-policy-undo` take a proposal's `id`, and each answers whether it held, why
+not, and the view after it.
 
 ### Summary
 

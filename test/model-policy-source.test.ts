@@ -1,6 +1,8 @@
 // The model policy on the live source and in the demo: the four actions answer the view and each write's answer, an admit
-// applied changes the tasks' chain the settings give and undo puts it back, and the demo's own policy lists its free model
-// and round-trips an apply and an undo. Every CLI is read through a fake read, never a real CLI.
+// applied changes the tasks' chain the settings give and undo puts it back, a new proposal is one card in the home chat,
+// `shepherdr models plan` reads the plan and applies, dismisses or undoes a proposal (never from an agent's chat), and the
+// demo's own policy lists its free model and round-trips an apply and an undo. Every CLI is read through a fake read, never a
+// real CLI.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Model } from '../server/live/models.ts'
@@ -16,6 +18,8 @@ delete process.env.SHEPHERDR_MAIN
 const { LiveSource } = await import('../server/live/source.ts')
 const { DemoWorld } = await import('../server/demo/world.ts')
 const { DEMO_HOST } = await import('../server/demo/data.ts')
+const { ModelCatalog } = await import('../server/live/model-catalog.ts')
+const { placeId } = await import('../server/live/places.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
@@ -76,6 +80,101 @@ describe('the model policy on the live source', () => {
       ok: false,
       error: 'There is no such proposal now: look at the plan again.',
     })
+  })
+})
+
+describe('the policy in the home chat and on `shepherdr models plan`', () => {
+  const LUMEN = 'opencode.opencode/lumen-free'
+  const LUMEN_ID = `admit:${LUMEN}`
+  /** the model id the chain runs, as chainKeys reads it */
+  const LUMEN_MODEL = 'opencode/lumen-free'
+  const TITLE = 'Try opencode/lumen-free, a free model'
+  const TAIL = 'Settings → Models → Policy, or shepherdr models plan.'
+  const MINIMAX_ID = 'admit:opencode.opencode/minimax-free'
+  const cli = (args: string[], ctx: { chat?: string } = {}) => src.cli(['models', 'plan', ...args], ctx)
+  // the cards the policy and the catalog posted to the home chat, each kind from its start
+  const cards = (kind: string) =>
+    src.chats
+      .log(placeId.home())
+      .posted.filter((p) => p.id.startsWith(kind))
+      .map((p) => p.card?.text)
+
+  test('a new free model in suggest mode is one policy card, once; the catalog says its own card too', async () => {
+    expect(src.settings.set(POLICY_KEY, 'suggest', 'all').ok).toBe(true)
+    src.catalog = new ModelCatalog(true)
+    const minimax = m('opencode/minimax-free', FREE)
+    const lumen = m('opencode/lumen-free', FREE)
+    // the home chat is open on a screen, so the card is pushed to that screen as well as kept
+    src.watch([placeId.home()], [])
+    // the baseline: what is listed now is told of, so the new model is the only news
+    await src.refreshCatalog(NOW - 3 * DAY, reading({ opencode: [minimax] }))
+    const policyBefore = cards('model-policy:').length
+    const catalogBefore = cards('model-catalog:').length
+    await src.refreshCatalog(NOW - 2 * DAY, reading({ opencode: [minimax, lumen] }))
+    expect(cards('model-policy:').slice(policyBefore)).toEqual([`Model policy: 1 new proposal: ${TITLE}. ${TAIL}`])
+    expect(
+      cards('model-catalog:')
+        .slice(catalogBefore)
+        .some((t) => t?.startsWith('New free model: opencode.opencode/lumen-free')),
+    ).toBe(true)
+    // a second read of the same list says nothing more about the policy
+    await src.refreshCatalog(NOW - DAY, reading({ opencode: [minimax, lumen] }))
+    expect(cards('model-policy:')).toHaveLength(policyBefore + 1)
+    src.watch([], [])
+  })
+
+  test('the plan in words, and --json is the view', async () => {
+    const words = await cli([])
+    expect(words).toMatchObject({ code: 0 })
+    expect(words.out).toContain("Model policy: suggest, on the tasks' chain set Everywhere.")
+    expect(words.out).toContain(`${LUMEN_ID}\n${TITLE}\n`)
+    expect(words.out).toContain('To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for 30 days).')
+    const json = JSON.parse((await cli(['--json'])).out) as ModelPolicyView
+    expect(json.mode).toBe('suggest')
+    expect(json.proposals.map((p) => p.id)).toContain(LUMEN_ID)
+  })
+
+  test("an agent's chat reads the plan, and is refused each write with the human's sentence", async () => {
+    const chat = placeId.home()
+    const refused = "A proposal of the model policy is the human's to apply, dismiss or undo: tell the human which one and why.\n"
+    for (const verb of ['apply', 'dismiss', 'undo']) expect(await cli([verb, LUMEN_ID], { chat })).toEqual({ out: refused, code: 1 })
+    expect(await cli([], { chat })).toMatchObject({ code: 0 })
+  })
+
+  test('the words a write needs: an id, a known verb, and the error an unknown id gets', async () => {
+    expect(await cli(['nope'])).toEqual({ out: 'shepherdr models plan takes apply, dismiss or undo with a proposal\'s id, or nothing; not "nope".\n', code: 1 })
+    expect(await cli(['apply'])).toEqual({ out: 'shepherdr models plan apply <id>: the id of a proposal, as the plan shows it.\n', code: 1 })
+    expect(await cli(['apply', 'admit:opencode.opencode/none'])).toEqual({
+      out: 'That proposal no longer holds: the settings or the model lists changed. Look at the plan again.\n',
+      code: 1,
+    })
+    expect(await cli(['dismiss', 'admit:opencode.opencode/none'])).toEqual({ out: 'There is no such proposal now: look at the plan again.\n', code: 1 })
+  })
+
+  test('apply, then undo, then dismiss: each answered in words, and the plan shows what was applied and what is dismissed', async () => {
+    expect(chainKeys(src.settings)).not.toContain(LUMEN_MODEL)
+    expect(await cli(['apply', LUMEN_ID])).toEqual({ out: `Applied: ${TITLE}.\n`, code: 0 })
+    expect(chainKeys(src.settings)).toContain(LUMEN_MODEL)
+    expect((await cli([])).out).toContain(`Applied:\n`)
+    expect((await cli([])).out).toContain(`(${LUMEN_ID}) · shepherdr models plan undo ${LUMEN_ID}`)
+
+    expect(await cli(['undo', LUMEN_ID])).toEqual({ out: `Undone: ${TITLE}.\n`, code: 0 })
+    expect(chainKeys(src.settings)).not.toContain(LUMEN_MODEL)
+    expect(await cli(['undo', LUMEN_ID])).toEqual({ out: 'Nothing to undo: no applied proposal of that id is left.\n', code: 1 })
+
+    // the minimax offer was dismissed by the policy tests above, and the lumen one is dismissed here: two hidden
+    expect(await cli(['dismiss', LUMEN_ID])).toEqual({ out: `Dismissed ${LUMEN_ID} for 30 days.\n`, code: 0 })
+    const out = (await cli([])).out
+    expect(out).toContain('2 dismissed.')
+    expect(out.split('\n')).not.toContain(LUMEN_ID)
+    expect(out.split('\n')).not.toContain(MINIMAX_ID)
+  })
+
+  test('off: the plan says so, with what was applied, and the chat still reads it', async () => {
+    expect(src.settings.set(POLICY_KEY, 'off', 'all').ok).toBe(true)
+    expect((await cli([])).out.startsWith('The model policy is off. The human turns it on in Settings → Models → Policy')).toBe(true)
+    expect(await cli(['apply', LUMEN_ID])).toEqual({ out: 'The model policy is off.\n', code: 1 })
+    expect(src.settings.set(POLICY_KEY, 'suggest', 'all').ok).toBe(true)
   })
 })
 

@@ -99,7 +99,7 @@ import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
 import { type CatalogNews, ModelCatalog, newsOf, tierIn } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
-import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer } from './model-policy-run.ts'
+import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer, policyNewsWords } from './model-policy-run.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { capsTextOf, configuredOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -913,6 +913,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         if (c) events.push(...this.catalog.observe(kind, [...c.models, ...(c.others ?? [])], now))
       }
       this.catalogReport(newsOf(events, (key) => this.catalogUse(key)))
+      this.policyTell(now)
       return events
     } finally {
       this.catalogReading = false
@@ -946,6 +947,18 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
           tag: `model-catalog:${n.keys[0]}`,
         })
     }
+    if (this.watched.includes(home)) this.emit('chat', home)
+    this.emit('snapshot')
+  }
+
+  /** the model policy's proposals the chat was not told of yet, as one card in the home chat (the catalog's news is said the same
+   *  way). No alert: a proposal is the human's to decide, and the card says where it is */
+  private policyTell(now: number) {
+    const news = this.policy.fresh(now)
+    if (!news.length) return
+    const home = placeId.home()
+    const id = `model-policy:${randomUUID().slice(0, 8)}`
+    this.chats.post(home, { id, card: { id, text: policyNewsWords(news) } })
     if (this.watched.includes(home)) this.emit('chat', home)
     this.emit('snapshot')
   }

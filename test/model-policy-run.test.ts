@@ -2,17 +2,18 @@
 // model the planner sees is what its catalog row, its caps and its evidence say (or, for a model the catalog does not hold,
 // its own); an admit writes its chain, cap and list in one go and undo puts each value back; a refused write keeps nothing; a
 // dismissed proposal stays out for 30 days; undo is refused after a hand change; and each CLI kind's chain entry gets its key.
-// The live settings keep a file of their own, so the scope lists of models.ts are read as they are on a machine.
+// The live settings keep a file of their own, so the scope lists of models.ts are read as they are on a machine. The news of
+// the plan (fresh, policyNewsWords) and the words of `shepherdr models plan` (planWords) are checked here too.
 import { afterEach, describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { setAccountsForTest } from '../server/live/cli-accounts.ts'
 import type { EvalTaskRecord } from '../server/live/eval-ledger.ts'
 import { ModelCatalog, tierIn } from '../server/live/model-catalog.ts'
-import { ModelPolicy, PolicyStore, policyAnswer } from '../server/live/model-policy-run.ts'
+import { ModelPolicy, PolicyStore, planWords, policyAnswer, policyNewsWords } from '../server/live/model-policy-run.ts'
 import type { Model } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
-import type { PolicyApplied } from '../shared/model-policy.ts'
+import type { ChainEntry, ModelPolicyView, PolicyApplied, Proposal } from '../shared/model-policy.ts'
 import { tmp } from './tmp.ts'
 
 const DAY = 86_400_000
@@ -444,5 +445,149 @@ describe('the store', () => {
       if (prev === undefined) delete process.env.SHEPHERDR_HOME
       else process.env.SHEPHERDR_HOME = prev
     }
+  })
+})
+
+describe('the news of the plan: a proposal the chat is told of is not told again', () => {
+  test('off says nothing; suggest says a new proposal once, and a later read says nothing', () => {
+    const store = new PolicyStore(true)
+    expect(policyOf(suggesting({ 'models.policy': 'off' }), withFree(), [], () => undefined, store).fresh(NOW)).toEqual([])
+    expect(store.f.told).toEqual({})
+    const policy = policyOf(suggesting(), withFree(), [], () => undefined, store)
+    expect(policy.fresh(NOW).map((p) => p.id)).toEqual([ADMIT])
+    expect(store.f.told).toEqual({ [ADMIT]: NOW })
+    expect(policy.fresh(NOW + DAY)).toEqual([])
+  })
+
+  test('a dismissed proposal is never news', () => {
+    const policy = policyOf(suggesting(), withFree(), [], () => undefined, new PolicyStore(true))
+    expect(policy.dismiss(ADMIT, NOW)).toEqual({ ok: true })
+    expect(policy.fresh(NOW)).toEqual([])
+  })
+
+  test('a told id that left the plan is forgotten after 30 days, so it is news again when it comes back', () => {
+    const store = new PolicyStore(true)
+    expect(
+      policyOf(suggesting(), withFree(), [], () => undefined, store)
+        .fresh(NOW)
+        .map((p) => p.id),
+    ).toEqual([ADMIT])
+    const gone = policyOf(suggesting(), catalogOf({ opencode: [] }), [], () => undefined, store)
+    expect(gone.fresh(NOW + 10 * DAY)).toEqual([])
+    expect(store.f.told).toEqual({ [ADMIT]: NOW })
+    expect(gone.fresh(NOW + 31 * DAY)).toEqual([])
+    expect(store.f.told).toEqual({})
+    expect(
+      policyOf(suggesting(), withFree(), [], () => undefined, store)
+        .fresh(NOW + 31 * DAY)
+        .map((p) => p.id),
+    ).toEqual([ADMIT])
+  })
+})
+
+describe('policyNewsWords: the card for new proposals', () => {
+  const TAIL = 'Settings → Models → Policy, or shepherdr models plan.'
+  const titled = (...titles: string[]): Proposal[] => titles.map((title, i): Proposal => ({ id: `admit:m${i}`, kind: 'admit', title, why: [], chain: [] }))
+
+  test('one proposal names its title', () => {
+    expect(policyNewsWords(titled('Try m0, a free model'))).toBe(`Model policy: 1 new proposal: Try m0, a free model. ${TAIL}`)
+  })
+
+  test('two and three name every title; four and five name three, then how many more', () => {
+    expect(policyNewsWords(titled('A', 'B'))).toBe(`Model policy: 2 new proposals: A; B. ${TAIL}`)
+    expect(policyNewsWords(titled('A', 'B', 'C'))).toBe(`Model policy: 3 new proposals: A; B; C. ${TAIL}`)
+    expect(policyNewsWords(titled('A', 'B', 'C', 'D'))).toBe(`Model policy: 4 new proposals: A; B; C and 1 more. ${TAIL}`)
+    expect(policyNewsWords(titled('A', 'B', 'C', 'D', 'E'))).toBe(`Model policy: 5 new proposals: A; B; C and 2 more. ${TAIL}`)
+  })
+})
+
+describe('planWords: shepherdr models plan in words', () => {
+  const CLAUDE: ChainEntry = { cli: 'Claude Code', model: 'claude-opus-5-5', effort: 'default' }
+  const OFF_POS: ChainEntry = { cli: 'off', model: 'default', effort: 'default' }
+  const OFF_WORDS = 'The model policy is off. The human turns it on in Settings → Models → Policy, or with shepherdr set models.policy suggest.'
+  const HEAD = "Model policy: suggest, on the tasks' chain set Everywhere.\nThe chain now: 1. Claude Code claude-opus-5-5"
+  const TO_APPLY = 'To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for 30 days).'
+  const view = (over: Partial<ModelPolicyView> = {}): ModelPolicyView => ({
+    mode: 'suggest',
+    level: 'all',
+    chain: [CLAUDE, OFF_POS],
+    proposals: [],
+    notes: [],
+    dismissed: 0,
+    applied: [],
+    at: NOW,
+    ...over,
+  })
+  const applied = (n: number, over: Partial<PolicyApplied> = {}): PolicyApplied => ({ id: `admit:m${n}`, at: NOW - n * DAY, title: `Try m${n}`, writes: [], ...over })
+
+  test('off says so, and lists what was applied when there is one', () => {
+    expect(planWords(view({ mode: 'off' }), 'UTC')).toBe(OFF_WORDS)
+    expect(planWords(view({ mode: 'off', applied: [applied(1)] }), 'UTC')).toBe(`${OFF_WORDS}\n\nApplied:\n2026-12-04 Try m1 (admit:m1) · shepherdr models plan undo admit:m1`)
+  })
+
+  test('suggest with no proposal says so, names the on positions only, and says where the chain is set', () => {
+    expect(planWords(view(), 'UTC')).toBe(`${HEAD}\n\nNothing to propose now.`)
+    const chain = [CLAUDE, { cli: 'Codex', model: 'default', effort: 'default' }, OFF_POS]
+    expect(planWords(view({ level: 'machine', chain }), 'UTC')).toBe(
+      "Model policy: suggest, on the tasks' chain set at this machine.\nThe chain now: 1. Claude Code claude-opus-5-5, 2. Codex its default model\n\nNothing to propose now.",
+    )
+    expect(planWords(view({ chain: [OFF_POS] }), 'UTC')).toContain('The chain now: no position is on.\n\nNothing to propose now.')
+  })
+
+  test('a proposal with a cap and a list: its reasons, the chain after it, what it writes, and how to apply it', () => {
+    const admit: Proposal = {
+      id: `admit:${MINIMAX}`,
+      kind: 'admit',
+      key: MINIMAX,
+      title: 'Try opencode/minimax-free, a free model',
+      why: ['It is free by its price.', 'It never ran here, so it starts with at most 1 at once.'],
+      chain: [CLAUDE, { cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' }],
+      caps: [{ key: MINIMAX, cap: 1 }],
+      allow: [{ kind: 'opencode', model: 'opencode/minimax-free' }],
+    }
+    expect(planWords(view({ level: 'machine', proposals: [admit] }), 'UTC')).toBe(
+      [
+        "Model policy: suggest, on the tasks' chain set at this machine.\nThe chain now: 1. Claude Code claude-opus-5-5",
+        [
+          ADMIT,
+          'Try opencode/minimax-free, a free model',
+          'It is free by its price.',
+          'It never ran here, so it starts with at most 1 at once.',
+          'The chain after: 1. Claude Code claude-opus-5-5, 2. OpenCode opencode/minimax-free',
+          `Cap: ${MINIMAX} = 1`,
+          'Adds opencode/minimax-free to opencode.models.',
+        ].join('\n'),
+        TO_APPLY,
+      ].join('\n\n'),
+    )
+  })
+
+  test('the notes come after the proposals, then how many are dismissed, then the applied ones', () => {
+    expect(planWords(view({ notes: ['One note.', 'Another note.'], dismissed: 2 }), 'UTC')).toBe(`${HEAD}\n\nNothing to propose now.\n\nOne note.\nAnother note.\n\n2 dismissed.`)
+  })
+
+  test('the last five applied, newest first: undone ones name the day, the others the command that undoes them', () => {
+    // applied oldest first; the newest, applied yesterday, is undone today
+    const list = [applied(6), applied(5), applied(4), applied(3), applied(2), applied(1, { undone: NOW })]
+    expect(planWords(view({ applied: list }), 'UTC')).toBe(
+      [
+        `${HEAD}\n\nNothing to propose now.`,
+        [
+          'Applied:',
+          '2026-12-04 Try m1 (admit:m1) · undone 2026-12-05',
+          '2026-12-03 Try m2 (admit:m2) · shepherdr models plan undo admit:m2',
+          '2026-12-02 Try m3 (admit:m3) · shepherdr models plan undo admit:m3',
+          '2026-12-01 Try m4 (admit:m4) · shepherdr models plan undo admit:m4',
+          '2026-11-30 Try m5 (admit:m5) · shepherdr models plan undo admit:m5',
+        ].join('\n'),
+      ].join('\n\n'),
+    )
+  })
+
+  test('the words of a live policy: its plan is what it proposes, the same as the view', () => {
+    const policy = policyOf(suggesting(), withFree())
+    const words = planWords(policy.view(NOW), 'UTC')
+    expect(words).toContain(`${ADMIT}\nTry opencode/minimax-free, a free model`)
+    expect(words).toContain(TO_APPLY)
   })
 })

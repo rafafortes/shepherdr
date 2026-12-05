@@ -442,6 +442,15 @@ export const TOPIC = {
                                                  CLI's first read, --gone only those gone (by default the models not gone),
                                                  --tier TIER only that tier, --refresh reads the lists first; as JSON it is
                                                  the whole catalog
+  shepherdr models plan [--json]                 the model policy's plan for the tasks' chain (Settings → Models →
+                                                 Policy): in suggest mode each proposal with its reasons, the chain
+                                                 after it, and what applying it writes; the notes; the last applied
+                                                 ones. As JSON it is the view
+  shepherdr models plan apply <id>               applies a proposal of the plan (its chain, its cap and its list, all
+                                                 of it or none); the human's alone, an agent's chat is refused
+  shepherdr models plan dismiss <id>             hides a proposal of the plan for 30 days
+  shepherdr models plan undo <id>                puts back what applying a proposal replaced, where each value still
+                                                 reads as the apply left it
   shepherdr profile list [--json]                the saved profiles (named settings of this machine, see Models), which one is in
                                                  force, and the undo point
   shepherdr profile save <name> [--limits] [--force]

@@ -1535,3 +1535,12 @@ by priority; the hits are the word "kept" in its ordinary sense and the spaces' 
 only (`gh issue list -R eliasstravik/shepherdr --state all --search 'priority model reserve'`, nothing). Nothing to port: a model
 kept for a priority (`models.minPriority`), its skip-to-backup chain rule and the Priority tab's section are built here, on
 the priority levels of the section above.
+
+## Not from upstream: the model catalog, tiers, evidence and the policy in suggest mode, built here
+
+Checked on 2026-12-05 against `upstream/main` (`e727b5d9`, Shepherdr 3.2.33) and `upstream/v2.0` (`ebb17d58`), read only. Searched
+in their code, issues and pull requests: no discovery of the models a CLI lists over time, no tiering of models, no free-model
+work and no ranking of models by what their finished tasks say. Nothing to port: the catalog (`shepherdr models catalog`, each CLI's
+list read every ten minutes on the main machine), the tiers (`models.tiers`), the evidence per model (`model-evidence.ts`) and the
+policy that proposes changes to the tasks' chain in suggest mode (`models.policy`, `model-policy-run.ts`, `shepherdr models plan`)
+are built here. The settings page ([Model policy](settings.md#model-policy)) says what each does.
