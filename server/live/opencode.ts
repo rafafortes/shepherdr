@@ -5,6 +5,7 @@ import { Database, type Statement } from 'bun:sqlite'
 import { appendFileSync, existsSync, fstatSync, mkdirSync, openSync, readSync, closeSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { ModelMeta } from '../../shared/model-catalog.ts'
 import { ownShellRules } from './readers/own-commands.ts'
 
 const API_TIMEOUT = 60_000
@@ -126,6 +127,40 @@ export interface OpencodeModel {
   label: string
   /** the variants OpenCode offers, as efforts (may be empty, or not ordinal) */
   efforts: string[]
+  /** its price, context, status and release, where OpenCode's answer says them (metaOfOpencode) */
+  meta?: ModelMeta
+}
+
+/** the fields of one model in OpenCode's model.list answer that its meta is read from; each may be missing or of another type */
+interface RawOpencodeModel {
+  cost?: unknown
+  limit?: { context?: unknown }
+  status?: unknown
+  time?: { released?: unknown }
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : undefined)
+
+/**
+ * The facts OpenCode's answer gives about one model, as a ModelMeta. Its cost is a list of tiers (a price by context size):
+ * the first tier is the base price, the one a model is free or paid by. A field that is missing or of another type is left
+ * out, and an answer of any other shape is never an error: nothing useful at all is undefined.
+ */
+export function metaOfOpencode(raw: unknown): ModelMeta | undefined {
+  const m = (raw && typeof raw === 'object' ? raw : {}) as RawOpencodeModel
+  const tier = (Array.isArray(m.cost) ? m.cost[0] : m.cost) as { input?: unknown; output?: unknown } | undefined
+  const input = num(tier?.input)
+  const output = num(tier?.output)
+  const context = num(m.limit?.context)
+  const released = num(m.time?.released)
+  const status = typeof m.status === 'string' && m.status ? m.status : undefined
+  const meta: ModelMeta = {
+    ...(input !== undefined && output !== undefined ? { cost: { input, output } } : {}),
+    ...(context !== undefined ? { context } : {}),
+    ...(status ? { status } : {}),
+    ...(released !== undefined ? { released } : {}),
+  }
+  return Object.keys(meta).length ? meta : undefined
 }
 
 /** the models OpenCode has enabled, grouped by provider (a stable sort: each provider keeps OpenCode's order) */
@@ -134,11 +169,15 @@ export async function listModels(cwd: string = tmpdir()): Promise<OpencodeModel[
   if (!Array.isArray(data)) throw new Error('opencode model.list gave no model list')
   return data
     .filter((m) => m?.enabled !== false && typeof m?.providerID === 'string' && typeof m?.id === 'string')
-    .map((m) => ({
-      id: `${m.providerID}/${m.id}`,
-      label: `${m.providerID}/${m.id}`,
-      efforts: Array.isArray(m.variants) ? m.variants.map((v: { id: string }) => v.id) : [],
-    }))
+    .map((m) => {
+      const meta = metaOfOpencode(m)
+      return {
+        id: `${m.providerID}/${m.id}`,
+        label: `${m.providerID}/${m.id}`,
+        efforts: Array.isArray(m.variants) ? m.variants.map((v: { id: string }) => v.id) : [],
+        ...(meta ? { meta } : {}),
+      }
+    })
     .map((m, i) => ({ m, i, provider: providerOf(m.id) }))
     .sort((a, b) => (a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : a.i - b.i))
     .map(({ m }) => m)

@@ -18,11 +18,13 @@ import {
   nearest,
   opencodeFrom,
   opencodeList,
+  parseAgy,
   parseClaude,
   parseCodex,
   parsePi,
   piEnabled,
   piFrom,
+  piMeta,
   read,
   scopeModels,
   scopeOpencodeText,
@@ -31,6 +33,8 @@ import {
   setModels,
   setOpencodeScope,
   stillHolds,
+  withMeta,
+  type CliModels,
 } from '../server/live/models.ts'
 import { opencodeConfigDir, opencodeDataDir } from '../server/live/opencode.ts'
 import { tmp } from './tmp.ts'
@@ -489,5 +493,94 @@ describe('which harnesses offer a provider', () => {
       setModels('pi', undefined)
       setModels('opencode', undefined)
     }
+  })
+})
+
+describe("the price facts of pi's models, from its own catalog", () => {
+  test("pi's models-store.json gives each model its price per million tokens and context window, keyed provider/model; nothing when it is missing or broken", () => {
+    const dir = tmp('pi-meta')
+    writeFileSync(
+      join(dir, 'models-store.json'),
+      JSON.stringify({
+        opencode: {
+          models: [
+            { id: 'hy4-flash-free', provider: 'opencode', cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 1048576 },
+            { id: 'hy4', provider: 'opencode', cost: { input: 0.834, output: 2.501, cacheRead: 0.042, cacheWrite: 0 }, contextWindow: null },
+            { id: 'nocost', provider: 'opencode', contextWindow: 8000 },
+            { id: 'bare', provider: 'opencode' },
+            { cost: { input: 1, output: 1 } },
+            null,
+          ],
+          checkedAt: 1,
+        },
+        'not-a-provider': 'text',
+        broken: { models: 'nope' },
+      }),
+    )
+    expect(piMeta(dir)).toEqual({
+      'opencode/hy4-flash-free': { cost: { input: 0, output: 0 }, context: 1048576 },
+      'opencode/hy4': { cost: { input: 0.834, output: 2.501 } },
+      'opencode/nocost': { context: 8000 },
+    })
+    expect(piMeta(tmp('pi-meta-none'))).toEqual({})
+    writeFileSync(join(dir, 'models-store.json'), '{ not json')
+    expect(piMeta(dir)).toEqual({})
+  })
+
+  test('withMeta puts what the catalog says on the models it names; the others keep none, and the list it was given is not changed', () => {
+    const c: CliModels = {
+      models: [
+        { id: 'opencode/hy4', label: 'opencode/hy4', efforts: [] },
+        { id: 'openai/gpt', label: 'openai/gpt', efforts: [] },
+      ],
+      efforts: [],
+    }
+    const out = withMeta(c, { 'opencode/hy4': { context: 5 } })
+    expect(out.models[0]).toEqual({ id: 'opencode/hy4', label: 'opencode/hy4', efforts: [], meta: { context: 5 } })
+    expect(out.models[1]).not.toHaveProperty('meta')
+    expect(c.models[0]).not.toHaveProperty('meta')
+  })
+
+  test("the list read from pi itself carries its catalog's facts: a model with no entry keeps none", async () => {
+    const bin = tmp('pi-meta-bin')
+    writeFileSync(
+      join(bin, 'pi'),
+      `#!/bin/sh
+case "$1" in
+  --list-models) printf '%s\\n' 'provider  model          context  thinking  images' 'opencode  hy4-flash      1M       yes       no' 'openrouter  nvidia/x:free  1M       no        no' ;;
+  --help) printf '%s\\n' '  --thinking <level>  Set thinking level: off, minimal, low, medium, high' ;;
+esac
+`,
+    )
+    chmodSync(join(bin, 'pi'), 0o755)
+    const home = tmp('pi-meta-home')
+    writeFileSync(join(home, 'models-store.json'), JSON.stringify({ opencode: { models: [{ id: 'hy4-flash', cost: { input: 0.5, output: 1 }, contextWindow: 1000 }] } }))
+    const path = process.env.PATH
+    const saved = process.env.PI_CODING_AGENT_DIR
+    process.env.PATH = `${bin}:${path}`
+    process.env.PI_CODING_AGENT_DIR = home
+    try {
+      expect((await read('pi'))?.models.map((m) => [m.id, m.meta])).toEqual([
+        ['opencode/hy4-flash', { cost: { input: 0.5, output: 1 }, context: 1000 }],
+        ['openrouter/nvidia/x:free', undefined],
+      ])
+    } finally {
+      process.env.PATH = path
+      if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR
+      else process.env.PI_CODING_AGENT_DIR = saved
+    }
+  })
+
+  test("Claude Code's, Codex's and Antigravity's lists name no price, so their models have no meta", () => {
+    const models = [
+      parseClaude(
+        '{id:"claude-opus-5-5",family:"opus",display_name:"Opus 5.5"\ncapabilities:["effort","max_effort","xhigh_effort"]\ndefault_effort:"medium"',
+        '  --effort <level>  (low, medium, high, xhigh, max)\n',
+      )?.models,
+      parseCodex(JSON.stringify({ models: [{ slug: 'gpt-6-sol', display_name: 'GPT-6-Sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }] }] }))?.models,
+      parseAgy('Fetching available models...\ngemini-3.8-flash-low\tGemini 3.8 Flash (Low)')?.models,
+    ].flat()
+    expect(models.map((m) => m?.id)).toEqual(['claude-opus-5-5', 'gpt-6-sol', 'gemini-3.8-flash'])
+    for (const m of models) expect(m).not.toHaveProperty('meta')
   })
 })

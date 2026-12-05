@@ -4,6 +4,8 @@
 import { describe, expect, test } from 'bun:test'
 import { keyOf, labelOf, LOCAL, modelsSummary, providerName, type SummaryInput } from '../server/live/models-summary.ts'
 import { opencodeList, setModels } from '../server/live/models.ts'
+import { metaOfOpencode } from '../server/live/opencode.ts'
+import { freeOf } from '../shared/model-catalog.ts'
 import { opencodeEstimate } from '../server/live/quota-estimate.ts'
 import { modelKey, HOUR, UsageLedger } from '../server/live/usage-ledger.ts'
 import { Settings } from '../server/live/settings.ts'
@@ -216,5 +218,62 @@ describe('OpenCode values in a profile round-trip: saved as written, applied and
     } finally {
       setModels('opencode', undefined)
     }
+  })
+})
+
+describe("OpenCode's price facts on a model (metaOfOpencode, from its model.list answer)", () => {
+  // three models as `opencode api --standalone model.list` answers them, trimmed to the fields the meta reads
+  const FREE_BY_COST = {
+    id: 'subq-savant-1.4-free',
+    providerID: 'opencode',
+    cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+    status: 'beta',
+    limit: { context: 4194304, output: 4194304 },
+    time: { released: 1796342400000 },
+  }
+  const FREE_NO_SUFFIX = {
+    id: 'big-pickle',
+    providerID: 'opencode',
+    cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+    status: 'active',
+    limit: { context: 200000, input: 160000, output: 32000 },
+    time: { released: 1760659200000 },
+  }
+  const PAID_TIERED = {
+    id: 'claude-haiku-5-5',
+    providerID: 'anthropic',
+    cost: [
+      { input: 0.1, output: 0.5, cache: { read: 0.01, write: 0.125 } },
+      { tier: { type: 'context', size: 100000 }, input: 0.5, output: 2.5, cache: { read: 0.05, write: 0.625 } },
+    ],
+    status: 'active',
+    limit: { context: 1000000, output: 128000 },
+    time: { released: 1791331200000 },
+  }
+
+  test('a free model keeps its cost, context, status and release; freeOf says it is free by its price, not its name', () => {
+    const meta = metaOfOpencode(FREE_BY_COST)
+    expect(meta).toEqual({ cost: { input: 0, output: 0 }, context: 4194304, status: 'beta', released: 1796342400000 })
+    expect(freeOf('subq-savant-1.4-free', meta)).toBe('cost')
+  })
+
+  test('a model at no cost with no -free in its id is free by its price too', () => {
+    expect(metaOfOpencode(FREE_NO_SUFFIX)).toEqual({ cost: { input: 0, output: 0 }, context: 200000, status: 'active', released: 1760659200000 })
+    expect(freeOf('big-pickle', metaOfOpencode(FREE_NO_SUFFIX))).toBe('cost')
+  })
+
+  test('a paid model keeps the price of its first tier, the base one; it is paid', () => {
+    const meta = metaOfOpencode(PAID_TIERED)
+    expect(meta?.cost).toEqual({ input: 0.1, output: 0.5 })
+    expect(freeOf('claude-haiku-5-5', meta)).toBeUndefined()
+  })
+
+  test('a field missing or of another type is left out; nothing useful at all is undefined, and never an error', () => {
+    expect(metaOfOpencode({ cost: { input: 0.5, output: 1 } })).toEqual({ cost: { input: 0.5, output: 1 } })
+    expect(metaOfOpencode({ cost: [{ input: 'free', output: 0 }], limit: { context: '1M' }, status: 3, time: 'soon' })).toBeUndefined()
+    expect(metaOfOpencode({ cost: 'free', limit: null, time: { released: Number.NaN } })).toBeUndefined()
+    expect(metaOfOpencode({ id: 'no-facts' })).toBeUndefined()
+    expect(metaOfOpencode(null)).toBeUndefined()
+    expect(metaOfOpencode('a model')).toBeUndefined()
   })
 })

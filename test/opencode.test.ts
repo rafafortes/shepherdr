@@ -544,6 +544,26 @@ describe('opencode api client', () => {
     expect(calls()[0].argv).toEqual(['api', '--standalone', 'model.list'])
   })
 
+  test('listModels keeps what the answer says of each model: its price (the base tier), context, status and release', async () => {
+    reset()
+    answer([
+      { id: 'big-pickle', providerID: 'opencode', name: 'Big Pickle', cost: [{ input: 0, output: 0 }], status: 'active', limit: { context: 200000 }, time: { released: 1760659200000 } },
+      {
+        id: 'claude-haiku-5-5',
+        providerID: 'anthropic',
+        name: 'Haiku',
+        cost: [
+          { input: 0.1, output: 0.5 },
+          { input: 0.5, output: 2.5, tier: { type: 'context', size: 100000 } },
+        ],
+      },
+    ])
+    expect(await listModels(app)).toEqual([
+      { id: 'anthropic/claude-haiku-5-5', label: 'anthropic/claude-haiku-5-5', efforts: [], meta: { cost: { input: 0.1, output: 0.5 } } },
+      { id: 'opencode/big-pickle', label: 'opencode/big-pickle', efforts: [], meta: { cost: { input: 0, output: 0 }, context: 200000, status: 'active', released: 1760659200000 } },
+    ])
+  })
+
   test("defaultModel is OpenCode's own default, as providerID/modelID; nothing when it has none or cannot say", async () => {
     reset()
     answer({ providerID: 'opencode-go', id: 'deepseek-v4.1-flash', variants: [] })

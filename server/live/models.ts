@@ -14,6 +14,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { home, readJson, writeJson } from '../store.ts'
+import type { ModelMeta } from '../../shared/model-catalog.ts'
 import { baseKind } from './cli-accounts.ts'
 import { swallow } from './debug.ts'
 import { codexHome, piHome } from './readers/find.ts'
@@ -29,6 +30,8 @@ export interface Model {
   efforts: string[]
   /** its own default level */
   effort?: string
+  /** what the CLI's own list says of its price and size, where it says it (OpenCode's and pi's lists only) */
+  meta?: ModelMeta
 }
 
 export interface CliModels {
@@ -627,7 +630,8 @@ export async function read(kind: string, from?: string): Promise<CliModels | und
   if (kind === 'codex') return parseCodex(await run(['codex', 'debug', 'models']))
   if (kind === 'pi') {
     const [list, help] = await Promise.all([run(['pi', '--list-models']), run(['pi', '--help'])])
-    return parsePi(list, help)
+    const c = parsePi(list, help)
+    return c && withMeta(c, piMeta())
   }
   return undefined
 }
@@ -736,6 +740,45 @@ export function parsePi(list: string, help: string): CliModels | undefined {
     efforts: think < 0 || r[think] === 'yes' ? efforts : [],
   }))
   return models.length ? { models, efforts } : undefined
+}
+
+/** what pi's models-store.json keeps of one model; any of it may be missing or of another type */
+interface PiStoreModel {
+  id?: unknown
+  cost?: { input?: unknown; output?: unknown }
+  contextWindow?: unknown
+}
+
+/**
+ * pi's own catalog of its models (models-store.json in its home): each provider's models with their price per million tokens
+ * and context window. `pi --list-models` names neither, so this is where a pi model's price comes from. Keyed by provider/model,
+ * the id parsePi builds; {} when the file is missing or cannot be read. Only read, never copied: the file is pi's.
+ */
+export function piMeta(dir = piHome()): Record<string, ModelMeta> {
+  let store: Record<string, { models?: unknown } | null>
+  try {
+    store = JSON.parse(readFileSync(join(dir, 'models-store.json'), 'utf8'))
+  } catch {
+    return {}
+  }
+  const meta: Record<string, ModelMeta> = {}
+  for (const [provider, entry] of Object.entries(store ?? {})) {
+    const models = (Array.isArray(entry?.models) ? entry.models : []) as (PiStoreModel | null)[]
+    for (const m of models) {
+      if (typeof m?.id !== 'string') continue
+      const input = m.cost?.input
+      const output = m.cost?.output
+      const cost = typeof input === 'number' && typeof output === 'number' ? { input, output } : undefined
+      const context = typeof m.contextWindow === 'number' && m.contextWindow > 0 ? m.contextWindow : undefined
+      if (cost || context !== undefined) meta[`${provider}/${m.id}`] = { ...(cost ? { cost } : {}), ...(context !== undefined ? { context } : {}) }
+    }
+  }
+  return meta
+}
+
+/** a CLI's list with what its own catalog says of each model (piMeta): a model with no entry keeps no meta */
+export function withMeta(c: CliModels, meta: Record<string, ModelMeta>): CliModels {
+  return { ...c, models: c.models.map((m) => (Object.hasOwn(meta, m.id) ? { ...m, meta: meta[m.id] } : m)) }
 }
 
 /** for tests: what the CLIs said */
