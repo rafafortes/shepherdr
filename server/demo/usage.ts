@@ -30,6 +30,14 @@ const MODELS: { key: string; tokens: number; cost?: number; busy: number; chat: 
   { key: 'pi.commandcode/deepseek/deepseek-v4.1-flash', tokens: 9_000, busy: 1, chat: 'HP-203/Agent' },
 ]
 
+/** how long ago the demo's Claude Code read was taken, and how long ago its last try failed: counted back from the moment a
+ *  page asks for the quota side (demoQuota), never from the demo world's creation. A screen turns a read's time into words
+ *  with its own clock a moment after it asks, so a fixed distance from the ask keeps those words exact however long the
+ *  world has stood: a loaded machine can take a minute to reach the page, and a read seeded at creation then reads a
+ *  minute older than the test expects (SHE-220). */
+const READ_BACK = 7 * 60_000
+const FAILED_BACK = 2 * 60_000
+
 /** the demo's ledger: the week before `now`, hour by hour, and the run-outs of the week. Every time is relative to
  *  `now`, so the out-now row keeps its meaning at every wall clock hour. */
 export function demoUsage(now = Date.now()): UsageLedger {
@@ -87,7 +95,7 @@ export function demoUsage(now = Date.now()): UsageLedger {
       { name: 'Last month', usedPct: 10, resetAt: now - HOUR },
     ],
     source: "from Claude Code's /usage",
-    at: now - 7 * 60_000,
+    at: now - READ_BACK,
   })
   l.markBackfilled(now)
   return l
@@ -95,18 +103,23 @@ export function demoUsage(now = Date.now()): UsageLedger {
 
 /** the demo's quota side (quotas.ts's summary): OpenCode Go's estimate from the demo ledger on both of its rows, and each read
  *  as it stands: Claude Code's read seven minutes ago, Command Code with no key yet (its hint asks for one, unless the demo
- *  ledger holds a figure of its own, as a key's read would leave), the warning share at its default */
+ *  ledger holds a figure of its own, as a key's read would leave), the warning share at its default. Every age here is
+ *  counted back from `now`, the moment the page asks: the screen gives it words with its own clock just after, so the
+ *  words are the same ones whatever the world's age or the machine's load (READ_BACK, SHE-220) */
 export function demoQuota(usage: UsageLedger, now = Date.now()): QuotaInput {
   const est = opencodeEstimate(usage, now)
   const commandCode = usage.quota('pi.commandcode')
+  const claude = usage.quota('claude')
   return {
-    figures: est ? Object.fromEntries(OPENCODE_ROWS.map((p) => [p, est])) : {},
+    figures: {
+      ...(est ? Object.fromEntries(OPENCODE_ROWS.map((p) => [p, est])) : {}),
+      // the figure the ledger holds, stamped as of this ask: its windows are the world's, its age is the ask's
+      ...(claude ? { claude: { ...claude, at: now - READ_BACK } } : {}),
+    },
     reads: {
       // Claude Code's last try failed two minutes ago; its figure is the one read seven minutes ago, kept
-      claude: { on: true, tried: now - 2 * 60_000, failed: 'Claude Code took longer than a minute to answer.' },
-      'pi.commandcode': commandCode
-        ? { on: true, tried: now - 7 * 60_000 }
-        : { on: true, tried: now - 7 * 60_000, hint: "Add COMMANDCODE_API_KEY in Settings → Secrets to read Command Code's quota." },
+      claude: { on: true, tried: now - FAILED_BACK, failed: 'Claude Code took longer than a minute to answer.' },
+      'pi.commandcode': commandCode ? { on: true, tried: now - READ_BACK } : { on: true, tried: now - READ_BACK, hint: "Add COMMANDCODE_API_KEY in Settings → Secrets to read Command Code's quota." },
       ...Object.fromEntries(OPENCODE_ROWS.map((p) => [p, { on: true }])),
     },
     alertAt: 80,

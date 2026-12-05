@@ -3,6 +3,8 @@
 // tab and the Usage column of the Limits & usage tab show each provider's windows with a bar, its source and age, a failed
 // read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none. A window that has not
 // started (Command Code answers a refill moment of 0) stays, 0 of its cap and with no refill time.
+// The ages are the demo's: it counts them back from the moment the page asks (server/demo/usage.ts demoQuota), so "read 7 min
+// ago" is the same words on a loaded machine as on an idle one, and these tests prove the age and not merely "some minutes".
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, openQuotaSettings, settled } from './layout.ts'

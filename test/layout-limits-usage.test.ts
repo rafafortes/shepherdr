@@ -6,6 +6,8 @@
 //   OpenCode      OpenCode Go's estimate on its OpenCode Go provider; Zen and the rest have none;
 //   Antigravity   none: No reading.
 // A provider with none says No reading once, on its own row; its models say nothing.
+// The ages are the demo's own: it counts them back from the moment this page asks (server/demo/usage.ts demoQuota), so the
+// words are exact here whatever the machine's load and however long ago this file built its world (SHE-220).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
 import { parseAgy, setModels } from '../server/live/models.ts'
@@ -48,8 +50,8 @@ describe.skipIf(!browser)('the usage beside the caps, on a desktop', () => {
       expect(await cell.getByRole('img', { name: '5 h: 62% used' }).count()).toBe(1)
       expect(await cell.getByRole('img', { name: 'Week: 41% used' }).count()).toBe(1)
       expect(await cell.getByText(/^refills /).count()).toBe(2)
-      expect(await cell.getByText(/^from Claude Code's \/usage, read \d+ min ago$/).count()).toBe(1)
-      expect(await cell.getByText(/^Last read failed \d+ min ago: Claude Code took longer than a minute to answer\. The figure is from \d+ min ago\.$/).count()).toBe(1)
+      expect(await cell.getByText("from Claude Code's /usage, read 7 min ago").count()).toBe(1)
+      expect(await cell.getByText(/^Last read failed 2 min ago: Claude Code took longer than a minute to answer\. The figure is from 7 min ago\.$/).count()).toBe(1)
       expect(await cell.getByText('No reading').count()).toBe(0)
     } finally {
       await page.close()
@@ -142,7 +144,7 @@ describe.skipIf(!browser)('the usage beside the caps, on a phone', () => {
       const claude = page.locator('section[aria-label="Claude Code"]')
       await claude.scrollIntoViewIfNeeded()
       expect(await claude.getByRole('img', { name: '5 h: 62% used' }).count()).toBe(1)
-      expect(await claude.getByText(/^from Claude Code's \/usage, read \d+ min ago$/).count()).toBe(1)
+      expect(await claude.getByText("from Claude Code's /usage, read 7 min ago").count()).toBe(1)
       const codex = page.locator('section[aria-label="Codex"]')
       expect(await codex.getByText('No reading', { exact: true }).count()).toBe(1)
       // a model's facts say nothing of usage
