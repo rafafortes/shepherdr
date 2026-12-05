@@ -86,7 +86,7 @@ import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
 import { ModelPolicy, policyAnswer, PolicyStore } from '../live/model-policy-run.ts'
 import { EXERCISE_VERSION } from '../live/model-test.ts'
-import { ModelTests } from '../live/model-tests.ts'
+import { DEMO_NO_TEST, ModelTests, testsView } from '../live/model-tests.ts'
 import { periodOf, periodWords, providerOf, type UsagePeriod, usageWindow } from '../live/usage-ledger.ts'
 import { demoQuota, demoQuotaHold, demoUsage } from './usage.ts'
 import { switchLastOf } from '../live/quota-switch.ts'
@@ -1290,8 +1290,13 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       case 'model-ranking':
         return this.modelRanking(a)
       case 'model-catalog':
-        // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers, with the demo's own tiers
-        return this.catalog.view(Date.now(), tierIn(this.stores[D.DEMO_HOST]))
+        // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers, with the demo's own tiers and tests
+        return this.catalog.view(Date.now(), tierIn(this.stores[D.DEMO_HOST]), (e) => this.tests.get(e.key)?.result)
+      case 'model-tests':
+        // the queue never runs in the demo: its seeded results answer, with the queue off
+        return testsView({ on: false, queue: [], records: this.tests.all(), label: (key) => this.catalog.entry(key)?.label ?? key, at: Date.now() })
+      case 'model-test-run':
+        return { ok: false, error: DEMO_NO_TEST }
       case 'model-policy':
         return this.policy.view(Date.now())
       case 'model-policy-apply':

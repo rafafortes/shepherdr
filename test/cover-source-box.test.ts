@@ -44,6 +44,7 @@ const { LiveSource } = await import('../server/live/source.ts')
 const { placeId } = await import('../server/live/places.ts')
 const { PROFILES_ON_MAIN } = await import('../server/live/profiles.ts')
 const { POLICY_ON_MAIN } = await import('../server/live/model-policy-run.ts')
+const { TESTS_ON_MAIN } = await import('../server/live/model-tests.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
@@ -274,5 +275,11 @@ describe('a worker for another machine', () => {
       { type: 'model-policy-undo', id: 'x' },
     ] as const)
       expect(await src.act(a)).toMatchObject({ ok: false, error: POLICY_ON_MAIN, policy: { mode: 'off', modeLevel: 'all', proposals: [] } })
+  })
+
+  test('keeps no model test: the queue runs nothing, a run is the main machine’s, and the view has the queue off', async () => {
+    expect(await src.testModels()).toEqual([])
+    expect(await src.act({ type: 'model-test-run', key: 'opencode.opencode/x' })).toEqual({ ok: false, error: TESTS_ON_MAIN })
+    expect(await src.act({ type: 'model-tests' })).toMatchObject({ on: false, rows: [], counts: { waiting: 0, passed: 0, failed: 0 } })
   })
 })

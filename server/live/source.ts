@@ -13,6 +13,8 @@ import { coordinatorRequestIds } from '../../shared/attention.ts'
 import { fileType } from '../../shared/files.ts'
 import { stripControl } from '../../shared/keys.ts'
 import { providerOfKey, unblockOfEntry } from '../../shared/model-caps.ts'
+import { type ModelTestsView, POLICY_ADMIT_KEY, parseAdmit } from '../../shared/model-policy.ts'
+import { matchesKey } from '../../shared/model-tiers.ts'
 import { deleteSection, moveSpace, newSection, PINNED, renameSection, sectionProblem, sortPlaces } from '../../shared/order.ts'
 import { firstInLine, isPriorityLevel, NOT_A_PRIORITY, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { levelKeyOf, levelPair } from '../../shared/priority-keys.ts'
@@ -99,8 +101,9 @@ import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
 import { type CatalogNews, ModelCatalog, newsOf, tierIn } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
-import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer, policyNewsWords } from './model-policy-run.ts'
-import { ModelTests } from './model-tests.ts'
+import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer, policyNewsWords, testsOn } from './model-policy-run.ts'
+import { EXERCISE_VERSION, type ModelTest, runModelTest } from './model-test.ts'
+import { limitWhy, ModelTests, NO_SUCH_MODEL, TEST_BUSY, TESTS_ON_MAIN, TESTS_PER_TICK, type TestRecord, testsView } from './model-tests.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { capsTextOf, configuredOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -351,9 +354,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private profileStore = new ProfileStore()
   /** the models each CLI lists, by when each was first and last seen (model-catalog.ts), kept in model-catalog.json */
   catalog = new ModelCatalog()
-  /** the results of the models' tests (model-tests.ts), kept in model-tests.json; nothing runs a test on this machine yet, so the
+  /** the results of the models' tests (model-tests.ts), kept in model-tests.json: the queue and the human's run record them, and the
    *  policy reads what the file holds */
   tests = new ModelTests()
+  /** the runner of a model test (model-test.ts): the queue and `model-test-run` call it, and a test puts a fake in its place */
+  testRunner: (h: Harness) => Promise<ModelTest> = runModelTest
+  /** whether a test runs now, the queue's call or one model's run: never two at once */
+  private testing = false
+  /** the model under test now, by key (the tests' view's `running`) */
+  private testKey?: string
   /** the model policy (model-policy-run.ts): its proposals for the tasks' chain, kept in model-policy.json; main machine only */
   private policyStore = new PolicyStore()
   policy = new ModelPolicy(
@@ -628,8 +637,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.timers.push(setInterval(() => this.stall.run('runSchedules', () => this.runSchedules()), 60_000))
     // the models each CLI lists, read again every ten minutes on the main machine (the first read half a minute after start)
     if (process.env.NODE_ENV !== 'test') {
+      // the queue of model tests starts once the read has settled, failed or not: a test may take minutes, so the read's guard never waits for it
       // coverage-exempt: the timer wiring, guarded like the sweeps above; refreshCatalog is test/model-catalog-source.test.ts's
-      const catalog = () => this.stall.run('refreshCatalog', () => void this.refreshCatalog().catch(() => undefined))
+      const catalog = () => this.stall.run('refreshCatalog', () => void Promise.allSettled([this.refreshCatalog()]).then(() => this.testModels().catch(() => undefined)))
       this.timers.push(setTimeout(catalog, 30_000) as unknown as ReturnType<typeof setInterval>, setInterval(catalog, 600_000))
     }
     // the quota reads: each minute looks for the reads that are due (each every ten minutes), the first one at once
@@ -969,6 +979,93 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.chats.post(home, { id, card: { id, text: policyNewsWords(news) } })
     if (this.watched.includes(home)) this.emit('chat', home)
     this.emit('snapshot')
+  }
+
+  /** whether a model's provider has room for one more run on this machine: its entry in models.maxAtOnce counts the runs of that provider
+   *  the caps count (engine.runs). A provider with no entry always has room, and a blocked one (0) never does */
+  private testRoom(key: string): boolean {
+    const provider = providerOfKey(key.toLowerCase())
+    const cap = this.settings.maxAtOnce().find((e) => e.pattern === provider)
+    if (!cap) return true
+    return this.engine.runs().filter((r) => providerOfKey(r.key.toLowerCase()) === provider).length < cap.max
+  }
+
+  /** one model's test through the runner, with its key shown as the one under test, and its result kept. A runner that throws is a
+   *  no answer (retried after an hour), so one broken run cannot hold the head of the queue for ever */
+  private async runTest(key: string, h: Harness, run: (h: Harness) => Promise<ModelTest>): Promise<{ test: ModelTest; record: TestRecord }> {
+    this.testKey = key
+    try {
+      const test = await run(h).catch(
+        (e: unknown): ModelTest => ({ result: 'no-answer', why: `the test threw: ${e instanceof Error ? e.message : String(e)}`.slice(0, 200), ms: 0, exercise: EXERCISE_VERSION }),
+      )
+      return { test, record: this.tests.record(key, test, Date.now()) }
+    } finally {
+      this.testKey = undefined
+    }
+  }
+
+  /** the queue of model tests (model-tests.ts): the policy's free models that are due, in the queue's order, at most TESTS_PER_TICK a call,
+   *  one at a time, each only for a provider with room under its cap. Nothing on a worker, and nothing unless the policy is in suggest mode
+   *  and models.policy.test is on. A provider that answers with a limit is not asked again in this call. A pass tells the policy's news
+   *  at once. A call while one runs returns nothing: the timer's read and the human's run never test two at once */
+  async testModels(now = Date.now(), run: (h: Harness) => Promise<ModelTest> = this.testRunner): Promise<{ key: string; test: ModelTest }[]> {
+    if (BOX || this.testing || !testsOn(this.settings)) return []
+    this.testing = true
+    const done: { key: string; test: ModelTest }[] = []
+    const stopped = new Set<string>()
+    try {
+      for (const m of this.policy.testCandidates(now)) {
+        if (done.length === TESTS_PER_TICK) break
+        const provider = providerOfKey(m.key.toLowerCase())
+        const entry = this.catalog.entry(m.key)
+        if (!entry || stopped.has(provider) || !this.tests.due(m.key, now) || !this.testRoom(m.key)) continue
+        const { test } = await this.runTest(m.key, { kind: entry.kind, model: entry.id }, run)
+        done.push({ key: m.key, test })
+        if (test.result === 'no-answer' && limitWhy(test.why)) stopped.add(provider)
+      }
+      if (done.some((d) => d.test.result === 'pass')) {
+        this.policyTell(Date.now())
+        this.emit('snapshot')
+      }
+      return done
+    } finally {
+      this.testing = false
+    }
+  }
+
+  /** `model-test-run`: the human's own test of one model now. It ignores due, the queue's two models a call and the provider's room, and shares
+   *  the one-at-a-time guard with the queue. Only a model the admit patterns of models.policy.admit name is tested, whatever the mode */
+  async testOneModel(key: string, run: (h: Harness) => Promise<ModelTest> = this.testRunner): Promise<{ ok: true; key: string; record: TestRecord } | { ok: false; error: string }> {
+    if (BOX) return { ok: false, error: TESTS_ON_MAIN }
+    if (this.testing) return { ok: false, error: TEST_BUSY }
+    const entry = this.catalog.entry(key)
+    if (!entry) return { ok: false, error: NO_SUCH_MODEL }
+    const admit = this.settings.pick(POLICY_ADMIT_KEY, 'machine').value
+    const parsed = parseAdmit(admit)
+    if (!parsed.ok || !parsed.patterns.some((p) => matchesKey(p, key)))
+      return { ok: false, error: `Tests are for the models models.policy.admit names (${admit.trim()}): a Claude Code, an Antigravity or a local model is not tested.` }
+    this.testing = true
+    try {
+      const { test, record } = await this.runTest(key, { kind: entry.kind, model: entry.id }, run)
+      if (test.result === 'pass') this.policyTell(Date.now())
+      this.emit('snapshot')
+      return { ok: true, key, record }
+    } finally {
+      this.testing = false
+    }
+  }
+
+  /** the model tests as the screen and `shepherdr models test` read them: whether the queue runs, the model under test, the models in the
+   *  queue and the records. A worker keeps none, so it answers the view with the queue off */
+  testsNow(now = Date.now()): ModelTestsView {
+    return testsView({
+      on: !BOX && testsOn(this.settings),
+      running: this.testKey,
+      queue: BOX ? [] : this.policy.testCandidates(now).map((m) => m.key),
+      records: BOX ? {} : this.tests.all(),
+      label: (key) => this.catalog.entry(key)?.label ?? key,
+      at: now,
+    })
   }
 
   /** turns the tasks that finished before the evaluation ledger existed into its records, once per start: the engine's
@@ -5088,7 +5185,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return this.modelRanking(a)
       case 'model-catalog':
         if (a.refresh) await this.refreshCatalog()
-        return this.catalog.view(Date.now(), tierIn(this.settings))
+        return this.catalog.view(Date.now(), tierIn(this.settings), (e) => this.tests.get(e.key)?.result)
+      case 'model-tests':
+        return this.testsNow()
+      case 'model-test-run':
+        return this.testOneModel(a.key)
       case 'model-policy':
         // a worker keeps no policy: it answers the view with the policy off
         return BOX ? offView(Date.now()) : this.policy.view(Date.now())

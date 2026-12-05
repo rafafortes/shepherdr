@@ -1,6 +1,7 @@
 // What a model's list says about its price and size, and whether the model is free. Shared by the server (the catalog of
 // models that appear, disappear and turn free) and the screens. Pure: nothing here reads a file or a CLI.
 
+import type { TestResult } from './model-policy.ts'
 import type { Tier } from './model-tiers.ts'
 
 /** the facts a CLI's own model list gives about one model. Only OpenCode's and pi's lists carry them: Claude Code's, Codex's
@@ -45,8 +46,9 @@ export interface CatalogEvent {
   entry: CatalogEntry
 }
 
-/** a model the catalog keeps, with its tier when the settings (models.tiers) give it one: what the view hands out */
-export type CatalogRow = CatalogEntry & { tier?: Tier }
+/** a model the catalog keeps, with its tier when the settings (models.tiers) give it one and the result of its last test when it has one:
+ *  what the view hands out */
+export type CatalogRow = CatalogEntry & { tier?: Tier; test?: TestResult }
 
 /** the catalog as the screens and the CLI read it: every model kept (sorted by key), each CLI's baseline (the first read's
  *  time, by CLI kind) and the time of the view */

@@ -8,6 +8,7 @@ import { catalogTable, ModelCatalog, newsOf, tierIn } from '../server/live/model
 import type { Model } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
 import { type CatalogEntry, type CatalogEvent, type CatalogRow, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
+import type { TestResult } from '../shared/model-policy.ts'
 import { tmp } from './tmp.ts'
 
 const at = (iso: string) => Date.parse(iso)
@@ -250,7 +251,7 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     const out = catalogTable(ALL, {}, 'UTC')
     const lines = out.split('\n')
     expect(lines[0]).toBe('3 models not gone:')
-    expect(lines[1]).toMatch(/^Model\s+Free\s+Tier\s+Price\s+Context\s+First seen\s+Last seen$/)
+    expect(lines[1]).toMatch(/^Model\s+Free\s+Tier\s+Test\s+Price\s+Context\s+First seen\s+Last seen$/)
     expect(out).not.toContain('deepseek')
     expect(lines.find((l) => l.startsWith('opencode.opencode/hy4-flash-free'))).toMatch(/free \(price\)\s+\$0\/\$0 per M\s+1M\s+2026-12-01\s+2026-12-04$/)
     expect(lines.find((l) => l.startsWith('opencode.opencode/demo-nova-free'))).toMatch(/free \(name\)\s+-\s+-\s+2026-12-03\s+2026-12-04$/)
@@ -303,7 +304,7 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     ]
     const tiered = view(TIERED)
     const out = catalogTable(tiered, {}, 'UTC')
-    expect(out.split('\n')[1]).toMatch(/^Model\s+Free\s+Tier\s+Price/)
+    expect(out.split('\n')[1]).toMatch(/^Model\s+Free\s+Tier\s+Test\s+Price/)
     expect(out.split('\n').find((l) => l.startsWith('claude/claude-opus-5-5'))).toMatch(/\s+top\s+-\s+-\s+/)
     expect(out.split('\n').find((l) => l.startsWith('opencode.opencode/demo-nova-free'))).toMatch(/free \(name\)\s+local\s+-/)
     expect(catalogTable(view([hy4, opus]), {}, 'UTC')).toMatch(/free \(price\)\s+\$0\/\$0 per M/)
@@ -399,5 +400,53 @@ describe('newsOf: what a read changed that the operator hears of', () => {
       ['free', ['opencode.opencode/nova-free']],
       ['ended', ['opencode.opencode/hy4']],
     ])
+  })
+})
+
+describe('the last test result: on each row of the view, and in the Test column', () => {
+  const row = (key: string, test?: TestResult): CatalogRow => ({
+    key,
+    kind: 'opencode',
+    id: key.split('/').slice(1).join('/'),
+    label: key,
+    firstSeen: T0,
+    lastSeen: T1,
+    free: 'cost',
+    meta: FREE,
+    ...(test ? { test } : {}),
+  })
+
+  test('view gives each row the result of its last test, and a model never tested has no test field', () => {
+    const c = new ModelCatalog(true)
+    c.observe('opencode', [model('opencode/a'), model('opencode/b')], T0)
+    const v = c.view(T1, undefined, (e) => (e.key === 'opencode.opencode/a' ? 'pass' : undefined))
+    expect(v.entries.find((e) => e.key === 'opencode.opencode/a')).toMatchObject({ test: 'pass' })
+    expect(v.entries.find((e) => e.key === 'opencode.opencode/b')).not.toHaveProperty('test')
+    expect(c.view(T1).entries.every((e) => !('test' in e))).toBe(true)
+  })
+
+  test('the Test column reads pass, fail, unavailable or no answer after the tier, and is empty for a model never tested', () => {
+    const out = catalogTable(
+      {
+        entries: [
+          row('opencode.opencode/a', 'pass'),
+          row('opencode.opencode/b', 'fail'),
+          row('opencode.opencode/c', 'unavailable'),
+          row('opencode.opencode/d', 'no-answer'),
+          row('opencode.opencode/e'),
+        ],
+        seeded: {},
+        at: T2,
+      },
+      {},
+      'UTC',
+    )
+    const line = (key: string) => out.split('\n').find((l) => l.startsWith(key)) ?? ''
+    expect(line('opencode.opencode/a')).toMatch(/free \(price\)\s+pass\s+\$0\/\$0 per M/)
+    expect(line('opencode.opencode/b')).toMatch(/free \(price\)\s+fail\s+\$0/)
+    expect(line('opencode.opencode/c')).toMatch(/free \(price\)\s+unavailable\s+\$0/)
+    expect(line('opencode.opencode/d')).toMatch(/free \(price\)\s+no answer\s+\$0/)
+    expect(line('opencode.opencode/e')).toMatch(/free \(price\)\s+\$0\/\$0 per M/)
+    expect(line('opencode.opencode/e')).not.toMatch(/pass|fail|answer/)
   })
 })

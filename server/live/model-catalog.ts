@@ -5,6 +5,7 @@
 // keys the caps use (modelKey). Kept in model-catalog.json in Shepherdr's home; a world of its own (the demo's) keeps it in memory.
 import { type CatalogEntry, type CatalogEvent, type CatalogRow, freeOf, type ModelCatalogView } from '../../shared/model-catalog.ts'
 import { providerOfKey } from '../../shared/model-caps.ts'
+import type { TestResult } from '../../shared/model-policy.ts'
 import { type Tier, tierOf } from '../../shared/model-tiers.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { Model } from './models.ts'
@@ -96,11 +97,13 @@ export class ModelCatalog {
   }
 
   /** the catalog as the screens and the CLI read it, at a time: every model kept, and each CLI's baseline. A tier function
-   *  (tierIn) gives each model its tier; a model it gives none has no tier field */
-  view(now: number, tier?: (e: CatalogEntry) => Tier | undefined): ModelCatalogView {
+   *  (tierIn) gives each model its tier; a model it gives none has no tier field. A test function gives each model the result of its
+   *  last test (the test store); a model never tested has no test field */
+  view(now: number, tier?: (e: CatalogEntry) => Tier | undefined, test?: (e: CatalogEntry) => TestResult | undefined): ModelCatalogView {
     const entries: CatalogRow[] = this.entries().map((e) => {
       const t = tier?.(e)
-      return t ? { ...e, tier: t } : e
+      const r = test?.(e)
+      return { ...e, ...(t ? { tier: t } : {}), ...(r ? { test: r } : {}) }
     })
     return { entries, seeded: { ...this.file.seeded }, at: now }
   }
@@ -128,6 +131,8 @@ export interface CatalogOpts {
 
 /** a context window in tokens, as the table shows it: 1M, 200k, 4096 */
 export const contextWords = (n?: number) => (n === undefined ? '-' : n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
+/** the result of a model's last test in the table's words: `no answer` for a no-answer, empty when it was never tested */
+const testWords = (r?: TestResult): string => (r === undefined ? '' : r === 'no-answer' ? 'no answer' : r)
 /** a model's price per million tokens, input and output, or a dash when its list names none */
 const priceWords = (cost?: { input: number; output: number }) => (cost ? `$${cost.input}/$${cost.output} per M` : '-')
 /** why a model is free, in the table's words; a free model that takes no tools reads so instead, since the policy never offers it */
@@ -138,9 +143,10 @@ const freeWords = (e: CatalogEntry) => {
 }
 
 /**
- * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its tier (when it has one),
- * its price and context, and the days it was first and last seen (and gone). A model first seen in a CLI's own baseline is
- * never new. The times are days in the settings' zone; a view with nothing to show says so in a sentence.
+ * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its tier (when it has one), the
+ * result of its last test (when it has one), its price and context, and the days it was first and last seen (and gone). A model
+ * first seen in a CLI's own baseline is never new. The times are days in the settings' zone; a view with nothing to show says so
+ * in a sentence.
  */
 export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: string): string {
   if (!view.entries.length) return 'No model is kept yet: no CLI has listed one. The lists are read every ten minutes on the main machine, or now with --refresh.'
@@ -150,11 +156,12 @@ export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: st
   )
   const flags = [opts.free && '--free', opts.newDays !== undefined && `--new ${opts.newDays}`, opts.gone && '--gone', opts.tier && `--tier ${opts.tier}`].filter(Boolean).join(' ')
   if (!shown.length) return `No model matches ${flags || 'what is listed now (not gone)'}.`
-  const columns = ['Model', 'Free', 'Tier', 'Price', 'Context', 'First seen', 'Last seen', '']
+  const columns = ['Model', 'Free', 'Tier', 'Test', 'Price', 'Context', 'First seen', 'Last seen', '']
   const rows = shown.map((e) => [
     e.key,
     freeWords(e),
     e.tier ?? '',
+    testWords(e.test),
     priceWords(e.meta?.cost),
     contextWords(e.meta?.context),
     dayOf(e.firstSeen, zone),

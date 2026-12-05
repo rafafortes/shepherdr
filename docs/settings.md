@@ -770,7 +770,8 @@ list says one (OpenCode's and pi's do), by a `-free` or `:free` name otherwise (
 name no price, so only the name counts there). The record is kept in `model-catalog.json` in Shepherdr's home. A CLI's first
 read is its baseline, so its models are not news. `shepherdr models catalog` prints it: `--free`, `--new DAYS` (the last DAYS
 days, after the baseline), `--gone`, `--tier free|local|mid|top` (each model's tier: see Model tiers above),
-`--refresh` to read the lists first, `--json` for the whole record. A new free model, or one that
+`--refresh` to read the lists first, `--json` for the whole record; its `Test` column is the result of each model's last test (see
+Model tests below). A new free model, or one that
 turned free, is said in a card in the home chat; a model that left its CLI's list or stopped being free while a chain still names it
 is said in a card and an alert. New proposals of the [model policy](#model-policy) are said in a card of their own.
 
@@ -815,14 +816,33 @@ The four results, and what each means for the queue:
 
 A free model that has never been tested, or that waits for its next test, is named in the plan's notes as waiting for its test; one
 that failed is named as failed. Nothing is tested by itself when the human blocked it (a cap of 0 in `models.maxAtOnce`), when it is a
-router, when its provider says it takes no tools, or when it already finished tasks here: its own tasks judge it. Claude Code's,
+router (OpenRouter's list leaves routers out), when its provider says it takes no tools, or when it already finished tasks here: its
+own tasks judge it. Claude Code's,
 Antigravity's and the local models are never tested either: the default admit patterns do not name them, since they are the
 operator's own choices, placed by hand or by tier. A pattern added to `models.policy.admit` is what widens the set.
 
-`models.policy.test` (`off` by default, Everywhere or at this machine, only by the human) says whether the queue is tested by itself:
-`on` tests each free model that waits, one at a time; `off` tests a model only when the human asks for it (`shepherdr models test
-<model>`). The results are kept by model key in `model-tests.json` in Shepherdr's home: the result, its reason, its time, the exercise it
-ran on, and how many tests the model has had. A record of a model untouched for 90 days is dropped on the next write.
+`models.policy.test` (`off` by default, Everywhere or at this machine, only by the human) says whether the server runs the queue by
+itself. It runs only while `models.policy` is `suggest`: after each ten-minute read of the catalog (once the read is over, never inside
+it), it takes the free models in the queue that are due, in the queue's order, at most two a read and one at a time. A model whose provider
+is at its cap in `models.maxAtOnce` is skipped and stays due (a provider with no entry always has room; a blocked one never does). A run
+that ends with a limit (`Out of allowance`, `Out of credit`, `Rate limited`) stops that provider for the rest of the read. A pass tells
+the policy's card at once, when it makes a proposal possible. Nothing runs on a worker machine.
+
+**The command.** `shepherdr models test` prints the queue's state in words: whether it runs by itself (`on` or `off`), the counts of
+waiting, passed and failed models, the model under test now, and one line a model: its state, the day and the seconds of its test, and
+why. `--json` prints the view. `shepherdr models test <model>` runs that model's test now, whatever `models.policy.test` says, and prints
+its result in one line. It is the human's alone: a chat is refused. It is refused for a model the catalog does not hold, for a model that
+no pattern of `models.policy.admit` names (a Claude Code, an Antigravity or a local model, whatever the policy's mode), and while another
+test runs. It ignores whether a model is due, the two a read and the provider's room; it shares the one-at-a-time guard with the queue.
+
+**The actions.** `model-tests` answers the view. `model-test-run` takes a model's `key` and answers the record it kept, or why it did not
+run. The demo never tests a model: its two seeded results answer `model-tests`, and `model-test-run` is refused.
+
+**The Test column.** `shepherdr models catalog` shows each model's last result after its tier: `pass`, `fail`, `unavailable`, `no answer`,
+or nothing when it was never tested.
+
+The results are kept by model key in `model-tests.json` in Shepherdr's home: the result, its reason, its time, the exercise it ran on, and
+how many tests the model has had. A record of a model untouched for 90 days is dropped on the next write.
 
 **The proposals.** There are seven kinds, with the thresholds the planner has (`POLICY_RULES` in `server/live/model-policy.ts`):
 

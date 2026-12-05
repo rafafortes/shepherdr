@@ -28,7 +28,7 @@ afterAll(() => src.stop())
 
 const DAY = 86_400_000
 const NOW = Date.now()
-// the live source runs no model test yet (nothing records one), so the free models this file offers are seeded as passed, as a
+// the free models this file offers are seeded as passed (no queue runs here, so no test records one), as a
 // test that ran would leave them: each is offered as it was before the test gate
 const PASSED = { at: NOW - DAY, result: 'pass' as const, why: '13 of 13 cases', ms: 20_000, exercise: EXERCISE_VERSION, tries: 1 }
 for (const key of ['opencode.opencode/minimax-free', 'opencode.opencode/nova-free', 'opencode.opencode/lumen-free']) src.tests.seed(key, PASSED)

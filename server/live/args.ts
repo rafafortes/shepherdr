@@ -437,7 +437,8 @@ export const TOPIC = {
                                                  every model a CLI lists, with when it was first and last seen (each list is
                                                  read every ten minutes on the main machine): its key, whether it is free and by
                                                  what (its price, or a -free / :free name), its tier (free, local, mid or top:
-                                                 models.tiers), its price and context; --free only the free ones, --new DAYS
+                                                 models.tiers), the result of its last test (models test), its price and
+                                                 context; --free only the free ones, --new DAYS
                                                  only those first seen in the last DAYS days (7 with no number) after their
                                                  CLI's first read, --gone only those gone (by default the models not gone),
                                                  --tier TIER only that tier, --refresh reads the lists first; as JSON it is
@@ -451,6 +452,10 @@ export const TOPIC = {
   shepherdr models plan dismiss <id>             hides a proposal of the plan for 30 days
   shepherdr models plan undo <id>                puts back what applying a proposal replaced, where each value still
                                                  reads as the apply left it
+  shepherdr models test [<model>] [--json]       the free models' tests (models.policy.test): with no model, the queue's
+                                                 results, the counts and the model under test; with one, its test runs now,
+                                                 the human's alone, for a model models.policy.admit names (never a Claude
+                                                 Code, an Antigravity or a local model)
   shepherdr profile list [--json]                the saved profiles (named settings of this machine, see Models), which one is in
                                                  force, and the undo point
   shepherdr profile save <name> [--limits] [--force]

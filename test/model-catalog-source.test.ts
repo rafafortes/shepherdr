@@ -4,6 +4,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Model } from '../server/live/models.ts'
+import { EXERCISE_VERSION } from '../server/live/model-test.ts'
 import type { Alert, ModelCatalogView } from '../shared/types.ts'
 import { tmp } from './tmp.ts'
 
@@ -109,6 +110,13 @@ describe('the model-catalog action', () => {
     }
   })
 
+  test('each row carries the result of its last test, and a model never tested has none', async () => {
+    src.tests.seed('opencode.opencode/minimax-free', { at: NOW, result: 'no-answer', why: 'timed out', ms: 3_000, exercise: EXERCISE_VERSION, tries: 1 })
+    const rowOf = async (key: string) => ((await src.act({ type: 'model-catalog' })) as ModelCatalogView).entries.find((e) => e.key === key)
+    expect(await rowOf('opencode.opencode/minimax-free')).toMatchObject({ test: 'no-answer' })
+    expect(await rowOf('codex/gpt-6-sol')).not.toHaveProperty('test')
+  })
+
   test('each row carries its tier from the settings: the default for Claude Code, and this machine’s models.tiers wins', async () => {
     const tierOfKey = async (key: string) => ((await src.act({ type: 'model-catalog' })) as ModelCatalogView).entries.find((e) => e.key === key)?.tier
     expect(await tierOfKey('claude/claude-opus-5-5')).toBe('top')
@@ -196,6 +204,8 @@ describe("the demo's world answers the model catalog", () => {
     const view = (await demo.act({ type: 'model-catalog' })) as ModelCatalogView
     const nova = view.entries.find((e) => e.key === 'opencode.opencode/demo-nova-free')
     expect(nova).toMatchObject({ kind: 'opencode', free: 'cost', tier: 'free' })
+    // the demo's own seeded tests: the nova model passed its test a day ago
+    expect(nova).toMatchObject({ test: 'pass' })
     expect(nova?.gone).toBeUndefined()
     expect(nova?.firstSeen).toBeGreaterThan(view.seeded.opencode)
     // a refresh asked of the demo reads no CLI and answers the same view

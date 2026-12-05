@@ -7,6 +7,7 @@
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import type { TestResult } from '../../shared/model-policy.ts'
 import { agyModelId, headlessOutcome } from './agy.ts'
 import { isClaude, spawnAccountEnv } from './cli-accounts.ts'
 import { agyIds } from './models.ts'
@@ -16,7 +17,7 @@ import type { Harness } from './restart.ts'
 /** the exercise's version: a result is kept with it, so a changed exercise is tested again */
 export const EXERCISE_VERSION = 1
 
-export type TestResult = 'pass' | 'fail' | 'unavailable' | 'no-answer'
+export type { TestResult }
 
 export interface ModelTest {
   result: TestResult

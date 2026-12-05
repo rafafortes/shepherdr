@@ -12,7 +12,7 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
-import type { ModelPolicyView } from '../../shared/model-policy.ts'
+import type { ModelPolicyView, ModelTestsView } from '../../shared/model-policy.ts'
 import { TIERS, type Tier } from '../../shared/model-tiers.ts'
 import { firstInLine, maxPriorityOf, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { CAPS_KEY, humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
@@ -67,6 +67,7 @@ import { boxDir } from './mfs.ts'
 import { agyIds, checkModelTable, effortsOf, findModel, knowsModels, modelsOf, noModels, scopeKeyOf, scopeView } from './models.ts'
 import { type CatalogOpts, catalogTable } from './model-catalog.ts'
 import { DISMISS_DAYS, planWords } from './model-policy-run.ts'
+import { TEST_HUMAN, type TestRecord, testedWords, testsWords } from './model-tests.ts'
 import { keyOf, keyWords } from './models-summary.ts'
 import { createSession } from './opencode.ts'
 import { type Finding, lines as orphanLines } from './orphans.ts'
@@ -530,6 +531,20 @@ export class CliCommands {
     if (verb === 'dismiss') return `Dismissed ${id} for ${DISMISS_DAYS} days.`
     const title = r.policy.applied.findLast((a) => a.id === id)?.title ?? id
     return verb === 'apply' ? `Applied: ${title}.` : `Undone: ${title}.`
+  }
+
+  /** `shepherdr models test [<model>]`: the model tests in words (--json: the view), or the human's own test of one model now, which a chat
+   *  is refused: a test is the human's to start, as the policy's writes are */
+  private async testCommand(words: string[], p: Parsed, ctx: { chat?: string }): Promise<string> {
+    const [key] = words
+    if (!key) {
+      const view = (await this.act({ type: 'model-tests' })) as ModelTestsView
+      return p.flags.has('json') ? JSON.stringify(view, null, 2) : testsWords(view, this.settings.zone())
+    }
+    if (ctx.chat) throw new Error(TEST_HUMAN)
+    const r = (await this.act({ type: 'model-test-run', key })) as { ok: true; key: string; record: TestRecord } | { ok: false; error: string }
+    if (!r.ok) throw new Error(r.error)
+    return testedWords(r.key, r.record)
   }
 
   /** what a profile's change does to the waiting tasks it reaches: counted, or moved with --apply-waiting (the question on
@@ -1138,6 +1153,7 @@ export class CliCommands {
           return p.flags.has('json') ? JSON.stringify(ranking, null, 2) : rankingTable(ranking)
         }
         if (a1 === 'plan') return this.planCommand(rest, p, ctx)
+        if (a1 === 'test') return this.testCommand(rest, p, ctx)
         if (a1 === 'catalog') {
           // --new alone is the last 7 days; --new DAYS takes its own number
           const raw = one(p, 'new')

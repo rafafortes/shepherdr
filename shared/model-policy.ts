@@ -166,6 +166,35 @@ export interface PolicyTestCounts {
   failed: number
 }
 
+/** the result of one model test (server/live/model-test.ts): pass, fail, unavailable (the provider says the model is not there) or
+ *  no-answer (a limit, a timeout: never a failed test) */
+export type TestResult = 'pass' | 'fail' | 'unavailable' | 'no-answer'
+
+/** a model's state in the tests' view: waiting for its first test (or for the next one), or the state of its last test */
+export type ModelTestState = 'waiting' | 'passed' | 'failed' | 'unavailable' | 'no-answer'
+
+/** one model in the tests' view: its state, and for a tested one when its test ran, how long it took, why, and how many tests the
+ *  model has had */
+export interface ModelTestRow {
+  key: string
+  label: string
+  state: ModelTestState
+  at?: number
+  ms?: number
+  why?: string
+  tries?: number
+}
+
+/** the model tests as `shepherdr models test` and the screens read them: whether the queue runs by itself (the policy in suggest mode
+ *  and models.policy.test on), the model under test now, one row for each model, and the counts */
+export interface ModelTestsView {
+  on: boolean
+  running?: string
+  rows: ModelTestRow[]
+  counts: PolicyTestCounts
+  at: number
+}
+
 /** the policy as the screen reads it: its mode and the level the mode is read from (where a change of the mode is written), the
  *  tasks' chain it plans and the level that chain is read from, the proposals not dismissed, what the plan says of the models it
  *  could not offer, how many proposals were dismissed, and the applied ones */

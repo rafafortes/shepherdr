@@ -18,6 +18,7 @@ import {
   POLICY_ADMIT_KEY,
   POLICY_KEY,
   POLICY_ORDER_KEY,
+  POLICY_TEST_KEY,
   type PolicyWrite,
   type Proposal,
   parseAdmit,
@@ -150,6 +151,10 @@ interface PolicySite {
 
 /** the mode the settings give this machine: suggest when it reads so, else off */
 const modeOf = (s: Settings): PolicyMode => (s.pick(POLICY_KEY, 'machine').value.trim().toLowerCase() === 'suggest' ? 'suggest' : 'off')
+
+/** whether the server runs the queue of model tests by itself on this machine: the policy in suggest mode (its admit patterns are the
+ *  queue) and models.policy.test on. A test the human asks for runs either way */
+export const testsOn = (s: Settings): boolean => modeOf(s) === 'suggest' && s.pick(POLICY_TEST_KEY, 'machine').value.trim().toLowerCase() === 'on'
 
 /** the level a key is read and written at: this machine's own when it sets the key, else Everywhere's */
 const levelOf = (s: Settings, key: string): PolicyLevel => (s.pick(key, 'machine').from === 'machine' ? 'machine' : 'all')

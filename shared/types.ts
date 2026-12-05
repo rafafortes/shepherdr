@@ -2113,6 +2113,11 @@ export type Action =
   /** the models each CLI lists, with when each was first and last seen (model-catalog.ts), as a ModelCatalogView (read only).
    *  refresh: each CLI's list is read first */
   | { type: 'model-catalog'; refresh?: boolean }
+  /** the model tests as they stand (read only, model-tests.ts): whether the queue runs by itself, the model under test, one row for each model
+   *  and the counts (ModelTestsView in model-policy.ts) */
+  | { type: 'model-tests' }
+  /** the human's own test of one model the admit patterns name, now (source.ts testOneModel): it answers the record it kept, or why it did not run */
+  | { type: 'model-test-run'; key: string }
   /** the model policy as it stands (read only): its mode, the tasks' chain, the proposals not dismissed and the applied ones */
   | { type: 'model-policy' }
   /** apply a proposal of the policy's plan (suggest mode only): its chain, cap and list in one write, all of it or none */
