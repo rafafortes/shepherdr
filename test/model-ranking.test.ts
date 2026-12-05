@@ -544,6 +544,22 @@ describe('the 1-day window and the active state', () => {
     expect(day.rows[0]?.score).not.toBeNull()
   })
 
+  test("the role's own chain decides the state, and a level chain only fills in when it does not hold the model", () => {
+    const s = settings((x) => {
+      x.set('task.agent', 'claude')
+      x.set('task.model', 'claude-opus-5-5')
+      x.set('task.fallback', 'claude')
+      x.set('backup.model', 'claude-sonnet-5-5')
+      // the same model is also task.high's primary: its own chain's backup slot is the one a click edits
+      x.set('task.high.agent', 'claude')
+      x.set('task.high.model', 'claude-sonnet-5-5')
+    })
+    const ranking = computeModelRanking(input([task('claude/claude-sonnet-5-5', 'M-1'), task('claude/claude-opus-5-5', 'M-2')], { settings: s }))
+    const row = rowOf(ranking, 'claude/claude-sonnet-5-5')
+    expect(row.configured).toBe('backup')
+    expect(row.editTarget).toEqual({ row: 'p:box:gtm', slot: 'task:1' })
+  })
+
   test('a model in a priority level chain, at any level, is configured', () => {
     const s = settings((x) => {
       x.set('task.agent', 'claude')

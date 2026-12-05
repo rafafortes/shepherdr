@@ -539,11 +539,12 @@ and **Ranking** were pages of their own, right after Models in the list: they ar
   Everywhere, this machine or any space, and not blocked by a cap of 0 at this machine or Everywhere (a model that cannot
   run is not active); a space's own chain counts whatever space the filter shows. When it leaves nothing, the table says
   that Active only did. A row with few tasks in a short window (1d) stays, marked **low**, with no rank. A header sorts the
-  table and the same header again turns the order; hovering or focusing a header (a tap on a fact's name in a phone's card)
-  opens a panel on what the column measures, where its number comes from and what is good, and the score's panel names the
-  weights of the preset in use; the words live in `shared/ranking-help.ts`, beside the formulas they explain. A row's
-  **Details** open its parts, rounds, spaces and newest tasks, and **Edit in Routing** shows the Routing tab. A phone gets
-  one card per model. Summary's **View ranking** opens it, and `shepherdr models rank` prints the same rows.
+  table and the same header again turns the order; hovering or focusing a header (a tap on a fact's name, or on the (i)
+  beside a card's place, model, score or signal) opens a panel on what the column measures, where its number comes from and
+  what is good, and the score's panel names the weights of the preset in use; the words live in `shared/ranking-help.ts`,
+  beside the marks and formulas they explain (`shared/ranking-marks.ts`). A row's **Details** open its parts, rounds,
+  spaces and newest tasks, and **Edit in Routing** shows the Routing tab. A phone gets one card per model. Summary's
+  **View ranking** opens it, and `shepherdr models rank` prints the same rows.
 
 **Routing** shows every level's agent settings in one table, so a space's
 models can be seen and changed next to the others. Rows: **Everywhere**, this machine, and each of its spaces (the home

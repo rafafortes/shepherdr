@@ -68,6 +68,28 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a phone', () => {
           (n) => n === 0,
         ),
       ).toBe(0)
+      // the place, the model's name and the signal have their own (i) too
+      for (const [about, title] of [
+        ['#', '# column'],
+        ['Model', 'Model column'],
+        ['Signal', 'Signal column'],
+      ] as const) {
+        await s
+          .getByRole('button', { name: `About ${about}`, exact: true })
+          .first()
+          .tap()
+        await s.getByRole('note', { name: title }).waitFor()
+        await s
+          .getByRole('button', { name: `About ${about}`, exact: true })
+          .first()
+          .tap()
+        expect(
+          await until(
+            () => s.getByRole('note').count(),
+            (n) => n === 0,
+          ),
+        ).toBe(0)
+      }
       // Active only and the 1d period are here too
       await s.getByRole('button', { name: '1d', exact: true }).tap()
       expect(await s.getByRole('button', { name: '1d', exact: true }).getAttribute('aria-pressed')).toBe('true')

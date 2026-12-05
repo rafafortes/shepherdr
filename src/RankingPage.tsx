@@ -12,7 +12,7 @@ import { columnHelp, type HelpContext, type RankingColumn } from '../shared/rank
 import { Pop } from './cell-pop.tsx'
 import { act, useSnap } from './kernel.ts'
 import { Pick, setModelsTab, shown } from './settings-parts.tsx'
-import { DownIcon, Empty, Ghost, ic, Primary, Small, Tab, Tabs } from './ui.tsx'
+import { DownIcon, Empty, Ghost, ic, Primary, QuestionIcon, Small, Tab, Tabs } from './ui.tsx'
 
 /** the periods the filters offer, and the days each means (none: every task kept) */
 const PERIODS: [string, number | undefined][] = [
@@ -206,11 +206,9 @@ export default function RankingPage({ phone }: { phone: boolean }) {
           Active only
         </Tab>
       </div>
-      {activeOnly ? (
-        <p id="ranking-active-hint" className="text-[0.75rem] text-fg3">
-          Active: a primary or a backup of this role's chain or of a priority level's, at Everywhere, this machine or any space, and not blocked by a cap of 0 at this machine or Everywhere.
-        </p>
-      ) : null}
+      <p id="ranking-active-hint" className={activeOnly ? 'text-[0.75rem] text-fg3' : 'sr-only'}>
+        Active: a primary or a backup of this role's chain or of a priority level's, at Everywhere, this machine or any space, and not blocked by a cap of 0 at this machine or Everywhere.
+      </p>
       {preset === 'custom' ? <Weights base={r.customWeights} onSaved={() => setAgain((n) => n + 1)} /> : null}
       {rows.length ? (
         phone ? (
@@ -356,34 +354,67 @@ function Cards({ rows, role, bench, open, toggle, help }: { rows: RankingRow[]; 
   return (
     <ul className="flex flex-col gap-2">
       {rows.map((row) => (
-        <li key={rowId(row)} className="flex flex-col gap-1.5 rounded-box bg-bg px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
-          <div className="flex items-start gap-2">
-            <span className="text-[0.8125rem] tabular-nums text-fg3">{row.rank ?? '—'}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block truncate font-medium">{row.label}</span>
-              <span className="block truncate text-[0.75rem] text-fg3">
-                {row.providerName} · {row.harnessName} · {shown(row.configured)}
-              </span>
-            </span>
-            <span className="shrink-0 font-medium tabular-nums">{score(row.score)}</span>
-          </div>
-          <CardFacts row={row} role={role} bench={bench} help={help} />
-          <div className="flex items-center justify-between gap-2">
-            <Signal signal={row.signal} />
-            <Ghost aria-expanded={open === rowId(row)} aria-label={`Details for ${row.label}`} onClick={() => toggle(rowId(row))}>
-              {open === rowId(row) ? 'Hide details' : 'Details'}
-            </Ghost>
-          </div>
-          {open === rowId(row) ? <RowDetail row={row} /> : null}
-        </li>
+        <Card key={rowId(row)} row={row} role={role} bench={bench} open={open === rowId(row)} toggle={() => toggle(rowId(row))} help={help} />
       ))}
     </ul>
   )
 }
 
-/** a card's numbers, named: what the table's columns hold, each with the column it explains */
+/** one model on a phone: its place, its name, its score and its signal, each with an (i), then its numbers */
+function Card({ row, role, bench, open, toggle, help }: { row: RankingRow; role: RankingRole; bench: boolean; open: boolean; toggle: () => void; help: HelpContext }) {
+  // the column whose words are open under the facts, one card at a time
+  const [col, setCol] = useState<RankingColumn | null>(null)
+  const about = (c: RankingColumn) => setCol(col === c ? null : c)
+  const text = col ? columnHelp(col, help) : null
+  return (
+    <li className="flex flex-col gap-1.5 rounded-box bg-bg px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
+      <div className="flex items-start gap-2">
+        <span className="flex items-center gap-0.5 text-[0.8125rem] tabular-nums text-fg3">
+          {row.rank ?? '—'}
+          <About k="#" on={() => about('rank')} open={col === 'rank'} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-0.5 font-medium">
+            <span className="truncate">{row.label}</span>
+            <About k="Model" on={() => about('label')} open={col === 'label'} />
+          </span>
+          <span className="block truncate text-[0.75rem] text-fg3">
+            {row.providerName} · {row.harnessName} · {shown(row.configured)}
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-0.5 font-medium tabular-nums">
+          {score(row.score)}
+          <About k="Score" on={() => about('score')} open={col === 'score'} />
+        </span>
+      </div>
+      <Facts row={row} role={role} bench={bench} shown={col} about={about} />
+      {text ? <HelpText text={text} /> : null}
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-1">
+          <Signal signal={row.signal} />
+          <About k="Signal" on={() => about('signal')} open={col === 'signal'} />
+        </span>
+        <Ghost aria-expanded={open} aria-label={`Details for ${row.label}`} onClick={toggle}>
+          {open ? 'Hide details' : 'Details'}
+        </Ghost>
+      </div>
+      {open ? <RowDetail row={row} /> : null}
+    </li>
+  )
+}
+
+/** a phone card's (i): a tap opens that column's words, and sorts nothing */
+function About({ k, on, open }: { k: string; on: () => void; open: boolean }) {
+  return (
+    <button type="button" aria-expanded={open} aria-label={`About ${k}`} onClick={on} className="press-dim rounded-row p-0.5 text-fg3">
+      <QuestionIcon className="size-3.5" />
+    </button>
+  )
+}
+
+/** a card's numbers, named: what the table's columns hold, each with the column it explains (the score and the place are
+ *  above, with their own (i)) */
 const facts = (row: RankingRow, role: RankingRole, bench: boolean): [string, string, RankingColumn | null][] => [
-  ['Score', score(row.score), 'score'],
   ['N', row.lowSample ? `${row.tasks} low` : `${row.tasks}`, 'tasks'],
   [role === 'reviewer' ? 'Valid' : 'Merge', pct(row.mergeRate), 'merge'],
   ['Review', reviewWords(row, role), 'review'],
@@ -395,19 +426,14 @@ const facts = (row: RankingRow, role: RankingRole, bench: boolean): [string, str
   ...(bench ? ([['Bench', benchWords(row), null]] as [string, string, null][]) : []),
 ]
 
-/** a card's facts: a tap on a name opens what its column says, under the facts, and sorts nothing */
-function CardFacts({ row, role, bench, help }: { row: RankingRow; role: RankingRole; bench: boolean; help: HelpContext }) {
-  const [shownCol, setShownCol] = useState<RankingColumn | null>(null)
-  const text = shownCol ? columnHelp(shownCol, help) : null
+/** a card's numbers: a tap on a name opens what its column says, under the facts, and sorts nothing */
+function Facts({ row, role, bench, shown, about }: { row: RankingRow; role: RankingRole; bench: boolean; shown: RankingColumn | null; about: (col: RankingColumn) => void }) {
   return (
-    <>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[0.75rem]">
-        {facts(row, role, bench).map(([k, v, col]) => (
-          <Fact key={k} k={k} v={v} on={col ? () => setShownCol(shownCol === col ? null : col) : undefined} open={!!col && shownCol === col} />
-        ))}
-      </dl>
-      {text ? <HelpText text={text} /> : null}
-    </>
+    <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-[0.75rem]">
+      {facts(row, role, bench).map(([k, v, col]) => (
+        <Fact key={k} k={k} v={v} on={col ? () => about(col) : undefined} open={!!col && shown === col} />
+      ))}
+    </dl>
   )
 }
 

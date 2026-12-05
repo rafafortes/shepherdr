@@ -1,6 +1,24 @@
-// What each column of Settings → Models → Ranking says, in words: the panel a header opens. It sits beside the formulas it
-// explains (server/live/model-ranking.ts: the sub-scores in taskRows and reviewerDrafts, the composite in scoreOf, the signals in
-// signalOf), so a change to one is a change to the other; test/ranking-help.test.ts checks every column has its text.
+// What each column of Settings → Models → Ranking says, in words: the panel a header opens. It reads the marks the formulas use
+// (shared/ranking-marks.ts) and sits beside them (server/live/model-ranking.ts: the sub-scores in taskRows and reviewerDrafts,
+// the composite in scoreOf, the signals in signalOf), so a change to one is a change to the other; test/ranking-help.test.ts
+// checks every column has its text and that the numbers in it are the marks.
+import {
+  GATE_GOOD,
+  GATE_PART,
+  GATE_REVIEW,
+  MERGE_GOOD,
+  MERGE_REVIEW,
+  PREFLIGHT_PART,
+  RATINGS_DOWN_WATCH,
+  ROUNDS_REVIEW,
+  ROUNDS_WATCH,
+  SCORE_KEEP,
+  SCORE_REVIEW,
+  STALL_WATCH,
+  TAKEOVER_WATCH,
+  UNREVIEWED_COST,
+  VALID_GOOD,
+} from './ranking-marks.ts'
 import type { RankingPreset, RankingRole, RankingWeights } from './types.ts'
 
 /** the columns of the table, in order: the keys the screen sorts by */
@@ -38,6 +56,11 @@ export interface ColumnHelp {
 /** a preset's weights in the order of the five parts: 25/30/20/15/10 */
 export const weightsWords = (w: RankingWeights) => PARTS.map(([k]) => Math.round(w[k])).join('/')
 
+/** a share of a row's tasks as the panel says it: 12% */
+const pc = (x: number) => `${Math.round(x * 100)}%`
+/** a number with its decimal when it has one: 2.5, 3.2 */
+const num = (x: number) => (Number.isInteger(x) ? `${x}` : x.toFixed(2).replace(/0$/, ''))
+
 /** the text of a column's panel */
 export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
   const reviewer = c.role === 'reviewer'
@@ -65,7 +88,7 @@ export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
           'A part nothing measured is left out and the weights of the others are scaled to fill the gap, so it counts as neutral. Efficiency is relative to the other rows of the table (fastest and lightest score highest), so it moves when the filters change.',
           `A row with fewer than ${c.minSample} tasks is marked low and has no rank.`,
         ],
-        good: '75 or more is Keep; under 75 is Watch; under 55 is Review.',
+        good: `${SCORE_KEEP} or more is Keep; under ${SCORE_KEEP} is Watch; under ${SCORE_REVIEW} is Review.`,
       }
     case 'tasks':
       return {
@@ -82,12 +105,12 @@ export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
             body: [
               'The share of its review runs that completed with findings, over the runs it was given: a run that was lost (cut off, errored, nothing written) does not count as valid. It is the Delivery and Stability part of a reviewer’s score.',
             ],
-            good: '90% or more; a reviewer that often fails to answer is flagged.',
+            good: `${pc(VALID_GOOD)} or more; a reviewer that often fails to answer is flagged.`,
           }
         : {
             title: 'Merge',
-            body: ['The share of the tasks that ended merged (not closed). It is the Delivery part of the score, less a quarter of the share merged without a review.'],
-            good: '90% or more. Under 75% is flagged Review.',
+            body: [`The share of the tasks that ended merged (not closed). It is the Delivery part of the score, less ${pc(UNREVIEWED_COST)} of the share merged without a review.`],
+            good: `${pc(MERGE_GOOD)} or more. Under ${pc(MERGE_REVIEW)} is flagged Review.`,
           }
     case 'review':
       return {
@@ -95,13 +118,15 @@ export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
         body: [
           'The review rounds a task needed on average, and (for a task agent) the share that was enough with a single round. Fewer rounds mean the first version was already good. It is the main input of the Quality part, together with the human’s ratings.',
         ],
-        good: 'Under 2 rounds, with most tasks passing on the first. 2.5 or more is Watch; 3.2 or more is Review.',
+        good: `Under ${num(ROUNDS_WATCH)} rounds, with most tasks passing on the first. ${num(ROUNDS_WATCH)} or more is Watch; ${num(ROUNDS_REVIEW)} or more is Review.`,
       }
     case 'gate':
       return {
         title: 'Gate',
-        body: ['The share of merge-gate runs (and of pre-flight checks) the change passed on its first try: 70% gate, 30% pre-flight. It is the Gate part of the score.'],
-        good: '90% or more. Under 70% is flagged Review.',
+        body: [
+          `The share of merge-gate runs (and of pre-flight checks) the change passed on its first try: ${pc(GATE_PART)} gate, ${pc(PREFLIGHT_PART)} pre-flight. It is the Gate part of the score.`,
+        ],
+        good: `${pc(GATE_GOOD)} or more. Under ${pc(GATE_REVIEW)} is flagged Review.`,
       }
     case 'stability':
       return {
@@ -109,7 +134,7 @@ export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
         body: [
           'What went wrong on the tasks: stalls (the agent stopped working), takeovers (a task moved to another model) and run-outs (the model ran out of allowance). Clean means none. It is the Stability part: 100 minus a penalty for each.',
         ],
-        good: 'Clean. A stall or takeover on 25% of tasks (12% for takeovers) is Watch.',
+        good: `Clean. A stall on ${pc(STALL_WATCH)} of its tasks, or a takeover on ${pc(TAKEOVER_WATCH)}, is Watch.`,
       }
     case 'time':
       return {
@@ -131,7 +156,7 @@ export function columnHelp(col: RankingColumn, c: HelpContext): ColumnHelp {
       return {
         title: 'Rating',
         body: ['The human’s thumbs on the tasks of this row: up and down. They feed the Quality part with the review rounds.'],
-        good: 'More up than down. Two or more down, and more than up, is Watch.',
+        good: `More up than down. ${RATINGS_DOWN_WATCH} or more down, and more than up, is Watch.`,
       }
     case 'signal':
       return {

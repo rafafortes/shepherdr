@@ -7,6 +7,22 @@ import { readFileSync } from 'node:fs'
 import { blockIn, type MaxEntry } from '../../shared/model-caps.ts'
 import { RAISED_LEVELS } from '../../shared/priority.ts'
 import { LEVEL_ROLES } from '../../shared/priority-keys.ts'
+import {
+  GATE_PART,
+  GATE_REVIEW,
+  MERGE_REVIEW,
+  PREFLIGHT_PART,
+  RATINGS_DOWN_WATCH,
+  ROUNDS_REVIEW,
+  ROUNDS_WATCH,
+  RUNOUTS_WATCH,
+  SCORE_KEEP,
+  SCORE_REVIEW,
+  STALL_WATCH,
+  TAKEOVER_REVIEW,
+  TAKEOVER_WATCH,
+  UNREVIEWED_COST,
+} from '../../shared/ranking-marks.ts'
 import type {
   ModelRanking,
   RankingPreset,
@@ -125,19 +141,19 @@ function signalOf(
 ): { signal: RankingSignal; reasons: string[] } {
   if (r.tasks < minSample) return { signal: 'low-sample', reasons: [`Low sample (${r.tasks} of ${minSample} min)`] }
   const review: string[] = []
-  if (r.score !== null && r.score < 55) review.push(`score ${r.score} of 100`)
-  if (r.takeoverRate !== null && r.takeoverRate >= 0.25) review.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
-  if (r.mergeRate !== null && r.mergeRate < 0.75) review.push(`delivered ${pct(r.mergeRate)} of its tasks`)
-  if (r.avgRounds !== null && r.avgRounds >= 3.2) review.push(`${round1(r.avgRounds)} review rounds a task`)
-  if (r.gatePassRate !== null && r.gatePassRate < 0.7) review.push(`the gate refused ${pct(1 - r.gatePassRate)} of its runs`)
+  if (r.score !== null && r.score < SCORE_REVIEW) review.push(`score ${r.score} of 100`)
+  if (r.takeoverRate !== null && r.takeoverRate >= TAKEOVER_REVIEW) review.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
+  if (r.mergeRate !== null && r.mergeRate < MERGE_REVIEW) review.push(`delivered ${pct(r.mergeRate)} of its tasks`)
+  if (r.avgRounds !== null && r.avgRounds >= ROUNDS_REVIEW) review.push(`${round1(r.avgRounds)} review rounds a task`)
+  if (r.gatePassRate !== null && r.gatePassRate < GATE_REVIEW) review.push(`the gate refused ${pct(1 - r.gatePassRate)} of its runs`)
   if (review.length) return { signal: 'review', reasons: review }
   const watch: string[] = []
-  if (r.score !== null && r.score < 75) watch.push(`score ${r.score} of 100`)
-  if (r.stallRate !== null && r.stallRate >= 0.25) watch.push(`stalled on ${pct(r.stallRate)} of its tasks`)
-  if (r.takeoverRate !== null && r.takeoverRate >= 0.12) watch.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
-  if (r.avgRounds !== null && r.avgRounds >= 2.5) watch.push(`${round1(r.avgRounds)} review rounds a task`)
-  if (r.runOutsPer10 !== null && r.runOutsPer10 >= 2) watch.push(`${round1(r.runOutsPer10)} run-outs per 10 tasks`)
-  if (r.ratingsDown > r.ratingsUp && r.ratingsDown >= 2) watch.push(`${r.ratingsDown} of the human's ratings down`)
+  if (r.score !== null && r.score < SCORE_KEEP) watch.push(`score ${r.score} of 100`)
+  if (r.stallRate !== null && r.stallRate >= STALL_WATCH) watch.push(`stalled on ${pct(r.stallRate)} of its tasks`)
+  if (r.takeoverRate !== null && r.takeoverRate >= TAKEOVER_WATCH) watch.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
+  if (r.avgRounds !== null && r.avgRounds >= ROUNDS_WATCH) watch.push(`${round1(r.avgRounds)} review rounds a task`)
+  if (r.runOutsPer10 !== null && r.runOutsPer10 >= RUNOUTS_WATCH) watch.push(`${round1(r.runOutsPer10)} run-outs per 10 tasks`)
+  if (r.ratingsDown > r.ratingsUp && r.ratingsDown >= RATINGS_DOWN_WATCH) watch.push(`${r.ratingsDown} of the human's ratings down`)
   if (watch.length) return { signal: 'watch', reasons: watch }
   return { signal: 'keep', reasons: ['Consistent across delivery, review and stability'] }
 }
@@ -247,10 +263,9 @@ function settingsFor(
   const mine = conf.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n || Number(a.spaceKey === '~') - Number(b.spaceKey === '~') || a.spaceKey.localeCompare(b.spaceKey))
   const first = mine[0]
   // a place in a priority level's chain (task.high, reviewer.critical) counts as configured too, though no slot of the
-  // matrix's own rows edits it: it decides the state only when the role's own chain does not hold the model
-  const lv = levels.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n)[0]
-  const best = first && lv ? (lv.n < first.n ? lv : first) : (first ?? lv)
-  const configured = best ? (best.n === 0 ? 'primary' : 'backup') : 'inactive'
+  // matrix's own rows edits it: the role's own chain decides the state when it holds the model, the level chain otherwise
+  const lv = first ? undefined : levels.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n)[0]
+  const configured = first ? (first.n === 0 ? 'primary' : 'backup') : lv ? (lv.n === 0 ? 'primary' : 'backup') : 'inactive'
   if (!first) return { configured }
   const row = first.spaceKey === '~' ? placeId.machine(host) : placeId.space(first.spaceKey, host)
   return { configured, editTarget: { row, slot: `${role}:${first.n}` } }
@@ -513,11 +528,11 @@ function taskRows(input: DraftInput, base: EvalTaskRecord[], cleanOnly: boolean,
       ...(where.editTarget && !byEffort ? { editTarget: where.editTarget } : {}),
     }
     // the transparent parts of the score, each null when nothing recorded can say it
-    row.subScores.delivery = d.tasks ? round1(clamp0_100((d.mergeRate ?? 0) * 100 - (d.unreviewed / d.tasks) * 100 * 0.25)) : null
+    row.subScores.delivery = d.tasks ? round1(clamp0_100((d.mergeRate ?? 0) * 100 - (d.unreviewed / d.tasks) * 100 * UNREVIEWED_COST)) : null
     row.subScores.quality = qualityOf(r, ratings)
     const gateParts: [number | null, number][] = [
-      [d.gatePassRate, 0.7],
-      [d.preflightPassRate, 0.3],
+      [d.gatePassRate, GATE_PART],
+      [d.preflightPassRate, PREFLIGHT_PART],
     ]
     const known = gateParts.filter((p): p is [number, number] => p[0] !== null)
     const gateWeight = known.reduce((n, [, w]) => n + w, 0)
