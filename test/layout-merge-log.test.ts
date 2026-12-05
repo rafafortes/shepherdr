@@ -84,6 +84,12 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
       await sheet.waitFor()
       const log = sheet.getByRole('log', { name: 'Merge log' })
       await log.waitFor()
+      // the tail first follows to the end: a scroll-up before its first scroll to the end is no scroll at all (the box
+      // is still at the top), and that queued scroll would then carry the box down again
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[role=log]')?.parentElement as HTMLElement | null
+        return !!el && el.scrollTop + el.clientHeight >= el.scrollHeight - 4
+      })
       // scroll the log box to the top: the tail stops following, and the jump button shows
       await page.evaluate(() => {
         const el = document.querySelector('[role=log]')?.parentElement as HTMLElement | null
@@ -156,6 +162,21 @@ describe.skipIf(!browser)('the merge log in a phone', () => {
     // the tail is still on screen, the error is not fatal
     const text = await log.textContent().then((t) => t ?? '')
     expect(text).toContain('tests 4192')
+    // the tail polls on (two reads without from answer) and the error stays: a tail read that works does not clear it
+    const tailRead = () => page.waitForResponse((r) => /\/api\/merge-log/.test(r.url()) && !new URL(r.url()).searchParams.has('from'))
+    await tailRead()
+    await tailRead()
+    expect(await page.getByRole('alert').isVisible()).toBe(true)
+    expect(await log.textContent()).toContain('tests 4192')
+    // a load that works clears the error and shows the earlier lines
+    failMore = false
+    await sheet.getByRole('button', { name: /Load earlier lines/ }).click()
+    await until(
+      () => log.textContent().then((t) => t ?? ''),
+      (t) => t.includes('Running the merge gate'),
+      10_000,
+    )
+    expect(await page.getByRole('alert').count()).toBe(0)
     await page.close()
   }, 40_000)
 

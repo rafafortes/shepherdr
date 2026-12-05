@@ -17,7 +17,10 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
   const [kind, setKind] = useState<'gate' | 'preflight' | undefined>(undefined)
   const [file, setFile] = useState<string | null>(null)
   const [gone, setGone] = useState(false)
+  // the tail's own read: the next read that works clears it
   const [error, setError] = useState('')
+  // a "Load earlier lines" that failed: a tail read that works says nothing about it, so only a load clears it
+  const [moreError, setMoreError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
   const [jump, setJump] = useState(false)
@@ -28,7 +31,8 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
 
   const scrollToEnd = useCallback(() => {
     const el = box.current
-    if (el) el.scrollTop = el.scrollHeight
+    // a frame asked for before a scroll-up must not undo it
+    if (el && follow.current) el.scrollTop = el.scrollHeight
   }, [])
 
   const scrollBottom = useCallback(() => {
@@ -111,6 +115,8 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
     // the older lines are on screen now: the tail does not replace what holds them
     follow.current = false
     setLoadingMore(true)
+    // a new load starts clean: the last load's error stays only until the next one
+    setMoreError('')
     const el = box.current
     if (el) comp.current = { h: el.scrollHeight, top: el.scrollTop }
     try {
@@ -125,9 +131,8 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
       setLines(nextLines)
       setFirst(b.from)
       if (b.total) setTotal(b.total)
-      setError('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Can’t reach Shepherdr right now.')
+      setMoreError(e instanceof Error ? e.message : 'Can’t reach Shepherdr right now.')
     } finally {
       setLoadingMore(false)
     }
@@ -160,13 +165,17 @@ export function MergeLog({ task }: { task: Task; chatKey: string }) {
         </span>
       </div>
       <div ref={box} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto bg-well px-3 py-2 phone:px-3">
-        {error ? (
+        {error || moreError ? (
           <div className="flex items-center gap-2 py-2 text-xs text-need-fg" role="alert">
-            <Small>{error}</Small>
-            <Ghost onClick={() => refresh()}>
-              <ReloadIcon className={ic} />
-              Retry
-            </Ghost>
+            {error ? <Small>{error}</Small> : null}
+            {moreError ? <Small>{moreError}</Small> : null}
+            {/* Retry reads the tail again; a failed earlier-lines load is tried again with its own button */}
+            {error ? (
+              <Ghost onClick={() => refresh()}>
+                <ReloadIcon className={ic} />
+                Retry
+              </Ghost>
+            ) : null}
           </div>
         ) : null}
         {!loaded ? (
