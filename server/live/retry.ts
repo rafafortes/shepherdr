@@ -89,6 +89,9 @@ const WORDS_CONTENT =
 /** a rate limit in words, which OpenCode also types as its quota error (provider.quota) when the provider says so */
 const WORDS_RATE = /rate.?limit|too many requests/i
 const WORDS_AUTH = /\b(?:status|error|HTTP)\b[^\n]{0,12}\b40[13]\b|\b401 Unauthorized\b|please run \/login|login expired|not logged in|oauth token/i
+/** Command Code's model that left the plan: a 403 with its own code, MODEL_NOT_IN_PLAN, and the provider package's sentence
+ *  for it ("refused this model for the current plan"). It is a refusal of one model, not a sign-in failure. */
+const WORDS_MODEL_NOT_IN_PLAN = /model_not_in_plan|refused this model for the current plan/i
 /** a plan's allowance in words, which no wait clears: "usage limit" (but never Claude Code's "not your usage limit"
  *  while it throttles), "out of extra usage", a session's or a plan's limit, a quota, a billing problem. */
 const WORDS_ALLOWANCE =
@@ -114,8 +117,11 @@ function outOfAllowanceInWords(words: string): boolean {
 }
 /** a prepaid balance that ran out: the provider says so with 402 Payment Required, or in these words */
 const WORDS_CREDIT = /insufficient (?:account )?(?:funds|balance|credits?)|out of credits?|credit balance|payment required/i
-// agy's words for a model it does not have: "invalid model selection", "is not recognized as a known model"
-const WORDS_LASTING = /not supported|unsupported|does not exist|may not exist|not found|unknown (?:provider|model)|invalid|context (?:window|length)|not recognized as a known model/i
+// agy's words for a model it does not have: "invalid model selection", "is not recognized as a known model". pi through
+// OpenCode Go's "Upstream request failed: Model is unavailable." also says "upstream", which would read as a passing server
+// error, so its model words are lasting here, before that word is checked.
+const WORDS_LASTING =
+  /not supported|unsupported|does not exist|may not exist|not found|unknown (?:provider|model)|invalid|context (?:window|length)|not recognized as a known model|model is unavailable/i
 const WORDS_PASSING: [RegExp, string][] = [
   [/at capacity/i, 'Model at capacity'],
   [/rate.?limit|too many requests|\b429\b/i, 'Rate limited'],
@@ -315,12 +321,25 @@ export function loopError(s: LoopState): ProviderError {
 export function providerError(words: string, code = '', status = 0, resetAt?: number): ProviderError {
   const c = code.toLowerCase()
   const said = WORDS_PASSING.find(([re]) => re.test(words))?.[1]
+  // read before the 403 below: a model that left Command Code's plan is refused with a 403 that is not a sign-in failure
+  if (c === 'model_not_in_plan' || WORDS_MODEL_NOT_IN_PLAN.test(words)) return { passing: false, reason: 'Model not available' }
   if (c === 'unauthorized' || c === 'authentication_failed' || c === 'provider.auth' || status === 401 || status === 403 || WORDS_AUTH.test(words)) return { passing: false, reason: 'Signed out' }
   // a prepaid balance that is spent (402, or its words) is out of credit; a plan's allowance is out of allowance
   if (status === 402 || WORDS_CREDIT.test(words)) return { passing: false, reason: `Out of credit${until(words, resetAt)}` }
   // OpenCode's quota error is its plan's or its free models' allowance (its `provider.free-limit`, whose retryAfterMs says
-  // when they come back), unless the provider says it is a rate limit
-  if (c === 'usage_limit_exceeded' || c === 'billing_error' || c === 'provider.free-limit' || (c === 'provider.quota' && !WORDS_RATE.test(words)) || outOfAllowanceInWords(words))
+  // when they come back), unless the provider says it is a rate limit. Its `provider.go-limit` is the OpenCode Go plan's
+  // usage limit ("OpenCode Go usage limit reached") and its `provider.budget-limit` the workspace's budget ("Model use is
+  // paused until the limit resets"): both stop every model of the provider, so both are out of allowance too.
+  // `provider.model-budget-limit` is one model's spend limit and is not named here.
+  if (
+    c === 'usage_limit_exceeded' ||
+    c === 'billing_error' ||
+    c === 'provider.free-limit' ||
+    c === 'provider.go-limit' ||
+    c === 'provider.budget-limit' ||
+    (c === 'provider.quota' && !WORDS_RATE.test(words)) ||
+    outOfAllowanceInWords(words)
+  )
     return { passing: false, reason: `Out of allowance${until(words, resetAt)}` }
   // a filter refusing one response is no outage of the provider: its own task goes to its backup (no return entry),
   // never a provider other chats are kept off. Waiting would only feed the same blocked context back to the same model.

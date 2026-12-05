@@ -24,6 +24,21 @@ const ending = (name: string) => {
   return providerError(e.text, e.code, e.status, e.retryAfterMs ? e.at + e.retryAfterMs : undefined)
 }
 
+/** a pi cut-off the way its reader keeps it: the provider's words, and the HTTP status where the words name one */
+const piCut = (words: string) => {
+  const line = {
+    type: 'message',
+    id: 'e1',
+    timestamp: '2026-11-18T10:00:00.000Z',
+    message: { role: 'assistant', content: [], usage: {}, stopReason: 'error', errorMessage: words },
+  }
+  const e = readerFor('pi')
+    ?.parse([{ text: JSON.stringify(line), offset: 0 }], '/logs/pi-cut.jsonl')
+    .find((x) => x.kind === 'error')
+  if (e?.kind !== 'error') throw new Error('pi cut: no error read')
+  return providerError(e.text, e.code, e.status)
+}
+
 describe("each CLI's log says what cut its turn off", () => {
   test('errors that pass by themselves are waited out', () => {
     expect(ending('claude-overloaded-made')).toEqual({ passing: true, reason: 'Provider overloaded' })
@@ -133,6 +148,53 @@ describe("each CLI's log says what cut its turn off", () => {
     expect(ending('opencode-free-limit-made')).toEqual({ passing: false, reason: `Out of allowance until ${shown}` })
     expect(providerError('Free usage limit reached.', 'provider.free-limit', 429, resetAt)).toEqual({ passing: false, reason: `Out of allowance until ${shown}` })
     expect(providerError('Blocked by content filter', 'provider.content-filter')).toEqual({ passing: false, reason: "Response blocked by the provider's filter", blocked: true })
+  })
+
+  test("OpenCode's Go plan and workspace budget limits are out of allowance, with the reset they give", () => {
+    // OpenCode Go's usage limit (provider.go-limit) and the workspace's budget (provider.budget-limit) stop every model of
+    // the provider, so they are a run-out like its free models' allowance
+    const goLimit = 'OpenCode Go usage limit reached. Switch to a free model, or turn on Extra Usage on the Go page in OpenCode Console to keep going.'
+    const budget = 'Workspace usage limit reached. Model use is paused until the limit resets.'
+    expect(providerError(goLimit, 'provider.go-limit')).toEqual({ passing: false, reason: 'Out of allowance' })
+    expect(providerError(budget, 'provider.budget-limit')).toEqual({ passing: false, reason: 'Out of allowance' })
+    const resetAt = 1794958211000 + 2_447_000
+    const shown = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(resetAt))
+    expect(providerError(goLimit, 'provider.go-limit', 0, resetAt)).toEqual({ passing: false, reason: `Out of allowance until ${shown}` })
+    expect(providerError(budget, 'provider.budget-limit', 0, resetAt)).toEqual({ passing: false, reason: `Out of allowance until ${shown}` })
+  })
+
+  test('OpenCode: a model with no route ends it as not available, in its ModelNotFoundError words', () => {
+    expect(ending('opencode-no-route-made')).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError('ModelNotFoundError: Model unavailable: opencode-go/no-such-model', 'provider.no-route')).toEqual({ passing: false, reason: 'Model not available' })
+  })
+
+  test('pi through OpenCode Go: "Model is unavailable" ends the model, not a passing server error', () => {
+    const words = 'Upstream request failed: Model is unavailable.'
+    expect(piCut(words)).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError(words)).toEqual({ passing: false, reason: 'Model not available' })
+  })
+
+  test('pi through Command Code: a model that left the plan (403 MODEL_NOT_IN_PLAN) is not available, not signed out', () => {
+    const words =
+      'Command Code refused this model for the current plan (403 MODEL_NOT_IN_PLAN). Select a model included in your plan or check your model access in Command Code. This is a model-specific refusal, not a sign-in failure.'
+    expect(piCut(words)).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError(words, '', 403)).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError('Forbidden', 'MODEL_NOT_IN_PLAN', 403)).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError('MODEL_NOT_IN_PLAN: Select a model included in your plan.', 'FORBIDDEN', 403)).toEqual({ passing: false, reason: 'Model not available' })
+    // every other 403 is still a sign-in failure
+    expect(providerError('Forbidden', '', 403)).toEqual({ passing: false, reason: 'Signed out' })
+    expect(providerError('Forbidden', 'FORBIDDEN', 403)).toEqual({ passing: false, reason: 'Signed out' })
+  })
+
+  test('Antigravity: "invalid model selection" and "not recognized as a known model" end the model', () => {
+    expect(ending('agy-invalid-model-made')).toEqual({ passing: false, reason: 'Model not available' })
+    expect(providerError('gemini-9 is not recognized as a known model')).toEqual({ passing: false, reason: 'Model not available' })
+  })
+
+  test('Claude Code and Codex: the code model_not_found ends the model', () => {
+    expect(ending('claude-model-not-found')).toEqual({ passing: false, reason: 'Model not available' })
+    // Codex's own words for it are not in a recorded sample: the code alone decides
+    expect(providerError('The selected model could not be used.', 'model_not_found', 404)).toEqual({ passing: false, reason: 'Model not available' })
   })
 
   test("a phrased session, weekly or 5-hour limit is out of allowance in every CLI's words, never a rate limit", () => {
