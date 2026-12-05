@@ -17,6 +17,7 @@ const { DemoWorld } = await import('../server/demo/world.ts')
 const { SCOPED_CLIS } = await import('../server/live/models.ts')
 const { ModelCatalog } = await import('../server/live/model-catalog.ts')
 const { placeId } = await import('../server/live/places.ts')
+const { TIERS_KEY } = await import('../shared/model-tiers.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
@@ -107,6 +108,17 @@ describe('the model-catalog action', () => {
       src.refreshCatalog = real
     }
   })
+
+  test('each row carries its tier from the settings: the default for Claude Code, and this machine’s models.tiers wins', async () => {
+    const tierOfKey = async (key: string) => ((await src.act({ type: 'model-catalog' })) as ModelCatalogView).entries.find((e) => e.key === key)?.tier
+    expect(await tierOfKey('claude/claude-opus-5-5')).toBe('top')
+    expect(await tierOfKey('opencode.opencode/minimax-free')).toBe('free')
+    expect(await tierOfKey('codex/gpt-6-sol')).toBeUndefined()
+    expect(src.settings.set(TIERS_KEY, 'claude/claude-opus-5-5=mid', 'machine').ok).toBe(true)
+    expect(await tierOfKey('claude/claude-opus-5-5')).toBe('mid')
+    expect(src.settings.set(TIERS_KEY, null, 'machine').ok).toBe(true)
+    expect(await tierOfKey('claude/claude-opus-5-5')).toBe('top')
+  })
 })
 
 describe('shepherdr models catalog', () => {
@@ -151,6 +163,23 @@ describe('shepherdr models catalog', () => {
     expect(gone.out).toMatch(/gone \d{4}-\d{2}-\d{2}/)
   })
 
+  test('--tier keeps one tier, in any case; another word or none is refused with the four named', async () => {
+    await seed()
+    // the default tiers name no OpenCode model, so the two free ones are free by their price
+    const free = await cli(['--tier', 'free'])
+    expect(free.out.split('\n')[0]).toBe('2 models not gone, tier free:')
+    expect(free.out).toContain('minimax-free')
+    expect(free.out).toContain('nova-free')
+    expect((await cli(['--tier', 'FREE'])).out).toBe(free.out)
+    expect(await cli(['--tier', 'local'])).toMatchObject({ code: 0, out: 'No model matches --tier local.\n' })
+    const bad = await cli(['--tier', 'gold'])
+    expect(bad.code).not.toBe(0)
+    expect(bad.out).toContain('--tier takes free, local, mid or top, not "gold".')
+    const bare = await cli(['--tier'])
+    expect(bare.code).not.toBe(0)
+    expect(bare.out).toContain('--tier takes free, local, mid or top, not "nothing".')
+  })
+
   test('--json is the whole view, and a day that is no positive number is refused', async () => {
     const json = JSON.parse((await cli(['--json'])).out) as ModelCatalogView
     expect(json.entries.map((e) => e.key)).toContain(GO)
@@ -166,7 +195,7 @@ describe("the demo's world answers the model catalog", () => {
     const demo = new DemoWorld()
     const view = (await demo.act({ type: 'model-catalog' })) as ModelCatalogView
     const nova = view.entries.find((e) => e.key === 'opencode.opencode/demo-nova-free')
-    expect(nova).toMatchObject({ kind: 'opencode', free: 'cost' })
+    expect(nova).toMatchObject({ kind: 'opencode', free: 'cost', tier: 'free' })
     expect(nova?.gone).toBeUndefined()
     expect(nova?.firstSeen).toBeGreaterThan(view.seeded.opencode)
     // a refresh asked of the demo reads no CLI and answers the same view

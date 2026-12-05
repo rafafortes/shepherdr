@@ -77,7 +77,7 @@ import { EvalLedger, type EvalTaskRecord } from '../live/eval-ledger.ts'
 import { entryPatterns, type HeldFact, knownOf, limitsView, queueView } from '../live/limits-view.ts'
 import { computeModelRanking } from '../live/model-ranking.ts'
 import { findModel, type Model, rawOf, SCOPED_CLIS, TABLE } from '../live/models.ts'
-import { ModelCatalog } from '../live/model-catalog.ts'
+import { ModelCatalog, tierIn } from '../live/model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from '../live/model-chains.ts'
 import { applyMove, availableView, movePlan } from '../live/models-available.ts'
 import { modelsMatrix } from '../live/models-matrix.ts'
@@ -1263,8 +1263,8 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       case 'model-ranking':
         return this.modelRanking(a)
       case 'model-catalog':
-        // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers
-        return this.catalog.view(Date.now())
+        // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers, with the demo's own tiers
+        return this.catalog.view(Date.now(), tierIn(this.stores[D.DEMO_HOST]))
       case 'ranking-weights': {
         const weights = this.evals.setCustomWeights(a.weights)
         this.emit('snapshot')

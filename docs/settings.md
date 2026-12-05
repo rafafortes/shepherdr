@@ -356,6 +356,17 @@
   writes it from the command, and `shepherdr set models.minPriority off` lifts every entry. A bad level, a bad pattern
   or a pattern given twice is refused where it is set. [Models kept for a priority](#models-kept-for-a-priority) says
   what the rule does.
+- **Model tiers** (`models.tiers`, the Machine section, under the kept models): each model is free, local, mid or top, and
+  `shepherdr models catalog` shows it (`--tier free|local|mid|top` narrows the list to one). Nothing runs by a tier yet. The
+  first rule that holds decides: an entry, a pattern matched against the whole model key (a `*` is any run of characters,
+  `/` included), written `pattern=tier`; then local, a model of one of this machine's local servers (pi.spark, pi.radeon,
+  pi.avell, pi.dell and LM Studio); then free, a price of 0 or a `-free` / `:free` name; then a known price, mid up to $6 of
+  output per million tokens and top above it. A model none of them gives has no tier, and is never ranked by one. The
+  default is `claude*/*haiku*=mid, claude*/*opus*=top, claude*/*fable*=top, claude*/*sonnet*=top`, because Claude Code's
+  list names no price; `claude*` also matches an extra account such as `claude-ceo/claude-haiku-5-5`. An example:
+  `shepherdr set models.tiers "opencode.opencode-go/*=mid, pi.spark/*=local" --machine`; `off` keeps no entry, so only the
+  rules apply. It is set Everywhere or at this machine, never per space, and only by the human: a coordinator's chat and a
+  task's agent cannot set it. A bad tier, a bad pattern or a pattern given twice is refused where it is set.
 - Secrets (How Shepherdr runs) holds the keys, tokens and passwords agents use, by name: add, replace and remove them
   in masked boxes, Everywhere, for a machine or for a space; the most specific one wins. An agent that needs one asks
   with `shepherdr secret ask NAME --why "…"`: its chat shows a masked box, and the agent is told by name once it is
@@ -737,7 +748,8 @@ remembers per model when it was first and last seen, whether it is gone, and whe
 list says one (OpenCode's and pi's do), by a `-free` or `:free` name otherwise (Claude Code's, Codex's and Antigravity's lists
 name no price, so only the name counts there). The record is kept in `model-catalog.json` in Shepherdr's home. A CLI's first
 read is its baseline, so its models are not news. `shepherdr models catalog` prints it: `--free`, `--new DAYS` (the last DAYS
-days, after the baseline), `--gone`, `--refresh` to read the lists first, `--json` for the whole record. A new free model, or one that
+days, after the baseline), `--gone`, `--tier free|local|mid|top` (each model's tier: see Model tiers above),
+`--refresh` to read the lists first, `--json` for the whole record. A new free model, or one that
 turned free, is said in a card in the home chat; a model that left its CLI's list or stopped being free while a chain still names it
 is said in a card and an alert.
 

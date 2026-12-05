@@ -3,10 +3,13 @@
 // returns what changed: a model that appeared, one gone (two reads in a row without it: one short or partial list ends no
 // model), one back, one that turned free or paid. The first read of a CLI is its baseline, never news. Keys are the model
 // keys the caps use (modelKey). Kept in model-catalog.json in Shepherdr's home; a world of its own (the demo's) keeps it in memory.
-import { type CatalogEntry, type CatalogEvent, freeOf, type ModelCatalogView } from '../../shared/model-catalog.ts'
+import { type CatalogEntry, type CatalogEvent, type CatalogRow, freeOf, type ModelCatalogView } from '../../shared/model-catalog.ts'
+import { providerOfKey } from '../../shared/model-caps.ts'
+import { type Tier, tierOf } from '../../shared/model-tiers.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { Model } from './models.ts'
-import { CLI_NAME } from './settings.ts'
+import { isLocal } from './models-summary.ts'
+import { CLI_NAME, type Settings } from './settings.ts'
 import { dayOf, modelKey } from './usage-ledger.ts'
 
 const DAY = 86_400_000
@@ -92,9 +95,14 @@ export class ModelCatalog {
     return Object.hasOwn(this.file.entries, key) ? { ...this.file.entries[key] } : undefined
   }
 
-  /** the catalog as the screens and the CLI read it, at a time: every model kept, and each CLI's baseline */
-  view(now: number): ModelCatalogView {
-    return { entries: this.entries(), seeded: { ...this.file.seeded }, at: now }
+  /** the catalog as the screens and the CLI read it, at a time: every model kept, and each CLI's baseline. A tier function
+   *  (tierIn) gives each model its tier; a model it gives none has no tier field */
+  view(now: number, tier?: (e: CatalogEntry) => Tier | undefined): ModelCatalogView {
+    const entries: CatalogRow[] = this.entries().map((e) => {
+      const t = tier?.(e)
+      return t ? { ...e, tier: t } : e
+    })
+    return { entries, seeded: { ...this.file.seeded }, at: now }
   }
 
   private save() {
@@ -102,12 +110,20 @@ export class ModelCatalog {
   }
 }
 
+/** the tier of each model as the settings give it (models.tiers, read once here): an entry of the settings first, then the
+ *  model's own facts, and a model whose provider is one of this machine's own model servers is local */
+export function tierIn(settings: Settings): (e: CatalogEntry) => Tier | undefined {
+  const entries = settings.tiers()
+  return (e) => tierOf(e.key, { free: e.free, cost: e.meta?.cost, local: isLocal(providerOfKey(e.key)) }, entries)
+}
+
 /** what `shepherdr models catalog` narrows the catalog to: only the free ones, only those first seen in the last newDays
- *  days (and after their CLI's baseline), only the gone ones. Nothing set: the models not gone */
+ *  days (and after their CLI's baseline), only the gone ones, only one tier. Nothing set: the models not gone */
 export interface CatalogOpts {
   free?: boolean
   newDays?: number
   gone?: boolean
+  tier?: Tier
 }
 
 /** a context window in tokens, as the table shows it: 1M, 200k, 4096 */
@@ -118,20 +134,23 @@ const priceWords = (cost?: { input: number; output: number }) => (cost ? `$${cos
 const freeWords = (free?: 'cost' | 'name') => (free === 'cost' ? 'free (price)' : free === 'name' ? 'free (name)' : '')
 
 /**
- * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its price and context, and
- * the days it was first and last seen (and gone). A model first seen in a CLI's own baseline is never new. The times are
- * days in the settings' zone; a view with nothing to show says so in a sentence.
+ * `shepherdr models catalog`: one line a model, with its key, whether it is free and by what, its tier (when it has one),
+ * its price and context, and the days it was first and last seen (and gone). A model first seen in a CLI's own baseline is
+ * never new. The times are days in the settings' zone; a view with nothing to show says so in a sentence.
  */
 export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: string): string {
   if (!view.entries.length) return 'No model is kept yet: no CLI has listed one. The lists are read every ten minutes on the main machine, or now with --refresh.'
   const fresh = (e: CatalogEntry) => e.firstSeen >= view.at - (opts.newDays ?? 0) * DAY && e.firstSeen > (view.seeded[e.kind] ?? Number.POSITIVE_INFINITY)
-  const shown = view.entries.filter((e) => (opts.gone ? e.gone !== undefined : e.gone === undefined) && (!opts.free || e.free !== undefined) && (opts.newDays === undefined || fresh(e)))
-  const flags = [opts.free && '--free', opts.newDays !== undefined && `--new ${opts.newDays}`, opts.gone && '--gone'].filter(Boolean).join(' ')
+  const shown = view.entries.filter(
+    (e) => (opts.gone ? e.gone !== undefined : e.gone === undefined) && (!opts.free || e.free !== undefined) && (opts.newDays === undefined || fresh(e)) && (!opts.tier || e.tier === opts.tier),
+  )
+  const flags = [opts.free && '--free', opts.newDays !== undefined && `--new ${opts.newDays}`, opts.gone && '--gone', opts.tier && `--tier ${opts.tier}`].filter(Boolean).join(' ')
   if (!shown.length) return `No model matches ${flags || 'what is listed now (not gone)'}.`
-  const columns = ['Model', 'Free', 'Price', 'Context', 'First seen', 'Last seen', '']
+  const columns = ['Model', 'Free', 'Tier', 'Price', 'Context', 'First seen', 'Last seen', '']
   const rows = shown.map((e) => [
     e.key,
     freeWords(e.free),
+    e.tier ?? '',
     priceWords(e.meta?.cost),
     contextWords(e.meta?.context),
     dayOf(e.firstSeen, zone),
@@ -144,7 +163,7 @@ export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: st
       .map((c, i) => c.padEnd(widths[i] ?? 0))
       .join('  ')
       .trimEnd()
-  const head = `${shown.length} model${shown.length === 1 ? '' : 's'} ${opts.gone ? 'gone' : 'not gone'}${opts.free ? ', free' : ''}${opts.newDays !== undefined ? `, first seen in the last ${opts.newDays} days` : ''}:`
+  const head = `${shown.length} model${shown.length === 1 ? '' : 's'} ${opts.gone ? 'gone' : 'not gone'}${opts.free ? ', free' : ''}${opts.tier ? `, tier ${opts.tier}` : ''}${opts.newDays !== undefined ? `, first seen in the last ${opts.newDays} days` : ''}:`
   return [head, line(columns), ...rows.map((row) => line(row))].join('\n')
 }
 

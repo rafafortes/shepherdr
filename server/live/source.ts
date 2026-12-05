@@ -97,7 +97,7 @@ import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
-import { type CatalogNews, ModelCatalog, newsOf } from './model-catalog.ts'
+import { type CatalogNews, ModelCatalog, newsOf, tierIn } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
@@ -5053,7 +5053,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return this.modelRanking(a)
       case 'model-catalog':
         if (a.refresh) await this.refreshCatalog()
-        return this.catalog.view(Date.now())
+        return this.catalog.view(Date.now(), tierIn(this.settings))
       case 'ranking-weights': {
         const weights = this.evalLedger.setCustomWeights(a.weights)
         this.emit('snapshot')

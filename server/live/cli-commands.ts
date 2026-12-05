@@ -12,6 +12,7 @@ import { taskAlert } from '../../shared/alerts.ts'
 import { ADVISOR_AT_ONCE, waitingKind } from '../../shared/apply-waiting.ts'
 import { ATTACH_MAX, isMedia, isVideo } from '../../shared/files.ts'
 import { LINE_HOLD_COMMAND_WAIT, LINE_HOLD_WAIT_MAX } from '../../shared/line-wait.ts'
+import { TIERS, type Tier } from '../../shared/model-tiers.ts'
 import { firstInLine, maxPriorityOf, PRIORITY_LEVELS, type PriorityLevel, priorityLevelOf, priorityRank, RAISED_LEVELS, raisedLevelOf } from '../../shared/priority.ts'
 import { CAPS_KEY, humanOnlyKey, MAX_PRIORITY_KEY } from '../../shared/priority-keys.ts'
 import { placeOrder } from '../../shared/space-order.ts'
@@ -1121,9 +1122,13 @@ export class CliCommands {
           const raw = one(p, 'new')
           const newDays = p.flags.has('new') ? 7 : raw === undefined ? undefined : Number.parseFloat(raw)
           if (newDays !== undefined && !(newDays > 0)) throw new Error(`--new takes a number of days, not "${raw}".`)
+          // --tier narrows to one tier: a bare --tier or another word is refused, the four named
+          const word = one(p, 'tier')?.toLowerCase()
+          if (p.flags.has('tier') || (word !== undefined && !(TIERS as string[]).includes(word))) throw new Error(`--tier takes free, local, mid or top, not "${word ?? 'nothing'}".`)
+          const tier = word as Tier | undefined
           const view = (await this.act({ type: 'model-catalog', refresh: p.flags.has('refresh') })) as ModelCatalogView
           if (p.flags.has('json')) return JSON.stringify(view, null, 2)
-          const opts: CatalogOpts = { free: p.flags.has('free'), gone: p.flags.has('gone'), ...(newDays !== undefined ? { newDays } : {}) }
+          const opts: CatalogOpts = { free: p.flags.has('free'), gone: p.flags.has('gone'), ...(newDays !== undefined ? { newDays } : {}), ...(tier ? { tier } : {}) }
           return catalogTable(view, opts, this.settings.zone())
         }
         if (p.flags.has('check')) {

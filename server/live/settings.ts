@@ -13,6 +13,7 @@ import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/chain-length.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { formatMinPriority, MIN_PRIORITY_KEY, parseMinPriority, type KeptEntry } from '../../shared/kept-models.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
+import { formatTiers, parseTiers, TIERS_DEFAULT, TIERS_KEY, type TierEntry } from '../../shared/model-tiers.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
 import { LEVEL_ROLES, levelChainOf, levelChainTitle, levelKeyOf, levelPair, levelPairs, type LevelChainRole, type LevelRole, MAX_PRIORITY_KEY, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
@@ -811,6 +812,16 @@ export const CATALOG: Section[] = [
         text: true,
         hint: "Keeps a model for the tasks at or above a priority: claude/claude-haiku-5-5=high keeps Haiku 5.5 for High and Critical tasks, pi.anthropic=critical keeps every pi Anthropic model for Critical ones. A provider (claude, pi.anthropic) or one model (claude/claude-haiku-5-5; its own entry wins over its provider's). A task below the level never starts, resumes or takes over on it: that model counts as blocked for that task alone, so its chain goes on to the next model, and a task whose every model is kept waits and says why. Agents already running on it keep running. Coordinators and the advisor are outside it. Off: no models kept.",
       },
+      {
+        // a model's tier (shared/model-tiers.ts): read by shepherdr models catalog, and by nothing that picks a model yet. Set
+        // at this machine or Everywhere, never per space: the tiers are the operator's reading of the models, not a space's
+        label: 'Model tiers',
+        key: TIERS_KEY,
+        value: TIERS_DEFAULT,
+        text: true,
+        levels: ['all', 'machine'],
+        hint: 'Gives each model a tier, free, local, mid or top, which shepherdr models catalog shows; nothing runs by it yet. The first rule that holds decides: an entry (pattern=tier, where * matches any characters: claude*/*haiku*=mid, opencode.opencode-go/*=mid, pi.spark/*=local), else local (this machine’s own model server), else free (a price of 0, or a -free or :free name), else a known price (mid up to $6 of output per million tokens, top above). A model none of them gives has no tier. Set Everywhere or at this machine. Off: no entries, the rules alone. Only the human sets it.',
+      },
     ],
   },
   {
@@ -1333,6 +1344,10 @@ export class Settings {
       else if (key === MIN_PRIORITY_KEY) {
         const p = parseMinPriority(value)
         value = p.ok && p.entries.length ? formatMinPriority(p.entries) : 'off'
+      } else if (key === TIERS_KEY) {
+        // kept as parsed: the pattern lowercased, the tiers in the order written, off for none
+        const p = parseTiers(value)
+        if (p.ok) value = formatTiers(p.entries)
       } else if (key === 'models.maxAtOnce') {
         // old provider names are written in the harness form, and a model's own limit above its provider's is lowered to it:
         // the note says what was kept instead
@@ -1748,6 +1763,13 @@ export class Settings {
    *  while it is off or can't be read (kept-models.ts). The engine asks keptFor of them for a task's level (choose.ts) */
   minPriority(space?: string): KeptEntry[] {
     const p = parseMinPriority(this.pick(MIN_PRIORITY_KEY, space ? { space } : 'machine').value)
+    return p.ok ? p.entries : []
+  }
+
+  /** the model tiers (models.tiers), as entries: this machine's own value, else Everywhere's, else the default (model-tiers.ts).
+   *  None when the text can't be read: the rules alone then, since the refusal named the fault when it was set */
+  tiers(): TierEntry[] {
+    const p = parseTiers(this.pick(TIERS_KEY, 'machine').value)
     return p.ok ? p.entries : []
   }
 
@@ -2263,6 +2285,10 @@ export function refuse(key: string, value: string): string | undefined {
   }
   if (key === MIN_PRIORITY_KEY) {
     const p = parseMinPriority(value)
+    if (!p.ok) return p.error
+  }
+  if (key === TIERS_KEY) {
+    const p = parseTiers(value)
     if (!p.ok) return p.error
   }
   // a space's extra launch flags (SHEP-266): checked against that CLI at set time, like a task's --flags. An empty

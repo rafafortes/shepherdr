@@ -4,9 +4,10 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { catalogTable, ModelCatalog, newsOf } from '../server/live/model-catalog.ts'
+import { catalogTable, ModelCatalog, newsOf, tierIn } from '../server/live/model-catalog.ts'
 import type { Model } from '../server/live/models.ts'
-import { type CatalogEntry, type CatalogEvent, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
+import { Settings } from '../server/live/settings.ts'
+import { type CatalogEntry, type CatalogEvent, type CatalogRow, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
 import { tmp } from './tmp.ts'
 
 const at = (iso: string) => Date.parse(iso)
@@ -180,6 +181,42 @@ describe('ModelCatalog: the view the screens and the CLI read', () => {
     expect(c.view(T2).seeded).toEqual({ opencode: T0, claude: T1 })
     expect(c.view(T2).entries[0]).not.toHaveProperty('gone')
   })
+
+  test('view gives each model the tier its function gives, and a model it gives none has no tier field', () => {
+    const c = new ModelCatalog(true)
+    c.observe('claude', [model('claude-opus-5-5'), model('claude-haiku-5-5')], T0)
+    const v = c.view(T1, (e) => (e.id.includes('opus') ? 'top' : undefined))
+    expect(v.entries.find((e) => e.key === 'claude/claude-opus-5-5')).toMatchObject({ tier: 'top' })
+    expect(v.entries.find((e) => e.key === 'claude/claude-haiku-5-5')).not.toHaveProperty('tier')
+    expect(c.view(T1).entries.every((e) => !('tier' in e))).toBe(true)
+  })
+})
+
+describe("tierIn: each model's tier as the settings give it", () => {
+  test('an entry of the settings first, then a local server by its provider, a free model, and a price', () => {
+    const c = new ModelCatalog(true)
+    c.observe('pi', [model('spark/qwen3-local'), model('commandcode/flint-v1.1:free'), model('commandcode/priced', PAID), model('commandcode/cheap', { cost: { input: 0.1, output: 1 } })], T0)
+    const settings = new Settings({ everywhere: {}, machine: { 'models.tiers': 'pi.commandcode/priced=top' }, spaces: {} })
+    const tier = tierIn(settings)
+    const tiers = Object.fromEntries(c.entries().map((e) => [e.key, tier(e)]))
+    expect(tiers).toEqual({
+      'pi.commandcode/cheap': 'mid',
+      'pi.commandcode/flint-v1.1:free': 'free',
+      'pi.commandcode/priced': 'top',
+      'pi.spark/qwen3-local': 'local',
+    })
+  })
+
+  test("the default text tiers Claude Code's models, and a model none of the rules gives has no tier", () => {
+    const c = new ModelCatalog(true)
+    c.observe('claude', [model('claude-haiku-5-5')], T0)
+    c.observe('codex', [model('gpt-6-sol')], T0)
+    const tier = tierIn(new Settings({ everywhere: {}, machine: {}, spaces: {} }))
+    expect(c.view(T1, tier).entries.map((e) => [e.key, e.tier])).toEqual([
+      ['claude/claude-haiku-5-5', 'mid'],
+      ['codex/gpt-6-sol', undefined],
+    ])
+  })
 })
 
 describe('catalogTable: the lines of shepherdr models catalog', () => {
@@ -213,7 +250,7 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     const out = catalogTable(ALL, {}, 'UTC')
     const lines = out.split('\n')
     expect(lines[0]).toBe('3 models not gone:')
-    expect(lines[1]).toMatch(/^Model\s+Free\s+Price\s+Context\s+First seen\s+Last seen$/)
+    expect(lines[1]).toMatch(/^Model\s+Free\s+Tier\s+Price\s+Context\s+First seen\s+Last seen$/)
     expect(out).not.toContain('deepseek')
     expect(lines.find((l) => l.startsWith('opencode.opencode/hy4-flash-free'))).toMatch(/free \(price\)\s+\$0\/\$0 per M\s+1M\s+2026-12-01\s+2026-12-04$/)
     expect(lines.find((l) => l.startsWith('opencode.opencode/demo-nova-free'))).toMatch(/free \(name\)\s+-\s+-\s+2026-12-03\s+2026-12-04$/)
@@ -248,6 +285,26 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     expect(out).toContain('200k')
     expect(out).toContain('gone 2026-12-03')
     expect(out).not.toContain('hy4-flash-free')
+  })
+
+  test('a Tier column after Free, empty for a model with no tier; --tier keeps that tier only, and the head and the flags name it', () => {
+    const TIERED: CatalogRow[] = [
+      { ...hy4, tier: 'free' },
+      { ...nova, tier: 'local' },
+      { ...opus, tier: 'top' },
+    ]
+    const tiered = view(TIERED)
+    const out = catalogTable(tiered, {}, 'UTC')
+    expect(out.split('\n')[1]).toMatch(/^Model\s+Free\s+Tier\s+Price/)
+    expect(out.split('\n').find((l) => l.startsWith('claude/claude-opus-5-5'))).toMatch(/\s+top\s+-\s+-\s+/)
+    expect(out.split('\n').find((l) => l.startsWith('opencode.opencode/demo-nova-free'))).toMatch(/free \(name\)\s+local\s+-/)
+    expect(catalogTable(view([hy4, opus]), {}, 'UTC')).toMatch(/free \(price\)\s+\$0\/\$0 per M/)
+    expect(catalogTable(tiered, { tier: 'local' }, 'UTC').split('\n')[0]).toBe('1 model not gone, tier local:')
+    expect(catalogTable(tiered, { tier: 'local' }, 'UTC')).toContain('demo-nova-free')
+    expect(catalogTable(tiered, { tier: 'local' }, 'UTC')).not.toContain('hy4-flash-free')
+    expect(catalogTable(tiered, { tier: 'free', free: true }, 'UTC').split('\n')[0]).toBe('1 model not gone, free, tier free:')
+    expect(catalogTable(tiered, { tier: 'mid' }, 'UTC')).toBe('No model matches --tier mid.')
+    expect(catalogTable(tiered, { tier: 'mid', free: true }, 'UTC')).toBe('No model matches --free --tier mid.')
   })
 
   test('the days are the settings zone: a moment after midnight UTC is the day before in Sao Paulo', () => {

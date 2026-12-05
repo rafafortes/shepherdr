@@ -6,6 +6,7 @@
 // here, so they cannot disagree on which key is which.
 import { MAX_BACKUPS } from './chain-length.ts'
 import { MIN_PRIORITY_KEY } from './kept-models.ts'
+import { TIERS_KEY } from './model-tiers.ts'
 import { RAISED_LEVELS, type RaisedLevel } from './priority.ts'
 
 /** the roles a level sets models for: a task's agent and its reviewer (not the coordinator, not the advisor) */
@@ -72,5 +73,6 @@ export const MAX_PRIORITY_KEY = 'coordinator.maxPriority'
 export const CAPS_KEY = 'models.maxAtOnce'
 
 /** whether a Settings key is the human's alone: a coordinator's chat and a task's agent never set or unset it, as they never
- *  choose the models of a priority, their own limit on it, or a cap (a 0 that blocks a model, and the Unblock that lifts it) */
-export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || levelKeyOf(key) !== undefined
+ *  choose the models of a priority, their own limit on it, a cap (a 0 that blocks a model, and the Unblock that lifts it),
+ *  or the tier of a model (models.tiers), which a task would otherwise rank its own choices by */
+export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || key === TIERS_KEY || levelKeyOf(key) !== undefined
