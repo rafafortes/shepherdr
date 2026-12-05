@@ -639,7 +639,8 @@ function PeriodPicker({ range, picked, phone, onPick }: { range: SummaryRange; p
                   const v = e.target.value
                   if (!v) return
                   // the two ends never cross: a From past the To carries the To with it (and the other way round below)
-                  const end = v > to ? v : to
+                  // the later of the two ends (a YYYY-MM-DD day compares as a string)
+                  const end = v.localeCompare(to) > 0 ? v : to
                   setFrom(v)
                   setTo(end)
                   onPick({ kind: 'range', from: v, to: end })
@@ -658,7 +659,7 @@ function PeriodPicker({ range, picked, phone, onPick }: { range: SummaryRange; p
                 onChange={(e) => {
                   const v = e.target.value
                   if (!v) return
-                  const start = v < from ? v : from
+                  const start = v.localeCompare(from) < 0 ? v : from
                   setTo(v)
                   setFrom(start)
                   onPick({ kind: 'range', from: start, to: v })
