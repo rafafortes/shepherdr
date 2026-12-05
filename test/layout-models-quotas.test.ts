@@ -3,6 +3,8 @@
 // tab and the Usage column of the Limits & usage tab show each provider's windows with a bar, its source and age, a failed
 // read's reason, and the hint that opens Secrets, and No reading, once, for a provider that has none. A window that has not
 // started (Command Code answers a refill moment of 0) stays, 0 of its cap and with no refill time.
+// The ages are the demo's: it counts them back from the moment the page asks (server/demo/usage.ts demoQuota), so "read 7 min
+// ago" is the same words on a loaded machine as on an idle one, and these tests prove the age and not merely "some minutes".
 import { describe, expect, test } from 'bun:test'
 import type { Page } from 'playwright-core'
 import { layout, openQuotaSettings, settled } from './layout.ts'
@@ -115,7 +117,9 @@ describe.skipIf(!browser)('the Quota column of the Summary on a desktop', () => 
     // biome-ignore lint/style/noNonNullAssertion: the file's tests are skipped where there is no browser
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      // what a key's read leaves for an account that has not used its windows yet: the API's refill moment of 0
+      // what a key's read leaves for an account that has not used its windows yet: the API's refill moment of 0. This
+      // figure keeps the time written here, two minutes old: the page words it a second or so after opening, well inside
+      // the half minute the words round by, and the demo only re-stamps its own Claude Code read (server/demo/usage.ts)
       world.usage.setQuota('pi.commandcode', {
         windows: [
           { name: '5 h', used: 0, cap: 14, usedPct: 0, resetAt: 0 },
