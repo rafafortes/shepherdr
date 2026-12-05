@@ -738,7 +738,7 @@ describe('planGroups: whole chains by group', () => {
     expect(balanced([model(UNTIERED), model(TOP, { tier: 'top', cap: 1 })])).toEqual([])
   })
 
-  test('the free pool order: proven first, then the fewer review rounds, the higher merge rate, the more owned; the unproven newest first', () => {
+  test('the free pool order: proven first, then the fewer review rounds, the higher merge rate, the more owned; the unproven ones the chain runs first, then the newest', () => {
     const models = [
       MIDS,
       OPEN_FREE('a', { evidence: ev({ ran: 6, owned: 6, merged: 6, rounds: 3, mergeRate: 1 }) }),
@@ -759,6 +759,26 @@ describe('planGroups: whole chains by group', () => {
       'opencode/u2-free',
       'opencode/u3-free',
     ])
+  })
+
+  test('the unproven free models: one the chain runs now comes before a newer untried one, in both groups', () => {
+    const CH = OPEN_FREE('chain', { firstSeen: NOW - 10 * DAY })
+    const NEW = OPEN_FREE('new', { firstSeen: NOW - DAY })
+    const chain = [slot(CH.key), slot(null), slot(null)]
+    expect(keysIn(groupOf('only-free', chain, [CH, NEW]))).toEqual(['opencode/chain-free', 'opencode/new-free'])
+    expect(keysIn(groupOf('balanced', chain, [CH, NEW]))).toEqual(['opencode/chain-free', 'opencode/new-free'])
+  })
+
+  test("with more free models than positions, the chain's own unproven model is kept and the newest untried one is the one that does not fit", () => {
+    const CH = OPEN_FREE('chain', { firstSeen: NOW - 10 * DAY })
+    const NEW = OPEN_FREE('new', { firstSeen: NOW - DAY })
+    const OLD = OPEN_FREE('old', { firstSeen: NOW - 5 * DAY })
+    const chain = [slot(CH.key)]
+    for (const id of ['only-free', 'balanced'] as const) {
+      const g = groupOf(id, chain, [CH, NEW, OLD])
+      expect(keysIn(g)).toEqual(['opencode/chain-free'])
+      expect(g?.notes).toContain(`2 more free models did not fit: ${NEW.key}, ${OLD.key}.`)
+    }
   })
 
   test('Only frees: its chain is the free models then off, what it brings in and takes out, its caps, and its notes', () => {
@@ -900,13 +920,13 @@ describe('planGroups: whole chains by group', () => {
       group: 'only-free',
       title: 'Only frees',
       about: 'Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
-      chain: [entryOf(FREE), entryOf(GEM), entryOf(FREE2), entryOf(FLINT), entryOf(null), entryOf(null), entryOf(null)],
+      chain: [entryOf(FREE), entryOf(FREE2), entryOf(FLINT), entryOf(GEM), entryOf(null), entryOf(null), entryOf(null)],
       adds: ['gem-free'],
       removes: ['qwen-a', 'gpt-6-sol', 'deepseek', 'qwen-b'],
       caps: [
-        { key: GEM, cap: 1 },
         { key: FREE2, cap: 1 },
         { key: FLINT, cap: 1 },
+        { key: GEM, cap: 1 },
       ],
       allow: [{ kind: 'pi', model: 'commandcode/flint' }],
       notes: ['When every free model is out of allowance the tasks wait: this chain has no other model.'],
@@ -917,13 +937,13 @@ describe('planGroups: whole chains by group', () => {
       group: 'balanced',
       title: 'Balanced',
       about: 'Free models first, then the local and the mid-tier models you already use.',
-      chain: [entryOf(FREE), entryOf(GEM), entryOf(FREE2), entryOf(FLINT), entryOf(LOCAL2), entryOf(MID), entryOf(null)],
+      chain: [entryOf(FREE), entryOf(FREE2), entryOf(FLINT), entryOf(GEM), entryOf(LOCAL2), entryOf(MID), entryOf(null)],
       adds: ['gem-free'],
       removes: ['qwen-a', 'gpt-6-sol'],
       caps: [
-        { key: GEM, cap: 1 },
         { key: FREE2, cap: 1 },
         { key: FLINT, cap: 1 },
+        { key: GEM, cap: 1 },
       ],
       allow: [{ kind: 'pi', model: 'commandcode/flint' }],
       notes: ['Left out, with no tier: gpt-6-sol. Give them a tier in models.tiers to place them.'],

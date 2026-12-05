@@ -428,13 +428,19 @@ export function planGroups(input: { now: number; chain: ChainSlot[]; models: Pol
   const usable = (m: PolicyModel): boolean => m.listed && !m.blocked && m.tools !== false && !failing(m)
   const runRank = (m: PolicyModel): number => runAt.get(m.key) ?? size
 
-  // the free models: the proven first, the fewer review rounds (a null count as 3), then the higher merge rate, the more owned; the
-  // unproven newest first
+  // the free models: the proven first, the fewer review rounds (a null count as 3), then the higher merge rate, the more owned. The
+  // unproven come after them: those a position of the chain runs now first, in the chain's order (the operator's own pick, which
+  // must not lose its place to a model nobody tried), then the others newest first
   const freeOrder = (a: PolicyModel, b: PolicyModel): number => {
     const pa = proven(a)
     const pb = proven(b)
     if (pa !== pb) return Number(pb) - Number(pa)
-    if (!pa) return newestFirst(a, b)
+    if (!pa) {
+      const ra = runAt.has(a.key)
+      const rb = runAt.has(b.key)
+      if (ra !== rb) return Number(rb) - Number(ra)
+      return ra ? runRank(a) - runRank(b) : newestFirst(a, b)
+    }
     const x = judged(a)
     const y = judged(b)
     return (x?.rounds ?? 3) - (y?.rounds ?? 3) || (y?.mergeRate ?? 0) - (x?.mergeRate ?? 0) || (y?.owned ?? 0) - (x?.owned ?? 0) || keyOrder(a, b)

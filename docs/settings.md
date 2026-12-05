@@ -820,7 +820,8 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 **Chains by group.** Beside the proposals, the plan offers two whole chains, each applied in one go and undone like a proposal.
 **Only frees** holds the free models only: the ones the CLIs list now that are not blocked and do not keep failing, the proven
 ones first (a model with at least 5 finished tasks of its own here, or the same model's), then the fewer review rounds, the higher
-merge rate and the more tasks, and the unproven ones newest first. It fills the positions and leaves the rest off. It has no last
+merge rate and the more tasks. The unproven ones come after them: first those a position of the chain runs now, in the chain's order
+(the operator's own pick keeps its place), then the others newest first. It fills the positions and leaves the rest off. It has no last
 resort: when every free model is out of allowance the tasks wait, and the group says so. **Balanced** reserves a position for each
 local and mid-tier model that is enabled (the chain runs it, or its cap in `models.maxAtOnce` is above 0) and not failing; the free
 models fill the positions left, and the chain is then sorted by `models.policy.order`. A model that is failing (its tasks were taken
