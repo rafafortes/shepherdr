@@ -46,6 +46,7 @@ import {
   type Section,
   type Snapshot,
   slugify,
+  type SummaryRange,
   type TaskStatus,
   type UpdateCard,
   type WorktreeAsk,
@@ -147,7 +148,7 @@ import { taskIdsSection } from './task-ids.ts'
 import { eventRules, type Happened, matches, type TriggerEvent, timeRule } from './trigger.ts'
 import { Unread } from './unread.ts'
 import { UsageFeed } from './usage-feed.ts'
-import { providerOf, UsageLedger } from './usage-ledger.ts'
+import { periodOf, providerOf, type UsagePeriod, usageWindow, UsageLedger, periodWords } from './usage-ledger.ts'
 import { startVoice } from './voice.ts'
 import { type Wait, WaitAlerts } from './wait-alerts.ts'
 import { diffFiles, diffPatch, listFiles, pullRequest, readFile } from './worktree.ts'
@@ -372,7 +373,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** Settings → Models → Limits & usage' view and Queue's view, each kept for the next asker (limitsNow, queueNow): the tables and the
    *  whole queue are a build each, and several screens may have the page open. Nothing of one outlives LIMITS_KEPT of the moment
    *  it was built, and a setting change or a held line that changed drops both at once. */
-  private limitsKept?: { at: number; held: string; view: LimitsView }
+  private limitsKept?: { at: number; key: string; view: LimitsView }
   private queueKept?: { at: number; held: string; view: QueueView }
   /** how many times each view was built since this started, never counting the asks a kept one answers */
   limitsBuilds = 0
@@ -986,15 +987,17 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
    *
    *  One build serves every screen that has the page open for LIMITS_KEPT ms: a busy hour pushes several snapshots a second. A
    *  setting change, or a held line that changed, drops it at once (dropViews, and the stamp below); the build is a pass of
-   *  the stall watch (`limits-view`), so a slow one is named. */
-  private limitsNow(): LimitsView {
+   *  the stall watch (`limits-view`), so a slow one is named. The period its Requests column covers is part of that key: a page
+   *  asking for another one gets its own build. */
+  private limitsNow(period: UsagePeriod = { kind: 'all' }): LimitsView {
     const now = Date.now()
     const held = this.engine.heldStamp()
+    const key = `${held}|${period.kind}|${period.from ?? ''}|${period.to ?? ''}`
     const kept = this.limitsKept
-    if (kept && kept.held === held && now - kept.at < LIMITS_KEPT) return kept.view
-    const view = this.stall.run('limits-view', () => this.buildLimits(now))
+    if (kept && kept.key === key && now - kept.at < LIMITS_KEPT) return kept.view
+    const view = this.stall.run('limits-view', () => this.buildLimits(now, period))
     this.limitsBuilds++
-    this.limitsKept = { at: now, held, view }
+    this.limitsKept = { at: now, key, view }
     return view
   }
 
@@ -1004,12 +1007,22 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     this.queueKept = undefined
   }
 
-  /** the view built from this machine now: the one read limitsNow serves until it is dropped */
-  private buildLimits(now: number): LimitsView {
+  /** what the Limits & usage tab's Requests column covers: the period as the page asked for it, worked out on this machine's
+   *  clock (Settings' time zone) inside the ledger's 35 days. A period this version does not read is all of what is kept */
+  private rangeOf(period: UsagePeriod, now: number): SummaryRange {
+    const zone = this.settings.zone()
+    const w = usageWindow(period, now, zone)
+    return { period, words: periodWords(period, zone, now), first: w.first, last: w.last, from: w.from, to: w.to }
+  }
+
+  /** the view built from this machine now: the one read limitsNow serves until it is dropped. `period` is what its Requests
+   *  column covers, worked out on this machine's clock (Settings' time.zone) inside the ledger's window */
+  private buildLimits(now: number, period: UsagePeriod = { kind: 'all' }): LimitsView {
     const spaces = this.matrixSpaces()
     const matrix = modelsMatrix(this.settings, { host: HOST, name: NAME }, spaces)
     const summary = this.summaryNow()
     const workingIn = Object.fromEntries(spaces.map((x) => [x.key, this.engine.workingIn(x.key)]))
+    const range = this.rangeOf(period, now)
     return limitsView({
       now,
       settings: this.settings,
@@ -1017,6 +1030,9 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       machineName: NAME,
       matrix,
       summary,
+      usage: this.usage,
+      range,
+      period: { from: range.from, to: range.to },
       runs: this.engine.runs().map((r) => ({ key: r.key, space: r.space, role: r.role, ...(r.role === 'task' && r.id ? { id: r.id } : {}) })),
       held: this.engine.heldSpaces().map((space) => ({ space })),
       working: this.engine.working(),
@@ -4937,7 +4953,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         return { ok: true, rating }
       }
       case 'limits-view':
-        return this.limitsNow()
+        return this.limitsNow(periodOf(a.period) ?? { kind: 'all' })
       case 'queue-view':
         return this.queueNow()
       case 'quota-refresh':

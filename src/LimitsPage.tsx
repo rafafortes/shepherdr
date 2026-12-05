@@ -16,7 +16,26 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BLOCKED as BLOCKED_WORDS, parseMaxAtOnce, withEntry, type MaxEntry } from '@shared/model-caps.ts'
 import { fullyOff, leftOut, shownModels } from '@shared/off-list.ts'
 import { PLACE_MAX } from '@shared/space-order.ts'
-import type { LimitCell, LimitColumn, LimitKnown, LimitProvider, LimitRow, LimitSpaceRow, LimitSwitch, LimitTable, LimitsView, QuotaFigure, QuotaRead, SettingRow } from '@shared/types.ts'
+import type {
+  LimitCell,
+  LimitColumn,
+  LimitKnown,
+  LimitProvider,
+  LimitRow,
+  LimitSpaceRow,
+  LimitSwitch,
+  LimitTable,
+  LimitsView,
+  QuotaFigure,
+  QuotaRead,
+  SettingRow,
+  SummaryRange,
+  SummaryUsage,
+  UsagePeriod,
+  UsagePeriodKind,
+} from '@shared/types.ts'
+import { dayName } from '@shared/when.ts'
+import { tokens as tokensWords } from '../shared/quota-words.ts'
 import { useClock } from './clock.ts'
 import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
@@ -33,7 +52,7 @@ import QuotaSettings from './QuotaSettings.tsx'
 import { setModelsTab, shown } from './settings-parts.tsx'
 import { Dialog } from './rowmenu.tsx'
 import { TaskButton } from './TaskButton.tsx'
-import { Menu, MenuItem, MoreIcon, Primary, Small, field, ic } from './ui.tsx'
+import { Menu, MenuItem, MoreIcon, Primary, Small, Tab, Tabs, field, ic } from './ui.tsx'
 
 /** the + column's choices are kept in this browser: a column added with no entry yet stays until it is removed */
 const COLUMNS = 'limits:columns'
@@ -53,6 +72,25 @@ function saveColumns(list: string[]) {
     localStorage.setItem(COLUMNS, JSON.stringify(list))
   } catch {
     /* a browser with no storage keeps its columns for this page only */
+  }
+}
+
+/** the page's period is kept in this browser, as its added columns are: a reload lands on the period it was showing */
+const PERIOD = 'limits:period'
+function readPeriod(): UsagePeriod | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PERIOD) ?? 'null') as UsagePeriod | null
+    if (!raw || typeof raw !== 'object') return null
+    return typeof raw.kind === 'string' ? raw : null
+  } catch {
+    return null
+  }
+}
+function savePeriod(p: UsagePeriod) {
+  try {
+    localStorage.setItem(PERIOD, JSON.stringify(p))
+  } catch {
+    /* a browser with no storage keeps its period for this page only */
   }
 }
 
@@ -150,6 +188,25 @@ export function RunningNow({ byRole, tasks }: { byRole: LimitProvider['byRole'];
 function Usage({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead; now: number; sw?: LimitSwitch }) {
   if (!quota && !read?.failed && !read?.hint) return <span className="text-fg3">{read && !read.on ? 'Off' : 'No reading'}</span>
   return <QuotaView quota={quota} read={read} now={now} sw={sw} />
+}
+
+/** what a row made in the period the page picked, in words: its tokens, then its requests (and pi's cost estimate where its
+ *  logs gave one). Nothing a period did not count shows as a dash, never a $0: a cost nobody recorded is not a zero */
+export function usageCell(u: SummaryUsage) {
+  if (!u.calls) return { main: '—', sub: '' }
+  return { main: tokensWords(u.tokens), sub: [`${u.calls} ${u.calls === 1 ? 'request' : 'requests'}`, u.cost !== undefined ? `≈ $${u.cost.toFixed(2)}` : ''].filter(Boolean).join(' · ') }
+}
+
+/** one row's requests, tokens and cost in the page's period: the tokens, then its requests and (where a log gave one) pi's
+ *  cost estimate. The period's own words are the column's header, above */
+function UsageCell({ u }: { u: SummaryUsage }) {
+  const w = usageCell(u)
+  return (
+    <span className="flex flex-col whitespace-nowrap tabular-nums" title={w.sub ? `${w.main} tokens · ${w.sub}` : 'No requests in this period'}>
+      <span className={u.calls ? 'text-fg2' : 'text-fg3'}>{w.main}</span>
+      {w.sub ? <span className="text-[0.75rem] text-fg3">{w.sub}</span> : null}
+    </span>
+  )
 }
 
 /** whether a model has nothing to show on this page: no cap of its own, none that covers it, no sub-limit in a space, nothing
@@ -487,6 +544,113 @@ function More({ id, label, menu, setMenu, items }: { id: string; label: string; 
   )
 }
 
+/** the periods the picker offers above the table: the presets, then the day and the range, which open a date instead */
+const PERIOD_PRESETS: [UsagePeriodKind, string][] = [
+  ['all', 'Last 35 days'],
+  ['d7', 'Last 7 days'],
+  ['today', 'Today'],
+  ['yesterday', 'Yesterday'],
+  ['day', 'A day…'],
+  ['range', 'A range…'],
+]
+
+/**
+ * The period the Requests column sums over, above the table: the presets, a single day picked from a date, or a range from one
+ * date to another. A date outside the ledger's window is not offered (each input's min and max are the window's own), and the
+ * line under it says how far back the numbers go and what they are: the calls of Shepherdr's own agents on this machine, read
+ * from their logs.
+ */
+function PeriodPicker({ range, phone, onPick }: { range: SummaryRange; phone: boolean; onPick: (p: UsagePeriod) => void }) {
+  // the day and the two ends the inputs hold: the page's own when it picked a day or a range, else the latest day and the window
+  const [day, setDay] = useState(range.period.kind === 'day' ? (range.period.from ?? range.last) : range.last)
+  const [from, setFrom] = useState(range.period.kind === 'range' ? (range.period.from ?? range.first) : range.first)
+  const [to, setTo] = useState(range.period.kind === 'range' ? (range.period.to ?? range.last) : range.last)
+  // 35 days and all of what is kept are one choice: the ledger keeps 35 days whatever this says
+  const on = range.period.kind === 'day' || range.period.kind === 'range' ? range.period.kind : range.period.kind === 'd35' ? 'all' : range.period.kind
+  const pick = (kind: UsagePeriodKind) => {
+    if (kind === 'day') onPick({ kind: 'day', from: day })
+    else if (kind === 'range') onPick({ kind: 'range', from, to })
+    else onPick({ kind })
+  }
+  const date = clsx(field, 'h-8 min-w-0 rounded-full bg-transparent px-3 text-[0.8125rem] tabular-nums phone:h-11 phone:text-base')
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Tabs label="Period">
+          {PERIOD_PRESETS.map(([kind, words]) => (
+            <Tab key={kind} on={on === kind} onClick={() => pick(kind)}>
+              {words}
+            </Tab>
+          ))}
+        </Tabs>
+        {on === 'day' ? (
+          <label className="flex items-center gap-1.5 text-[0.8125rem] text-fg2">
+            <span className="text-fg3">Day</span>
+            <input
+              // biome-ignore lint/a11y/noAutofocus: the date is chosen the moment its choice opens the field
+              autoFocus
+              type="date"
+              aria-label="A day"
+              value={day}
+              min={range.first}
+              max={range.last}
+              onChange={(e) => {
+                const v = e.target.value
+                if (!v) return
+                setDay(v)
+                onPick({ kind: 'day', from: v })
+              }}
+              className={date}
+            />
+          </label>
+        ) : null}
+        {on === 'range' ? (
+          <span className={clsx('flex items-center gap-1.5 text-[0.8125rem] text-fg2', phone && 'flex-wrap')}>
+            <label className="flex items-center gap-1.5">
+              <span className="text-fg3">From</span>
+              <input
+                type="date"
+                aria-label="From"
+                value={from}
+                min={range.first}
+                max={range.last}
+                onChange={(e) => {
+                  const v = e.target.value
+                  if (!v) return
+                  setFrom(v)
+                  onPick({ kind: 'range', from: v, to })
+                }}
+                className={date}
+              />
+            </label>
+            <label className="flex items-center gap-1.5">
+              <span className="text-fg3">to</span>
+              <input
+                type="date"
+                aria-label="To"
+                value={to}
+                min={range.first}
+                max={range.last}
+                onChange={(e) => {
+                  const v = e.target.value
+                  if (!v) return
+                  setTo(v)
+                  onPick({ kind: 'range', from, to: v })
+                }}
+                className={date}
+              />
+            </label>
+          </span>
+        ) : null}
+      </div>
+      <Small className="text-pretty" data-period-range={range.words}>
+        The ledger keeps 35 days: {dayName(range.first)} to {dayName(range.last)}. Its requests are the calls of Shepherdr's own agents on this machine, read from their logs; the tokens are each
+        call's whole use, and the cost is pi's own estimate where a log gives one.
+      </Small>
+    </div>
+  )
+}
+
 /** what a bulk dialog changes: a space-level column (Max tasks, Merge train), one pattern's sub-limit in every space, or
  *  clearing one pattern's sub-limits */
 type Bulk = { kind: 'column'; key: string; title: string; row: SettingRow } | { kind: 'pattern'; pattern: string; name: string } | { kind: 'clear'; pattern: string; name: string }
@@ -511,6 +675,11 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const [listed, setListed] = useState<string[]>([])
   // the CLIs whose line of models left out of their list of available models is open
   const [leftOpen, setLeftOut] = useState<string[]>([])
+  // the period the Requests column sums over: this page's own pick, asked of the server with each read (null: whatever the view
+  // read first, all of what the ledger keeps)
+  const [period, setPeriod] = useState<UsagePeriod | null>(readPeriod)
+  const chosen = useRef(period)
+  chosen.current = period
   const now = useClock()
   // a move of a space up or down: its values go as one action (server: space-order), the arrows are off while it is
   // written, and a second tap before the page draws again is dropped here, not only by the buttons
@@ -554,7 +723,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
     r.at = Date.now()
     r.for = seen.current
     r.moves = moved.current
-    act({ type: 'limits-view' })
+    act({ type: 'limits-view', ...(chosen.current ? { period: chosen.current } : {}) })
       .then((next) => {
         if (r.gone) return
         setV(next as LimitsView)
@@ -606,6 +775,13 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   }
   const askNow = useRef(() => ask(true))
   askNow.current = () => ask(true)
+  /** the period a pick makes: this page keeps it (a reload lands on it) and reads the view for it at once */
+  const pickPeriod = (p: UsagePeriod) => {
+    setPeriod(p)
+    chosen.current = p
+    savePeriod(p)
+    ask(true)
+  }
   // the snapshot on screen when the page opened is what its first read reads
   useEffect(() => {
     const r = reads.current
@@ -801,7 +977,16 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
         <div className="flex flex-col gap-1 px-4 pb-2">
           <Small className="text-fg2">Max at once</Small>
           <CapCell name={p.name} harness={p.harnessName} pattern={p.provider} atOnce={p.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-          <ProviderFacts byRole={p.byRole} tasks={p.tasks} held={p.atOnce.held} runOuts={p.runOuts} usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }} now={now} />
+          <ProviderFacts
+            byRole={p.byRole}
+            tasks={p.tasks}
+            held={p.atOnce.held}
+            runOuts={p.runOuts}
+            usage={{ quota: p.quota, read: p.quotaRead, switch: p.switch }}
+            used={p.used}
+            period={v.range.words}
+            now={now}
+          />
         </div>
         {sh.models.map((m) => (
           <div key={m.key} className="flex flex-col gap-1 border-t border-line px-4 py-2">
@@ -810,7 +995,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
               {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
             </span>
             <CapCell name={m.label} pattern={m.key} atOnce={m.atOnce} caps={v.caps} phone openId={capOpen} onOpen={setCapOpen} onSaved={() => askNow.current()} />
-            <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} now={now} />
+            <ProviderFacts byRole={m.byRole} tasks={m.tasks} held={m.atOnce.held} runOuts={m.runOuts} used={m.used} period={v.range.words} now={now} />
           </div>
         ))}
       </section>
@@ -830,23 +1015,30 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const providerGrid = (label: string, groups: MainGroup[], idleGrid = false) => (
     <table aria-label={label} className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
       <colgroup>
-        <col className="w-[22%]" />
-        <col className="w-[18%]" />
-        <col className="w-[14%]" />
-        <col className="w-[6%]" />
+        <col className="w-[20%]" />
+        <col className="w-[16%]" />
         <col className="w-[12%]" />
-        <col className="w-[28%]" />
+        <col className="w-[6%]" />
+        <col className="w-[11%]" />
+        <col className="w-[12%]" />
+        <col className="w-[23%]" />
       </colgroup>
       <thead>
         <tr>
           <th scope="col" className="sticky top-0 left-0 z-30 bg-bg pr-4 pb-2 text-left align-bottom font-medium text-fg3">
             Provider · model
           </th>
-          {['Max at once', 'Running now', 'Held', 'Out now', 'Usage'].map((t) => (
+          {['Max at once', 'Running now', 'Held', 'Out now'].map((t) => (
             <th key={t} scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
               {t}
             </th>
           ))}
+          <th scope="col" title={`Requests, tokens and pi's cost estimate in ${v.range.words}`} className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+            Requests · {v.range.words}
+          </th>
+          <th scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+            Usage
+          </th>
         </tr>
       </thead>
       <tbody>
@@ -855,7 +1047,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
           const left = leftLine(g, idleGrid)
           return (
             <Fragment key={g.harness}>
-              {g.single && g.usedVisible.length > 0 ? null : <HarnessRow name={g.name} cols={6} />}
+              {g.single && g.usedVisible.length > 0 ? null : <HarnessRow name={g.name} cols={7} />}
               {g.usedVisible.map((p) => {
                 const sh = shape(p, listed.includes(g.harness))
                 return sh.hit ? (
@@ -878,14 +1070,14 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
               })}
               {line ? (
                 <tr>
-                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                  <td colSpan={7} className={clsx('pb-1', !g.single && 'pl-5')}>
                     {line}
                   </td>
                 </tr>
               ) : null}
               {left ? (
                 <tr>
-                  <td colSpan={6} className={clsx('pb-1', !g.single && 'pl-5')}>
+                  <td colSpan={7} className={clsx('pb-1', !g.single && 'pl-5')}>
                     {left}
                   </td>
                 </tr>
@@ -1135,6 +1327,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
             .
           </Small>
         </div>
+        <PeriodPicker range={v.range} phone={phone} onPick={pickPeriod} />
         <QuotaSettings phone={phone} quota={v.quota}>
           <MachineTable table={v.quota} label="Quota switch" machine={v.machine.name} phone={phone} />
         </QuotaSettings>
@@ -1179,23 +1372,30 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
                 </h3>
                 <table aria-labelledby="blocked-part" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
                   <colgroup>
-                    <col className="w-[22%]" />
-                    <col className="w-[18%]" />
-                    <col className="w-[14%]" />
-                    <col className="w-[6%]" />
+                    <col className="w-[20%]" />
+                    <col className="w-[16%]" />
                     <col className="w-[12%]" />
-                    <col className="w-[28%]" />
+                    <col className="w-[6%]" />
+                    <col className="w-[11%]" />
+                    <col className="w-[12%]" />
+                    <col className="w-[23%]" />
                   </colgroup>
                   <thead>
                     <tr>
                       <th scope="col" className="sticky top-0 left-0 z-30 bg-bg pr-4 pb-2 text-left align-bottom font-medium text-fg3">
                         Provider · model
                       </th>
-                      {['Max at once', 'Running now', 'Held', 'Out now', 'Usage'].map((t) => (
+                      {['Max at once', 'Running now', 'Held', 'Out now'].map((t) => (
                         <th key={t} scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
                           {t}
                         </th>
                       ))}
+                      <th scope="col" title={`Requests, tokens and pi's cost estimate in ${v.range.words}`} className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+                        Requests · {v.range.words}
+                      </th>
+                      <th scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+                        Usage
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1247,6 +1447,8 @@ function ProviderFacts({
   held,
   runOuts,
   usage,
+  used,
+  period,
   now,
 }: {
   byRole: LimitProvider['byRole']
@@ -1254,8 +1456,13 @@ function ProviderFacts({
   held: number
   runOuts: LimitProvider['runOuts']
   usage?: { quota?: QuotaFigure; read?: QuotaRead; switch?: LimitSwitch }
+  /** what the row made in the page's period: its requests, tokens and (where a log gave one) pi's cost estimate */
+  used?: SummaryUsage
+  /** that period in words, for the line's label */
+  period?: string
   now: number
 }) {
+  const u = used ? usageCell(used) : undefined
   return (
     <dl className="flex flex-col gap-0.5 text-fg2">
       <div className="flex gap-2">
@@ -1277,6 +1484,15 @@ function ProviderFacts({
           <dt className="text-fg3">Usage</dt>
           <dd className="min-w-0">
             <Usage quota={usage.quota} read={usage.read} now={now} sw={usage.switch} />
+          </dd>
+        </div>
+      ) : null}
+      {u ? (
+        <div className="flex gap-2">
+          <dt className="text-fg3">Requests · {period}</dt>
+          <dd className="min-w-0 tabular-nums">
+            <span className="block">{u.main}</span>
+            {u.sub ? <span className="block text-[0.75rem] text-fg3">{u.sub}</span> : null}
           </dd>
         </div>
       ) : null}
@@ -1326,6 +1542,7 @@ function ProviderRows({
     tasks: string[] | undefined,
     runOuts: LimitProvider['runOuts'],
     held: number,
+    used: SummaryUsage,
     usage?: { quota?: QuotaFigure; read?: QuotaRead; switch?: LimitSwitch },
     clear?: boolean,
     harness?: string,
@@ -1361,6 +1578,9 @@ function ProviderRows({
       </td>
       <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{held || '—'}</td>
       <td className="py-1.5 pr-3 align-top text-fg2">{outWords(runOuts)}</td>
+      <td className="py-1.5 pr-3 align-top">
+        <UsageCell u={used} />
+      </td>
       <td className="py-1.5 pr-3 align-top text-fg2 tabular-nums">{usage ? <Usage quota={usage.quota} read={usage.read} now={now} sw={usage.switch} /> : '—'}</td>
     </>
   )
@@ -1375,7 +1595,7 @@ function ProviderRows({
             {p.local ? <span className="shrink-0 text-[0.75rem] text-fg3">local</span> : null}
           </span>
         </th>
-        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, { quota: p.quota, read: p.quotaRead, switch: p.switch }, hasSubs, p.harnessName)}
+        {cells(p.name, p.provider, p.atOnce, p.byRole, p.tasks, p.runOuts, p.atOnce.held, p.used, { quota: p.quota, read: p.quotaRead, switch: p.switch }, hasSubs, p.harnessName)}
       </tr>
       {models.map((m) => (
         <tr key={m.key}>
@@ -1385,7 +1605,7 @@ function ProviderRows({
               {m.unavailable ? <span className="text-[0.75rem] text-need-fg"> · not on the available list</span> : null}
             </span>
           </th>
-          {cells(m.label, m.key, m.atOnce, m.byRole, m.tasks, m.runOuts, m.atOnce.held)}
+          {cells(m.label, m.key, m.atOnce, m.byRole, m.tasks, m.runOuts, m.atOnce.held, m.used)}
         </tr>
       ))}
     </>

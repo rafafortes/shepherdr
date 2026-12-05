@@ -32,13 +32,15 @@ const sample: Sample = { at: NOW, cores: 4, load: 6, load5: 6, memTotal: 100, me
  *  what runs and waits, with what a test changes */
 function input(s: Settings, over: Partial<LimitsInput & QueueInput> = {}): LimitsInput & QueueInput {
   const matrix = modelsMatrix(s, { host: HOST, name: HOST }, SPACES)
+  const usage = over.usage ?? new UsageLedger(tmp(`lv-${Math.random()}`), true)
+  const period = over.period ?? { from: 0, to: Number.POSITIVE_INFINITY }
   const summaryInput: SummaryInput = {
     now: NOW,
     settings: s,
     host: HOST,
     spaces: SPACES,
     rows: matrix.rows.map((r) => r.id),
-    usage: new UsageLedger(tmp(`lv-${Math.random()}`), true),
+    usage,
     agents: [],
     tasks: [],
     watch: [],
@@ -53,6 +55,9 @@ function input(s: Settings, over: Partial<LimitsInput & QueueInput> = {}): Limit
     machineName: HOST,
     matrix,
     summary,
+    usage,
+    period,
+    range: over.range ?? { period: { kind: 'all' }, words: 'Last 35 days', first: '2026-11-01', last: '2026-12-05', from: 0, to: NOW },
     runs: [],
     held: [],
     working: 0,
@@ -448,7 +453,7 @@ describe('the Limits view as a whole', () => {
     const s = settings({ machine: { 'models.maxAtOnce': 'spark=4' }, spaces: { gtm: { 'space.maxTasks': '2' } } })
     const all = input(s, { held: [held({ id: 'C-1', why: 'slots', space: 'gtm', spaceName: 'gtm' })], working: 10, sample })
     const view = limitsView(all)
-    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'quota', 'spaces'].sort())
+    expect(Object.keys(view).sort()).toEqual(['alerts', 'at', 'caps', 'known', 'machine', 'machineTable', 'providers', 'quota', 'range', 'spaces'].sort())
     expect(view.caps.machine).toBe('pi.spark=4')
     expect(view.caps.spaces.map((x) => x.key)).toEqual(['~', 'gtm'])
     // the held tasks are only counted, per space: the Spaces table's `1 held`

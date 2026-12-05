@@ -1267,6 +1267,31 @@ export interface ModelsAvailable {
   move: AvailableMove
 }
 
+/** the periods Settings → Models → Limits & usage sums a row's requests, tokens and cost over: a preset (today, yesterday, the
+ *  last 7 days, all the ledger keeps), one local day, or a range of local days. Days are the machine's own (Settings →
+ *  time.zone), and a day the ledger no longer reaches is not offered */
+export type UsagePeriodKind = 'today' | 'yesterday' | 'd7' | 'd35' | 'all' | 'day' | 'range'
+export interface UsagePeriod {
+  kind: UsagePeriodKind
+  /** the local day (YYYY-MM-DD) of a `day` and of a `range`'s start */
+  from?: string
+  /** the local day a `range` ends on (a `day` ends on `from`) */
+  to?: string
+}
+/** what a row's requests, tokens and cost cover on the Limits & usage tab: the period the screen picked, the words its column's
+ *  header names it by, and the days the screen may pick from (the oldest the ledger still keeps to today) */
+export interface SummaryRange {
+  period: UsagePeriod
+  /** the period in words: "Today", "Last 7 days", "Thu 3 Dec – Fri 4 Dec" */
+  words: string
+  /** the local days a picker offers: the oldest one the ledger's window reaches, and today */
+  first: string
+  last: string
+  /** the period's bounds as the ledger sums them (whole hours count whole) */
+  from: number
+  to: number
+}
+
 /** Settings → Models → Limits & usage (limits-view.ts): every limit this machine holds, at each level it is set, with the numbers now. A
  *  cell is one setting in one row (Everywhere, this machine, or a space): its control as Settings draws it (`row`, with
  *  the value its level reads), where that value comes from, and the live number beside it. Its writes are the setting
@@ -1333,7 +1358,10 @@ export interface LimitByRole {
 }
 /** a provider of the Providers table: the summary's row (quota, run-outs, its cap), with what runs by role and its models */
 export interface LimitProvider extends Omit<SummaryProvider, 'models'>, LimitByRole {
-  models: (SummaryModel & LimitByRole)[]
+  models: (SummaryModel & LimitByRole & { used: SummaryUsage })[]
+  /** what its rows made in the period the page picked (requests, tokens and pi's cost estimate): the provider's row is its
+   *  models added up (limits-view.ts sums them from the same hourly ledger the Summary reads) */
+  used: SummaryUsage
   /** the quota switch on its usage bars: the switch points to mark (this machine's, and each space's own that differs), and
    *  where a window is at one, what the level does now (`New starts go to backups until Thu 5:29 AM · 5 h window at 86%`) */
   switch?: LimitSwitch
@@ -1431,6 +1459,8 @@ export interface LimitsView {
   spaces: LimitSpaces
   /** every provider with an entry, an agent, a run or usage, with its models under it */
   providers: LimitProvider[]
+  /** what the Requests column covers on this read: the period the screen picked, its words, and the days it may pick from */
+  range: SummaryRange
   /** models.maxAtOnce as each level holds it, and the places its writes go to (the summary's cap editors use it) */
   caps: ModelsSummary['caps']
   /** what the + column can add */
@@ -1980,8 +2010,8 @@ export type Action =
    *  Only ever asked for by the human; nothing runs it by itself */
   | { type: 'models-move-blocked'; apply?: boolean }
   /** Settings → Models → Limits & usage: every limit of this machine at each level, the spaces' and the providers' caps, with what
-   *  runs and what each provider used (read only) */
-  | { type: 'limits-view' }
+   *  runs and what each provider used in the period the page picked (read only) */
+  | { type: 'limits-view'; period?: UsagePeriod }
   /** Settings → Models → Queue: every task that waits to start or to go on, and why (read only) */
   | { type: 'queue-view' }
   /** Settings → Models → Quotas: read each quota now, at most once a minute per provider (quotas.ts refresh) */

@@ -83,7 +83,7 @@ import { modelsMatrix } from '../live/models-matrix.ts'
 import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
-import { providerOf } from '../live/usage-ledger.ts'
+import { periodOf, periodWords, providerOf, type UsagePeriod, usageWindow } from '../live/usage-ledger.ts'
 import { demoQuota, demoQuotaHold, demoUsage } from './usage.ts'
 import { switchLastOf } from '../live/quota-switch.ts'
 import { quotaWords, untilWords, waitShort } from '../live/engine/choose.ts'
@@ -879,19 +879,25 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
 
   /** Settings → Models → Limits & usage as the live source builds it, over the demo's world: its machine's numbers are the demo's health
    *  (D.HEALTH), what holds its tasks is a fixture of the demo (D.heldFor), and its settings are the demo's own */
-  private limitsNow() {
+  private limitsNow(period: UsagePeriod = { kind: 'all' }) {
     const s = this.stores[D.DEMO_HOST]
     const spaces = this.matrixSpaces()
     const matrix = modelsMatrix(s, { host: D.DEMO_HOST, name: D.DEMO_HOST }, spaces)
     const summary = this.summaryNow()
     const held = this.heldNow()
+    const now = Date.now()
+    // the Requests column's period, on the demo's own zone (Everywhere), inside the demo ledger's week
+    const w = usageWindow(period, now, s.zone() || D.DEMO_ZONE)
     return limitsView({
-      now: Date.now(),
+      now,
       settings: s,
       host: D.DEMO_HOST,
       machineName: D.DEMO_HOST,
       matrix,
       summary,
+      usage: this.usage,
+      range: { period, words: periodWords(period, s.zone() || D.DEMO_ZONE, now), first: w.first, last: w.last, from: w.from, to: w.to },
+      period: { from: w.from, to: w.to },
       runs: this.runsNow(),
       held: held.held,
       working: held.working,
@@ -1248,7 +1254,7 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
         return { ok: true, rating }
       }
       case 'limits-view':
-        return this.limitsNow()
+        return this.limitsNow(periodOf(a.period) ?? { kind: 'all' })
       case 'queue-view':
         return this.queueNow()
       case 'quota-refresh':

@@ -205,6 +205,15 @@ export function clockWords(at: number, now: number, zone: string): string {
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${hm}`
 }
 
+/** a local day (YYYY-MM-DD) in words: "Thu 3 Dec" — the same words the server's period uses (usage-ledger.ts dayWords) */
+export function dayName(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  if (!y || !m || !d) return day
+  // parts, then joined: a locale's own punctuation ("Wed, Dec 2") is not the shape every other date here has
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).formatToParts(new Date(Date.UTC(y, m - 1, d))).map((x) => [x.type, x.value]))
+  return `${parts.weekday} ${parts.day} ${parts.month}`
+}
+
 /** "Starts Tomorrow 9:00 (in 6h)", or "Starts now" once its time has come */
 export function startsWords(at: number, now: number, zone: string): string {
   return at <= now ? 'Starts now' : `Starts ${clockWords(at, now, zone)} (in ${span(at - now)})`

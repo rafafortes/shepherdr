@@ -884,6 +884,22 @@ the Routing tab (a profile saved there includes the limits by default). It reads
 made here, and otherwise at most once every two seconds while something changes; a hidden tab reads nothing, and reads once
 when it is shown again.
 
+- **Requests**, beside the usage: what each provider and model made in a period you pick, from Shepherdr's own usage ledger
+  (`usage.json`: the calls of this machine's agents, read from their logs, kept 35 days). The column's header names the
+  period (`Requests · Today`, `Requests · Thu 3 Dec`, `Requests · Thu 3 Dec – Fri 4 Dec`), and each cell reads the model's
+  tokens, then its requests and pi's cost estimate where its log gave one (`17.4M` / `616 requests`, `2.4M` /
+  `143 requests · ≈ $0.13`). A provider's row is its models added up, so the two never disagree; a row with no call in the
+  period reads `—`, and a cost no log recorded shows nothing (never a `$0`).
+- **The period**, above the table: **Last 35 days** (all the ledger keeps, and its default), **Last 7 days**, **Today**,
+  **Yesterday**, a single **Day** picked from a date, or a **From–to range** of two dates. A day or a range is summed on the
+  server, in the machine's own time zone (`time.zone`), from that day's midnight to the next one's; each hour's bucket
+  counts whole, so a call at 23:59 is that day's. Days before the ledger's window are not offered (each date input's own
+  first and last day are the window's), and the line under the control says how far back it goes. The page keeps its choice
+  in the browser, so a reload lands on it.
+- **Every CLI the same way**: the column comes from what each CLI's reader records in the ledger, so Claude Code, Codex, pi,
+  OpenCode and Antigravity all show their requests and tokens; a CLI whose log carries no cost shows none, and one that
+  records no usage at all (nothing of it ran here) reads `—`. The numbers are this machine's own agents only: another app's
+  requests to the same provider are not seen.
 - **Usage beside the caps.** Each provider's row has its **Usage**: each window of its quota read, with its share used as a
   bar and when it refills, where the figure came from and how old it is, and a failed try's reason (the figure stays the last
   good one); the same lines as the Summary's Quota column. A provider with no reading says **No reading**, once, on its own
@@ -960,7 +976,8 @@ when it is shown again.
   and reset the spaces** (each space and this machine lose their own, so every space reads Everywhere's); for a provider's or
   model's column, the same number as each space's sub-limit, the other entries kept. A provider's ⋯ → **Clear every space's
   sub-limit**. Both ask first and write one space after another; a refusal stops them, and the spaces written before it stay.
-- **Phones** draw one card per section, per space and per provider, with the same editors under each line.
+- **Phones** draw one card per section, per space and per provider, with the same editors under each line; a provider's
+  card, and each of its models' lines, carries the same **Requests · <period>** figures under its usage.
 
 **The order between spaces** comes before any limit: a task marked first in line, then the space's `space.priority`
 (numbered spaces first by their number, spaces with none after them), then how long it has waited. A held task's row

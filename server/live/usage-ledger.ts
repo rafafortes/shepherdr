@@ -15,6 +15,7 @@
 // window does not, and a restart re-reads nothing it has counted. The ids go back as far as the usage does.
 
 import type { QuotaFigure, UsageTotals } from '../../shared/types.ts'
+import { dayName } from '../../shared/when.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import { agyBaseId } from './models.ts'
 
@@ -263,14 +264,16 @@ export class UsageLedger {
     return outState(this.runOuts(match), (at) => lastHour > Math.floor(at / HOUR), now, backAt)
   }
 
-  /** what each model key used since `from` (whole hours: the hour `from` falls in counts) */
-  byKey(from: number): Map<string, UsageTotals> {
+  /** what each model key used between two moments, in whole hours (the hours `from` and `to` fall in count; `to` left out
+   *  is now and after, what `byKey` alone sums) */
+  byKey(from: number, to = Number.POSITIVE_INFINITY): Map<string, UsageTotals> {
     const out = new Map<string, UsageTotals>()
     const first = Math.floor(from / HOUR)
+    const last = Math.floor(to / HOUR)
     for (const [key, hours] of Object.entries(this.data.usage)) {
       const t: UsageTotals = { tokens: 0, calls: 0 }
       for (const [h, b] of Object.entries(hours)) {
-        if (Number(h) < first) continue
+        if (Number(h) < first || Number(h) > last) continue
         t.tokens += b.tokens
         t.calls += b.calls
         if (b.cost !== undefined) t.cost = (t.cost ?? 0) + b.cost
@@ -429,4 +432,127 @@ export class UsageLedger {
     }, this.delay)
     this.timer.unref?.()
   }
+}
+
+/** the periods Settings → Models → Limits & usage sums a row's requests, tokens and cost over. `all`: everything the ledger
+ *  keeps (KEEP_USAGE, 35 days). A day is a local day: the machine's own time zone, or the one Settings sets, and its bounds
+ *  are that day's midnight to the next one's there */
+export type UsagePeriodKind = 'today' | 'yesterday' | 'd7' | 'd35' | 'all' | 'day' | 'range'
+export interface UsagePeriod {
+  kind: UsagePeriodKind
+  /** the local day (YYYY-MM-DD) for `day` and `range`, the first one for a range; none for a preset */
+  from?: string
+  /** the local day a `range` ends on (YYYY-MM-DD; a `day` ends on `from`) */
+  to?: string
+}
+/** what a period works out to: its bounds (whole hours count whole, so they are widened to the hours they fall in), and the
+ *  days a screen may pick from (the oldest inside the ledger's window, today's newest) */
+export interface UsageWindow {
+  from: number
+  to: number
+  first: string
+  last: string
+}
+
+const DAY = 86_400_000
+
+/** a zone's offset at a moment, in ms (its wall clock then, read as if it were UTC) */
+export function zoneOffset(zone: string, at: number): number {
+  const f = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+  const p = Object.fromEntries(f.formatToParts(new Date(at)).map((x) => [x.type, x.value]))
+  return Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour), Number(p.minute), Number(p.second)) - at
+}
+
+/** the moment a local day (YYYY-MM-DD) starts in a zone: its midnight. Read as a UTC date and shifted by the zone's offset
+ *  there, twice (the offset the first guess lands in, then the one where that guess is, a day a zone's clocks skip) */
+export function dayStart(day: string, zone: string): number {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  const utc = Date.UTC(y, m - 1, d)
+  const guess = utc - zoneOffset(zone, utc)
+  return utc - zoneOffset(zone, guess)
+}
+
+/** a moment as the local day (YYYY-MM-DD) it falls in, in a zone */
+export function dayOf(at: number, zone: string): string {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+  return f.format(new Date(at))
+}
+
+/** the local day n days after (or, negative, before) one (YYYY-MM-DD); counted on UTC dates, which no zone's clocks skip */
+export function dayShift(day: string, n: number): string {
+  const [y, m, d] = day.split('-').map(Number) as [number, number, number]
+  return new Date(Date.UTC(y, m - 1, d) + n * DAY).toISOString().slice(0, 10)
+}
+
+/** whether a text is a local day (YYYY-MM-DD) a calendar can hold */
+export function isDay(text: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false
+  return dayShift(text, 0) === text
+}
+
+/** the periods a screen offers, in words ("Today", "Yesterday", "Last 7 days", "Last 35 days"), and the day a chosen period
+ *  names for its header */
+export const PERIOD_WORDS: Record<Exclude<UsagePeriodKind, 'day' | 'range'>, string> = {
+  today: 'Today',
+  yesterday: 'Yesterday',
+  d7: 'Last 7 days',
+  d35: 'Last 35 days',
+  all: 'Last 35 days',
+}
+
+/** a period in words, as the column's header names it: "Today", "Thu 3 Dec", "Thu 3 Dec – Fri 4 Dec" */
+export function periodWords(p: UsagePeriod, zone: string, now = Date.now()): string {
+  if (p.kind === 'day') return dayName(p.from && isDay(p.from) ? p.from : dayOf(now, zone))
+  if (p.kind === 'range') {
+    const from = p.from && isDay(p.from) ? p.from : dayOf(now, zone)
+    const to = p.to && isDay(p.to) && p.to >= from ? p.to : from
+    return from === to ? dayName(from) : `${dayName(from)} – ${dayName(to)}`
+  }
+  return PERIOD_WORDS[p.kind]
+}
+
+/** what a period works out to on this machine's clock: the moments its rows sum over, and the days a screen may pick (from
+ *  the ledger's window to today, both in `zone`). A day the ledger no longer reaches starts at the window's own start: a
+ *  day is offered only when it is inside the window, and the bounds are whole hours in any case. */
+export function usageWindow(p: UsagePeriod, now: number, zone: string): UsageWindow {
+  const today = dayOf(now, zone)
+  const oldest = Math.max(now - KEEP_USAGE, 0)
+  const first = dayOf(oldest, zone)
+  const last = today
+  const bounds = (from: number, to: number) => ({ from: Math.max(from, oldest), to: Math.min(to, now) })
+  switch (p.kind) {
+    case 'today':
+      return { ...bounds(dayStart(today, zone), now), first, last }
+    case 'yesterday': {
+      const y = dayShift(today, -1)
+      return { ...bounds(dayStart(y, zone), dayStart(today, zone) - 1), first, last }
+    }
+    case 'd7':
+      return { ...bounds(dayStart(dayShift(today, -6), zone), now), first, last }
+    case 'd35':
+    case 'all':
+      return { ...bounds(oldest, now), first, last }
+    case 'day': {
+      const day = p.from && isDay(p.from) ? p.from : today
+      return { ...bounds(dayStart(day, zone), dayStart(dayShift(day, 1), zone) - 1), first, last }
+    }
+    case 'range': {
+      const from = p.from && isDay(p.from) ? p.from : today
+      const to = p.to && isDay(p.to) && p.to >= from ? p.to : from
+      return { ...bounds(dayStart(from, zone), dayStart(dayShift(to, 1), zone) - 1), first, last }
+    }
+  }
+}
+
+/** a period as written in a request, or the default (all of what the ledger keeps): a kind this version knows, and days a
+ *  calendar can hold; anything else is no period at all */
+export function periodOf(raw: unknown): UsagePeriod | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const r = raw as { kind?: unknown; from?: unknown; to?: unknown }
+  const kind = r.kind
+  if (kind !== 'today' && kind !== 'yesterday' && kind !== 'd7' && kind !== 'd35' && kind !== 'all' && kind !== 'day' && kind !== 'range') return undefined
+  const from = typeof r.from === 'string' && isDay(r.from) ? r.from : undefined
+  const to = typeof r.to === 'string' && isDay(r.to) ? r.to : undefined
+  if ((kind === 'day' || kind === 'range') && !from) return undefined
+  return { kind, ...(from ? { from } : {}), ...(to && kind === 'range' ? { to } : {}) }
 }
