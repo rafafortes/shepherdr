@@ -62,6 +62,63 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
     }
   })
 
+  test('a stored day the ledger no longer reaches is no period: the page opens on all of what is kept', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await page.goto(url())
+      // a day from two months ago, kept by an older visit: the ledger keeps 35 days, so it is not a period any more
+      const old = new Date(Date.now() - 60 * 86_400_000).toISOString().slice(0, 10)
+      await page.evaluate((d) => localStorage.setItem('limits:period', JSON.stringify({ kind: 'day', from: d })), old)
+      await page.getByRole('button', { name: 'Settings', exact: true }).click()
+      await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
+      await page.getByRole('tab', { name: /^Limits & usage/ }).click()
+      await settled(page)
+      expect(await head(page).textContent()).toBe('Requests · Last 35 days')
+      // and the picker says how far back it reaches, which is inside the window
+      const note = page.locator('[data-period-range]')
+      expect(await note.textContent()).toMatch(/^The ledger keeps 35 days: \w{3} \d{1,2} \w{3} to \w{3} \d{1,2} \w{3}\./)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('the range’s two dates never cross: a From past the To carries the To with it, and a To before the From carries the From', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      await page.getByRole('button', { name: 'A range…', exact: true }).click()
+      const from = page.getByLabel('From', { exact: true })
+      const to = page.getByLabel('To', { exact: true })
+      await from.waitFor()
+      const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
+      // each pick is kept and answered with the ends the page now holds: wait for that before the next one (a fill of an input
+      // React has not drawn again is that input's value, not a new pick)
+      const held = async (input: Locator, d: string) => {
+        await until(
+          () => input.inputValue(),
+          (v) => v === d,
+        )
+      }
+      // From after To: the To follows it
+      await to.fill(day(10))
+      await until(
+        () => page.evaluate(() => localStorage.getItem('limits:period')),
+        (p) => (p ?? '').includes(`"to":"${day(10)}"`),
+      )
+      await from.fill(day(2))
+      await held(to, day(2))
+      expect(await from.inputValue()).toBe(day(2))
+      // To before From: the From follows it
+      await from.fill(day(6))
+      await held(to, day(10))
+      await to.fill(day(3))
+      await held(from, day(3))
+      expect(await to.inputValue()).toBe(day(3))
+    } finally {
+      await page.close()
+    }
+  })
+
   test('the period picks today and yesterday, and the figures change; a day picked from the date shows that day alone', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
@@ -151,6 +208,65 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
           (t) => t === words,
         ),
       ).toBe(words)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a cost no log recorded shows nothing at all: the demo’s OpenCode Zen calls were counted without one', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openLimits(page)
+      // OpenCode Go (under pi): its log gave a cost, so it shows one
+      expect(await requests(row(page, /^OpenCode Go/, 0)).textContent()).toMatch(/≈ \$\d+\.\d\d/)
+      // the free Zen models: a cost of its own that was never recorded, so no $0 for it
+      const zen = requests(row(page, 'OpenCode Zen (free)'))
+      expect(await zen.textContent()).toMatch(/requests$/)
+      expect(await zen.textContent()).not.toMatch(/\$/)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a cost a log recorded reads in dollars: a free call as $0, a sub-cent one as < $0.01 — never a $0.00', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      // two days inside the ledger's window: one a log said was free, one under a cent (a day each, so the provider's own
+      // sums are one call's)
+      const free = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10)
+      const tiny = new Date(Date.now() - 21 * 86_400_000).toISOString().slice(0, 10)
+      const now = Date.now()
+      world.usage.count('T-1/Agent', 'claude/claude-opus-5-5', { id: 'free-call', at: Date.parse(`${free}T12:00:00Z`), tokens: 1_000, cost: 0 }, now)
+      world.usage.count('T-1/Agent', 'claude/claude-opus-5-5', { id: 'tiny-call', at: Date.parse(`${tiny}T12:00:00Z`), tokens: 2_000, cost: 0.004 }, now)
+      await openLimits(page)
+      await page.getByRole('button', { name: 'A day…', exact: true }).click()
+      const input = page.getByLabel('A day', { exact: true })
+      await input.waitFor()
+      // each day's header is its own: the page has read the day before its figures are asked for
+      const pickDay = async (day: string, not: string) => {
+        await input.fill(day)
+        return until(
+          () => head(page).textContent(),
+          (t) => t !== not && /^Requests · \w{3} \d{1,2} \w{3}$/.test(t ?? ''),
+        )
+      }
+      const opened = (await head(page).textContent()) ?? ''
+      await pickDay(free, opened)
+      // the free call's cost shows as $0, on the provider's row and its model's
+      expect(
+        await until(
+          () => requests(row(page, 'Claude Code')).textContent(),
+          (t) => /≈ \$0$/.test(t ?? ''),
+        ),
+      ).toMatch(/≈ \$0$/)
+      // and the day under a cent: < $0.01, never a $0.00
+      await pickDay(tiny, 'Requests · a')
+      expect(
+        await until(
+          () => requests(row(page, 'Claude Code')).textContent(),
+          (t) => /≈ < \$0\.01$/.test(t ?? ''),
+        ),
+      ).toMatch(/≈ < \$0\.01$/)
     } finally {
       await page.close()
     }

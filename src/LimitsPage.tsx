@@ -77,9 +77,13 @@ function saveColumns(list: string[]) {
 
 /** the page's period is kept in this browser, as its added columns are: a reload lands on the period it was showing */
 const PERIOD = 'limits:period'
-/** the oldest local day the ledger still reaches, from a moment (35 days back), in the machine's own time zone */
+/** the oldest day the ledger still reaches, 35 days back, from this browser's own clock: the server cuts its window on the
+ *  machine's time zone (time.zone), and a day one inside the edge is kept here either way (the server clamps a stored day
+ *  it no longer reaches, and says so in its words) */
 function oldestDay(now = Date.now()): string {
-  return new Date(now - 35 * 86_400_000).toISOString().slice(0, 10)
+  const d = new Date(now - 35 * 86_400_000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 function readPeriod(): UsagePeriod | null {
   try {
@@ -198,18 +202,22 @@ function Usage({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead
   return <QuotaView quota={quota} read={read} now={now} sw={sw} />
 }
 
-/** what a row made in the period the page picked, in words: its tokens, then its requests (and the CLI's own cost estimate where its
- *  logs gave one). Nothing a period did not count shows as a dash, never a $0: a cost nobody recorded is not a zero */
-/** a cost in dollars, as it shows: under a cent it is `≈ < $0.01` (a known figure is never printed as $0.00) */
-export const costWords = (cost: number) => (cost < 0.01 ? '≈ < $0.01' : `≈ $${cost.toFixed(2)}`)
+/** a cost in dollars, as a cell shows it: nothing at all for a cost nobody recorded (never a $0), `≈ $0` for a call a log
+ *  says was free, and `≈ < $0.01` for a known one under a cent (never a $0.00) */
+export function costWords(cost: number) {
+  if (cost <= 0) return '≈ $0'
+  return cost < 0.01 ? '≈ < $0.01' : `≈ $${cost.toFixed(2)}`
+}
 
+/** what a row made in the period the page picked, in words: its tokens, then its requests and the CLI's own cost estimate
+ *  where its logs gave one. A period with no call of the row is a dash alone */
 export function usageCell(u: SummaryUsage) {
   if (!u.calls) return { main: '—', sub: '' }
   return { main: tokensWords(u.tokens), sub: [`${u.calls} ${u.calls === 1 ? 'request' : 'requests'}`, u.cost !== undefined ? costWords(u.cost) : ''].filter(Boolean).join(' · ') }
 }
 
-/** one row's requests, tokens and cost in the page's period: the tokens, then its requests and (where a log gave one) pi's
- *  cost estimate (pi's, and OpenCode's own). The period's own words are the column's header, above */
+/** one row's requests, tokens and cost in the page's period: the tokens, then its requests and (where a log gave one) the
+ *  CLI's own cost estimate. The period's own words are the column's header, above */
 function UsageCell({ u }: { u: SummaryUsage }) {
   const w = usageCell(u)
   return (
@@ -746,6 +754,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
     const asked = JSON.stringify(chosen.current ?? { kind: 'all' })
     act({ type: 'limits-view', ...(chosen.current ? { period: chosen.current } : {}) })
       .then((next) => {
+        // the page is gone, or the period it asked for is one the page has left behind: neither says anything of this screen
         if (r.gone || asked !== JSON.stringify(chosen.current ?? { kind: 'all' })) return
         setV(next as LimitsView)
         setFailed('')
