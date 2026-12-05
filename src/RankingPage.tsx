@@ -8,11 +8,11 @@ import type { ModelRanking, RankingPreset, RankingRole, RankingRow, RankingSigna
 import clsx from 'clsx'
 import { Fragment, useEffect, useState } from 'react'
 import { tokens } from '../shared/quota-words.ts'
-import { columnHelp, type HelpContext, type RankingColumn } from '../shared/ranking-help.ts'
+import type { RankingColumn } from '../shared/ranking-help.ts'
 import { Pop } from './cell-pop.tsx'
 import { act, useSnap } from './kernel.ts'
 import { Pick, setModelsTab, shown } from './settings-parts.tsx'
-import { DownIcon, Empty, Ghost, ic, Primary, QuestionIcon, Small, Tab, Tabs } from './ui.tsx'
+import { DownIcon, Empty, Ghost, ic, Primary, Small, Tab, Tabs } from './ui.tsx'
 
 /** the periods the filters offer, and the days each means (none: every task kept) */
 const PERIODS: [string, number | undefined][] = [
@@ -51,6 +51,8 @@ const ORDER: RankingSignal[] = ['keep', 'watch', 'review', 'low-sample']
 const CHIP = 'rounded-full px-1.5 text-[0.6875rem] leading-4 whitespace-nowrap'
 /** a table cell's look: its row's rule, its room, and its numbers */
 const CELL = 'border-t border-line py-2 pr-4 align-top tabular-nums'
+/** what each column's help panel says, as the ranking read sends it */
+type Help = ModelRanking['help']
 /** the columns a desktop sorts by */
 type Sort = 'rank' | 'label' | 'score' | 'tasks' | 'merge' | 'review' | 'gate' | 'stability' | 'time' | 'usage' | 'rating' | 'signal'
 
@@ -155,7 +157,6 @@ export default function RankingPage({ phone }: { phone: boolean }) {
   if (!r) return <Empty>Reading the ranking…</Empty>
   const kept = activeOnly ? r.rows.filter(isActive) : r.rows
   const rows = sorted(kept, sort.k, sort.desc)
-  const help: HelpContext = { preset: r.query.preset, weights: r.weights, role, minSample: r.query.minSample }
   const by = (k: Sort) => setSort((s) => ({ k, desc: s.k === k ? !s.desc : k !== 'label' }))
   const bench = r.hasExternalBench
   const head: [Sort, string][] = [
@@ -212,9 +213,9 @@ export default function RankingPage({ phone }: { phone: boolean }) {
       {preset === 'custom' ? <Weights base={r.customWeights} onSaved={() => setAgain((n) => n + 1)} /> : null}
       {rows.length ? (
         phone ? (
-          <Cards rows={rows} role={role} bench={bench} open={open} toggle={toggle} help={help} />
+          <Cards rows={rows} role={role} bench={bench} open={open} toggle={toggle} help={r.help} />
         ) : (
-          <Table rows={rows} head={head} sort={sort} by={by} role={role} bench={bench} open={open} toggle={toggle} help={help} />
+          <Table rows={rows} head={head} sort={sort} by={by} role={role} bench={bench} open={open} toggle={toggle} help={r.help} />
         )
       ) : (
         <Empty>{emptyWords(r.rows.length, activeOnly, days, cleanOnly)}</Empty>
@@ -266,7 +267,7 @@ function Table({
   toggle,
   help,
 }: {
-  help: HelpContext
+  help: Help
   rows: RankingRow[]
   head: [Sort, string][]
   sort: { k: Sort; desc: boolean }
@@ -350,7 +351,7 @@ function Table({
 }
 
 /** a phone's cards: the same numbers, one card per model, its details under it when expanded */
-function Cards({ rows, role, bench, open, toggle, help }: { rows: RankingRow[]; role: RankingRole; bench: boolean; open: string; toggle: (key: string) => void; help: HelpContext }) {
+function Cards({ rows, role, bench, open, toggle, help }: { rows: RankingRow[]; role: RankingRole; bench: boolean; open: string; toggle: (key: string) => void; help: Help }) {
   return (
     <ul className="flex flex-col gap-2">
       {rows.map((row) => (
@@ -361,11 +362,11 @@ function Cards({ rows, role, bench, open, toggle, help }: { rows: RankingRow[]; 
 }
 
 /** one model on a phone: its place, its name, its score and its signal, each with an (i), then its numbers */
-function Card({ row, role, bench, open, toggle, help }: { row: RankingRow; role: RankingRole; bench: boolean; open: boolean; toggle: () => void; help: HelpContext }) {
+function Card({ row, role, bench, open, toggle, help }: { row: RankingRow; role: RankingRole; bench: boolean; open: boolean; toggle: () => void; help: Help }) {
   // the column whose words are open under the facts, one card at a time
   const [col, setCol] = useState<RankingColumn | null>(null)
   const about = (c: RankingColumn) => setCol(col === c ? null : c)
-  const text = col ? columnHelp(col, help) : null
+  const text = col ? help[col] : null
   return (
     <li className="flex flex-col gap-1.5 rounded-box bg-bg px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
       <div className="flex items-start gap-2">
@@ -406,8 +407,14 @@ function Card({ row, role, bench, open, toggle, help }: { row: RankingRow; role:
 /** a phone card's (i): a tap opens that column's words, and sorts nothing */
 function About({ k, on, open }: { k: string; on: () => void; open: boolean }) {
   return (
-    <button type="button" aria-expanded={open} aria-label={`About ${k}`} onClick={on} className="press-dim rounded-row p-0.5 text-fg3">
-      <QuestionIcon className="size-3.5" />
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={`About ${k}`}
+      onClick={on}
+      className="press-dim flex size-4 shrink-0 items-center justify-center rounded-full text-[0.625rem] text-fg3 shadow-[inset_0_0_0_1px_var(--line2)]"
+    >
+      <span aria-hidden="true">i</span>
     </button>
   )
 }
@@ -438,7 +445,7 @@ function Facts({ row, role, bench, shown, about }: { row: RankingRow; role: Rank
 }
 
 /** a column's words, in the page: the phone's panel */
-function HelpText({ text }: { text: ReturnType<typeof columnHelp> }) {
+function HelpText({ text }: { text: Help[string] }) {
   return (
     <div role="note" aria-label={`${text.title} column`} className="flex flex-col gap-1 rounded-row bg-hover px-2.5 py-2 text-[0.75rem] text-fg2">
       {text.body.map((x) => (
@@ -450,9 +457,9 @@ function HelpText({ text }: { text: ReturnType<typeof columnHelp> }) {
 }
 
 /** a desktop header: it sorts, and hovering or focusing it opens a panel on what the column says */
-function Head({ col, words, sort, by, help }: { col: Sort; words: string; sort: { k: Sort; desc: boolean }; by: (k: Sort) => void; help: HelpContext }) {
+function Head({ col, words, sort, by, help }: { col: Sort; words: string; sort: { k: Sort; desc: boolean }; by: (k: Sort) => void; help: Help }) {
   const [on, setOn] = useState(false)
-  const text = columnHelp(col, help)
+  const text = help[col]
   return (
     <th
       scope="col"

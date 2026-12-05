@@ -1936,6 +1936,8 @@ export interface ModelRanking {
   /** how many finished tasks the window holds, of every model */
   totalTasks: number
   rows: RankingRow[]
+  /** what each column says in its help panel, in the window's own preset and sample (shared/ranking-help.ts) */
+  help: Record<string, { title: string; body: string[]; good: string }>
   /** an external benchmark has numbers the screen can show beside the recorded ones */
   hasExternalBench: boolean
 }

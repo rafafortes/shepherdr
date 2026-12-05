@@ -60,7 +60,7 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a phone', () => {
       await s.getByRole('button', { name: 'About Score', exact: true }).first().tap()
       const note = s.getByRole('note', { name: 'Score column' })
       await note.waitFor()
-      expect(await note.textContent()).toContain('weighted mean')
+      expect(await note.textContent()).toContain('Weighted mean')
       await s.getByRole('button', { name: 'About Score', exact: true }).first().tap()
       expect(
         await until(

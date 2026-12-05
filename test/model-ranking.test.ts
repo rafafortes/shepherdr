@@ -6,6 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { EvalTaskRecord } from '../server/live/eval-ledger.ts'
 import { computeModelRanking, RANKING_PRESETS, type RankingInput, readExternalBenchmark } from '../server/live/model-ranking.ts'
+import { RANKING_COLUMNS } from '../shared/ranking-help.ts'
 import { Settings } from '../server/live/settings.ts'
 import type { RankingWeights } from '../shared/types.ts'
 import { tmp } from './tmp.ts'
@@ -592,6 +593,14 @@ describe('the 1-day window and the active state', () => {
       input([task('claude/claude-haiku-5-5', 'R-1', { reviewerRuns: [{ key: 'claude/claude-sonnet-5-5', lost: false }] as never })], { settings: s, query: { role: 'reviewer' } }),
     )
     expect(reviewers.rows.find((r) => r.key === 'claude/claude-sonnet-5-5')?.configured).toBe('primary')
+  })
+
+  test('the words of every column travel with the rows, in the preset and sample in use', () => {
+    const ranking = computeModelRanking(input([task('claude/claude-opus-5-5', 'H-1')], { query: { minSample: 3 } }))
+    expect(Object.keys(ranking.help).sort()).toEqual([...RANKING_COLUMNS].sort())
+    expect(ranking.help.score?.body.join(' ')).toContain('Balanced preset weighs them 25/30/20/15/10')
+    expect(ranking.help.rank?.body.join(' ')).toContain('3 tasks')
+    expect(ranking.help.signal?.title).toBe('Signal')
   })
 
   test('a model blocked by a cap of 0 is configured but marked blocked, its provider too', () => {

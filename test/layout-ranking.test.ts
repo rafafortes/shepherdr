@@ -275,7 +275,7 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a desktop', () => 
       const panel = page.getByRole('dialog', { name: 'Score column' })
       await panel.waitFor()
       const words = (await panel.textContent()) ?? ''
-      expect(words).toContain('weighted mean')
+      expect(words).toContain('Weighted mean')
       expect(words).toContain('25/30/20/15/10')
       // leaving the header closes it, and keyboard focus opens it again
       await page.mouse.move(5, 5)

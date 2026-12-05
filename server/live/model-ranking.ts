@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { blockIn, type MaxEntry } from '../../shared/model-caps.ts'
 import { RAISED_LEVELS } from '../../shared/priority.ts'
 import { LEVEL_ROLES } from '../../shared/priority-keys.ts'
+import { columnHelp, RANKING_COLUMNS } from '../../shared/ranking-help.ts'
 import {
   GATE_PART,
   GATE_REVIEW,
@@ -694,6 +695,8 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
     finishRow(d.row, weights, minSample)
   }
   const rows = rankRows(drafts)
+  // the words each column's help panel shows come with the rows: they need the window's preset, weights and sample
+  const ctx = { preset, weights, role, minSample }
   return {
     at: input.now,
     query: { role, preset, cleanOnly, byEffort, minSample, days, space },
@@ -702,6 +705,7 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
     spaces,
     totalTasks: base.length,
     rows,
+    help: Object.fromEntries(RANKING_COLUMNS.map((col) => [col, columnHelp(col, ctx)])),
     hasExternalBench: rows.some((r) => r.externalScore !== undefined),
   }
 }
