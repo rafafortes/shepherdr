@@ -77,9 +77,9 @@ function saveColumns(list: string[]) {
 
 /** the page's period is kept in this browser, as its added columns are: a reload lands on the period it was showing */
 const PERIOD = 'limits:period'
-/** the oldest day the ledger still reaches, 35 days back, from this browser's own clock: the server cuts its window on the
- *  machine's time zone (time.zone), and a day one inside the edge is kept here either way (the server clamps a stored day
- *  it no longer reaches, and says so in its words) */
+/** the day 35 days back on this browser's own clock: a stored day before it is no period any more. The server cuts the
+ *  window on the machine's time zone (time.zone), so a day right at the edge may still be outside it there: the server clamps
+ *  such a day and says so in its own words */
 function oldestDay(now = Date.now()): string {
   const d = new Date(now - 35 * 86_400_000)
   const pad = (n: number) => String(n).padStart(2, '0')

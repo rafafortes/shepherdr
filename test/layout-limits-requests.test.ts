@@ -1,5 +1,5 @@
 // Settings → Models → Limits & usage, the Requests column: what each provider and model made in the period above the table
-// (requests, tokens and pi's cost estimate), the provider being its models added up; the period picks today, yesterday, a
+// (requests, tokens and the CLI's own cost estimate), the provider being its models added up; the period picks today, yesterday, a
 // day from a date or a range, the column's header names it, and a day with no call of a model reads a dash. A phone shows
 // the same figures under each card.
 import { describe, expect, test } from 'bun:test'
@@ -47,7 +47,7 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
     try {
       await openLimits(page)
       expect(await head(page).textContent()).toBe('Requests · Last 35 days')
-      // Claude Code's own row: tokens, then the requests and pi's cost estimate where its log gave one
+      // Claude Code's own row: tokens, then the requests and the CLI's own cost estimate where its log gave one
       const claude = requests(row(page, 'Claude Code'))
       expect(await claude.textContent()).toMatch(/^[\d.]+[kM]\d+ requests/m)
       // a model's own figures, under its provider's row (OpenCode Go under pi, which the demo's week used)
@@ -90,7 +90,12 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
       const from = page.getByLabel('From', { exact: true })
       const to = page.getByLabel('To', { exact: true })
       await from.waitFor()
-      const day = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10)
+      // the days as this machine's own clock reads them (the ledger's days are local)
+      const day = (n: number) => {
+        const d = new Date(Date.now() - n * 86_400_000)
+        const pad = (x: number) => String(x).padStart(2, '0')
+        return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      }
       // each pick is kept and answered with the ends the page now holds: wait for that before the next one (a fill of an input
       // React has not drawn again is that input's value, not a new pick)
       const held = async (input: Locator, d: string) => {
@@ -230,8 +235,12 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
 
   /** a call of one day inside the ledger's window, so the day's own figures are that call's (the row's, and its provider's) */
   const oneDay = (id: string, model: string, daysAgo: number, tokens: number, cost?: number) => {
-    const iso = new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
-    world.usage.count('T-1/Agent', model, { id, at: Date.parse(`${iso}T12:00:00Z`), tokens, ...(cost !== undefined ? { cost } : {}) }, Date.now())
+    // the day and noon as this machine's own clock reads them, so the call lands on the day the picker names
+    const d = new Date(Date.now() - daysAgo * 86_400_000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const iso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+    const noon = new Date(d.getFullYear(), d.getMonth(), d.getDate(), 12).getTime()
+    world.usage.count('T-1/Agent', model, { id, at: noon, tokens, ...(cost !== undefined ? { cost } : {}) }, Date.now())
     return iso
   }
   /** the day picked from the date, its figures read: A day… opens on the latest day and reads it first */
