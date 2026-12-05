@@ -1847,6 +1847,8 @@ export interface RankingRow {
   local: boolean
   /** where Settings put it for this role: the chain's primary, one of its backups, or nowhere */
   configured: 'primary' | 'backup' | 'inactive'
+  /** a cap of 0 at this machine blocks it (its own or its provider's): configured, but it cannot run */
+  blocked: boolean
   /** the weighted score, 0-100, over the subscores it has; null when none of them can be said */
   score: number | null
   /** each part on its own, 0-100, or null */
@@ -1934,6 +1936,8 @@ export interface ModelRanking {
   /** how many finished tasks the window holds, of every model */
   totalTasks: number
   rows: RankingRow[]
+  /** what each column says in its help panel, in the window's own preset and sample (shared/ranking-help.ts) */
+  help: Record<string, { title: string; body: string[]; good: string }>
   /** an external benchmark has numbers the screen can show beside the recorded ones */
   hasExternalBench: boolean
 }

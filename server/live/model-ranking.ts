@@ -4,6 +4,26 @@
 // the sub-scores a row does have, renormalized so missing data is neutral rather than zero. The external benchmark, when the
 // human keeps one, is only shown beside the recorded numbers: it never changes a score.
 import { readFileSync } from 'node:fs'
+import { blockIn, type MaxEntry } from '../../shared/model-caps.ts'
+import { RAISED_LEVELS } from '../../shared/priority.ts'
+import { LEVEL_ROLES } from '../../shared/priority-keys.ts'
+import { columnHelp, RANKING_COLUMNS } from '../../shared/ranking-help.ts'
+import {
+  GATE_PART,
+  GATE_REVIEW,
+  MERGE_REVIEW,
+  PREFLIGHT_PART,
+  RATINGS_DOWN_WATCH,
+  ROUNDS_REVIEW,
+  ROUNDS_WATCH,
+  RUNOUTS_WATCH,
+  SCORE_KEEP,
+  SCORE_REVIEW,
+  STALL_WATCH,
+  TAKEOVER_REVIEW,
+  TAKEOVER_WATCH,
+  UNREVIEWED_COST,
+} from '../../shared/ranking-marks.ts'
 import type {
   ModelRanking,
   RankingPreset,
@@ -17,9 +37,9 @@ import type {
   RankingWeights,
 } from '../../shared/types.ts'
 import type { EvalTaskRecord } from './eval-ledger.ts'
-import { configuredOf, harnessName, isLocal, labelOf, providerName } from './models-summary.ts'
+import { capsOf, configuredOf, harnessName, isLocal, keyOf, labelOf, providerName } from './models-summary.ts'
 import { placeId } from './places.ts'
-import type { Settings } from './settings.ts'
+import { kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { harnessOf, providerOf, type RunOut } from './usage-ledger.ts'
 
 /** the named ways of weighing the five sub-scores, custom aside (the human's own preset is kept in model-eval.json) */
@@ -55,7 +75,7 @@ export interface RankingInput {
 }
 
 /** the input with the two reads every row needs, done once for the whole ranking */
-type DraftInput = RankingInput & { conf: ReturnType<typeof configuredOf>; since: number | null }
+type DraftInput = RankingInput & { conf: ReturnType<typeof configuredOf>; levels: LevelRec[]; caps: MaxEntry[]; since: number | null }
 
 /** one model's numbers under one key, before it is ranked */
 interface Draft {
@@ -122,19 +142,19 @@ function signalOf(
 ): { signal: RankingSignal; reasons: string[] } {
   if (r.tasks < minSample) return { signal: 'low-sample', reasons: [`Low sample (${r.tasks} of ${minSample} min)`] }
   const review: string[] = []
-  if (r.score !== null && r.score < 55) review.push(`score ${r.score} of 100`)
-  if (r.takeoverRate !== null && r.takeoverRate >= 0.25) review.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
-  if (r.mergeRate !== null && r.mergeRate < 0.75) review.push(`delivered ${pct(r.mergeRate)} of its tasks`)
-  if (r.avgRounds !== null && r.avgRounds >= 3.2) review.push(`${round1(r.avgRounds)} review rounds a task`)
-  if (r.gatePassRate !== null && r.gatePassRate < 0.7) review.push(`the gate refused ${pct(1 - r.gatePassRate)} of its runs`)
+  if (r.score !== null && r.score < SCORE_REVIEW) review.push(`score ${r.score} of 100`)
+  if (r.takeoverRate !== null && r.takeoverRate >= TAKEOVER_REVIEW) review.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
+  if (r.mergeRate !== null && r.mergeRate < MERGE_REVIEW) review.push(`delivered ${pct(r.mergeRate)} of its tasks`)
+  if (r.avgRounds !== null && r.avgRounds >= ROUNDS_REVIEW) review.push(`${round1(r.avgRounds)} review rounds a task`)
+  if (r.gatePassRate !== null && r.gatePassRate < GATE_REVIEW) review.push(`the gate refused ${pct(1 - r.gatePassRate)} of its runs`)
   if (review.length) return { signal: 'review', reasons: review }
   const watch: string[] = []
-  if (r.score !== null && r.score < 75) watch.push(`score ${r.score} of 100`)
-  if (r.stallRate !== null && r.stallRate >= 0.25) watch.push(`stalled on ${pct(r.stallRate)} of its tasks`)
-  if (r.takeoverRate !== null && r.takeoverRate >= 0.12) watch.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
-  if (r.avgRounds !== null && r.avgRounds >= 2.5) watch.push(`${round1(r.avgRounds)} review rounds a task`)
-  if (r.runOutsPer10 !== null && r.runOutsPer10 >= 2) watch.push(`${round1(r.runOutsPer10)} run-outs per 10 tasks`)
-  if (r.ratingsDown > r.ratingsUp && r.ratingsDown >= 2) watch.push(`${r.ratingsDown} of the human's ratings down`)
+  if (r.score !== null && r.score < SCORE_KEEP) watch.push(`score ${r.score} of 100`)
+  if (r.stallRate !== null && r.stallRate >= STALL_WATCH) watch.push(`stalled on ${pct(r.stallRate)} of its tasks`)
+  if (r.takeoverRate !== null && r.takeoverRate >= TAKEOVER_WATCH) watch.push(`taken over on ${pct(r.takeoverRate)} of its tasks`)
+  if (r.avgRounds !== null && r.avgRounds >= ROUNDS_WATCH) watch.push(`${round1(r.avgRounds)} review rounds a task`)
+  if (r.runOutsPer10 !== null && r.runOutsPer10 >= RUNOUTS_WATCH) watch.push(`${round1(r.runOutsPer10)} run-outs per 10 tasks`)
+  if (r.ratingsDown > r.ratingsUp && r.ratingsDown >= RATINGS_DOWN_WATCH) watch.push(`${r.ratingsDown} of the human's ratings down`)
   if (watch.length) return { signal: 'watch', reasons: watch }
   return { signal: 'keep', reasons: ['Consistent across delivery, review and stability'] }
 }
@@ -238,14 +258,47 @@ function settingsFor(
   key: string,
   role: 'task' | 'reviewer',
   host: string,
+  levels: LevelRec[] = [],
 ): { configured: RankingRow['configured']; editTarget?: { row: string; slot: string } } {
   // the primary's slot first, then a backup's, and a space's own row before the home space's machine row
   const mine = conf.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n || Number(a.spaceKey === '~') - Number(b.spaceKey === '~') || a.spaceKey.localeCompare(b.spaceKey))
   const first = mine[0]
-  const configured = first ? (first.n === 0 ? 'primary' : 'backup') : 'inactive'
+  // a place in a priority level's chain (task.high, reviewer.critical) counts as configured too, though no slot of the
+  // matrix's own rows edits it: the role's own chain decides the state when it holds the model, the level chain otherwise
+  const lv = first ? undefined : levels.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n)[0]
+  const configured = first ? (first.n === 0 ? 'primary' : 'backup') : lv ? (lv.n === 0 ? 'primary' : 'backup') : 'inactive'
   if (!first) return { configured }
   const row = first.spaceKey === '~' ? placeId.machine(host) : placeId.space(first.spaceKey, host)
   return { configured, editTarget: { row, slot: `${role}:${first.n}` } }
+}
+
+/** a place in a priority level's chain, as the settings read it at one space */
+export interface LevelRec {
+  key: string
+  role: 'task' | 'reviewer'
+  level: string
+  n: number
+  spaceKey: string
+}
+
+/** every place of every priority level's chain (task.high, task.critical, reviewer.high, reviewer.critical) at each space of
+ *  this machine: a level that sets no chain of its own ("Same as Normal") holds none */
+export function levelConfiguredOf(s: Settings, spaces: { key: string; name: string }[]): LevelRec[] {
+  const places = spaces.length ? spaces : [{ key: '~', name: 'home' }]
+  const out: LevelRec[] = []
+  for (const sp of places) {
+    const at: Level = { space: sp.key }
+    for (const role of LEVEL_ROLES) {
+      for (const level of RAISED_LEVELS) {
+        rolePairs(`${role}.${level}`).forEach((pair, n) => {
+          const kind = kindOf(s.readAt(pair.cli, at).value)
+          if (!kind) return
+          out.push({ key: keyOf(kind, s.modelOf(pair.name, kind, sp.key).model), role, level, n, spaceKey: sp.key })
+        })
+      }
+    }
+  }
+  return out
 }
 
 /** how long a row's tasks were at work: the active time when any task has it, else the wall time, else nothing */
@@ -434,11 +487,12 @@ function taskRows(input: DraftInput, base: EvalTaskRecord[], cleanOnly: boolean,
     const advisorCalls = list.reduce((n, t) => n + t.advisorCalls, 0)
     const humans = list.map((t) => t.humanTurns)
     const bench = benchOf(externalBench, key)
-    const where = settingsFor(conf, key, 'task', input.host)
+    const where = settingsFor(conf, key, 'task', input.host, input.levels)
     const row: RankingRow = {
       rank: null,
       ...identity(key, effort),
       configured: where.configured,
+      blocked: !!blockIn(input.caps, [], key),
       score: null,
       subScores: { delivery: null, quality: null, gate: null, stability: null, efficiency: null },
       lowSample: false,
@@ -475,11 +529,11 @@ function taskRows(input: DraftInput, base: EvalTaskRecord[], cleanOnly: boolean,
       ...(where.editTarget && !byEffort ? { editTarget: where.editTarget } : {}),
     }
     // the transparent parts of the score, each null when nothing recorded can say it
-    row.subScores.delivery = d.tasks ? round1(clamp0_100((d.mergeRate ?? 0) * 100 - (d.unreviewed / d.tasks) * 100 * 0.25)) : null
+    row.subScores.delivery = d.tasks ? round1(clamp0_100((d.mergeRate ?? 0) * 100 - (d.unreviewed / d.tasks) * 100 * UNREVIEWED_COST)) : null
     row.subScores.quality = qualityOf(r, ratings)
     const gateParts: [number | null, number][] = [
-      [d.gatePassRate, 0.7],
-      [d.preflightPassRate, 0.3],
+      [d.gatePassRate, GATE_PART],
+      [d.preflightPassRate, PREFLIGHT_PART],
     ]
     const known = gateParts.filter((p): p is [number, number] => p[0] !== null)
     const gateWeight = known.reduce((n, [, w]) => n + w, 0)
@@ -529,12 +583,13 @@ function reviewerDrafts(input: DraftInput, base: EvalTaskRecord[], cleanOnly: bo
     const runOutsMine = runOuts.filter((o) => o.role === 'reviewer' && o.key === key && (since === null || o.at >= since))
     const runOutsPer10 = reviewed.length ? (runOutsMine.length / reviewed.length) * 10 : null
     const valid = ran ? completed / ran : null
-    const where = settingsFor(conf, key, 'reviewer', input.host)
+    const where = settingsFor(conf, key, 'reviewer', input.host, input.levels)
     const bench = benchOf(externalBench, key)
     const row: RankingRow = {
       rank: null,
       ...identity(key, effort),
       configured: where.configured,
+      blocked: !!blockIn(input.caps, [], key),
       score: null,
       subScores: { delivery: valid === null ? null : round1(valid * 100), quality: null, gate: null, stability: null, efficiency: null },
       lowSample: reviewed.length > 0 && reviewed.length < minSample,
@@ -616,7 +671,7 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
   const spaces = present.map((key) => ({ key, name: names.get(key) ?? key })).sort((a, b) => a.name.localeCompare(b.name))
   const base = space === null ? inWindow : inWindow.filter((t) => t.space === space)
   // configuredOf reads the settings at each space of this machine; it is one read for every row
-  const withConf: DraftInput = { ...input, conf: configuredOf(input.settings, input.spaces), since }
+  const withConf: DraftInput = { ...input, conf: configuredOf(input.settings, input.spaces), levels: levelConfiguredOf(input.settings, input.spaces), caps: capsOf(input.settings).entries, since }
   const drafts = role === 'reviewer' ? reviewerDrafts(withConf, base, cleanOnly, byEffort, minSample, weights, names) : taskRows(withConf, base, cleanOnly, byEffort, minSample, weights, names)
   // efficiency is relative to the other rows: only a row with time, tokens or human turns has it, and cost counts only for a
   // row that has one, so a CLI without a cost estimate is never marked down for it
@@ -640,6 +695,8 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
     finishRow(d.row, weights, minSample)
   }
   const rows = rankRows(drafts)
+  // the words each column's help panel shows come with the rows: they need the window's preset, weights and sample
+  const ctx = { preset, weights, role, minSample }
   return {
     at: input.now,
     query: { role, preset, cleanOnly, byEffort, minSample, days, space },
@@ -648,6 +705,7 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
     spaces,
     totalTasks: base.length,
     rows,
+    help: Object.fromEntries(RANKING_COLUMNS.map((col) => [col, columnHelp(col, ctx)])),
     hasExternalBench: rows.some((r) => r.externalScore !== undefined),
   }
 }
