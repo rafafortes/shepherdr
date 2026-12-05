@@ -105,7 +105,9 @@ export function demoUsage(now = Date.now()): UsageLedger {
  *  as it stands: Claude Code's read seven minutes ago, Command Code with no key yet (its hint asks for one, unless the demo
  *  ledger holds a figure of its own, as a key's read would leave), the warning share at its default. Every age here is
  *  counted back from `now`, the moment the page asks: the screen gives it words with its own clock just after, so the
- *  words are the same ones whatever the world's age or the machine's load (READ_BACK, SHE-220) */
+ *  words are the same ones whatever the world's age or the machine's load (READ_BACK, SHE-220). The ledger's own `at` for
+ *  Claude Code is replaced here, as its seed is the demo's and not a reader's: a provider a test gives a figure of its own
+ *  (Command Code below, in the screen's tests) keeps the time it wrote */
 export function demoQuota(usage: UsageLedger, now = Date.now()): QuotaInput {
   const est = opencodeEstimate(usage, now)
   const commandCode = usage.quota('pi.commandcode')
@@ -113,7 +115,8 @@ export function demoQuota(usage: UsageLedger, now = Date.now()): QuotaInput {
   return {
     figures: {
       ...(est ? Object.fromEntries(OPENCODE_ROWS.map((p) => [p, est])) : {}),
-      // the figure the ledger holds, stamped as of this ask: its windows are the world's, its age is the ask's
+      // the figure the demo's ledger seeds for Claude Code, its windows the world's and its age the ask's: only this
+      // provider is re-stamped here, so a figure a test sets itself keeps the time it wrote
       ...(claude ? { claude: { ...claude, at: now - READ_BACK } } : {}),
     },
     reads: {

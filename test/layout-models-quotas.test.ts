@@ -117,7 +117,9 @@ describe.skipIf(!browser)('the Quota column of the Summary on a desktop', () => 
     // biome-ignore lint/style/noNonNullAssertion: the file's tests are skipped where there is no browser
     const page = await browser!.newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      // what a key's read leaves for an account that has not used its windows yet: the API's refill moment of 0
+      // what a key's read leaves for an account that has not used its windows yet: the API's refill moment of 0. This
+      // figure keeps the time written here, two minutes old: the page words it a second or so after opening, well inside
+      // the half minute the words round by, and the demo only re-stamps its own Claude Code read (server/demo/usage.ts)
       world.usage.setQuota('pi.commandcode', {
         windows: [
           { name: '5 h', used: 0, cap: 14, usedPct: 0, resetAt: 0 },
