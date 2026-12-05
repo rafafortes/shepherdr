@@ -13,6 +13,7 @@ import { act, registry, setUI, useSnap, useUI } from './kernel.ts'
 import { usePluginErrors } from './guard.tsx'
 import { PlacesToggle } from './Frame.tsx'
 import { askWaiting } from './apply-waiting.tsx'
+import { ByModelSetting } from './ByModelSetting.tsx'
 import { Stack } from './Stack.tsx'
 import { APPEARANCES, setAppearance, useAppearance } from './theme.ts'
 import { BackIcon, CheckIcon, Ghost, Head, IconButton, NextIcon, PhoneTop, PlaceIcon, PlusIcon, RoundButton, SecretField, Small, Who, XIcon, field, ic } from './ui.tsx'
@@ -151,7 +152,7 @@ function PageBody({
 }: {
   page: Page
   phone: boolean
-  set: (key: string, value: string | null) => void
+  set: (key: string, value: string | null) => Promise<boolean | undefined>
   refused: (key: string) => string | undefined
   clear: (key: string) => void
   hint?: string
@@ -260,7 +261,7 @@ function PageBody({
             data-add-backup={row.add.key}
             onClick={() => {
               setAdded((a) => [...a, row.add.key])
-              set(row.add.key, row.add.value)
+              void set(row.add.key, row.add.value)
             }}
             className="press-dim relative flex min-h-9 items-center gap-1.5 font-medium text-accent after:absolute after:-inset-x-1 after:-inset-y-1.5 coarse:min-h-11"
           >
@@ -304,6 +305,19 @@ function PageBody({
           </dt>
           <dd>
             <TriggerValue row={{ ...row, trigger: row.trigger }} phone={phone} onPick={(x) => set(row.key, follows(row, x))} />
+          </dd>
+        </div>
+      )
+    // instruction/host-rules files by model: a list of model patterns with a picked level or path (SHE-219)
+    if (row.key === 'tasks.contextFilesByModel' || row.key === 'tasks.hostRulesByModel')
+      return (
+        <div className={clsx(rowLook(phone), 'flex-col items-stretch! gap-2.5 pb-3!', row.inherits && 'border-l-2 border-accent pl-3')}>
+          <dt className="flex min-w-0 flex-col">
+            {row.label}
+            {under(row)}
+          </dt>
+          <dd>
+            <ByModelSetting row={row} phone={phone} onSave={(v) => set(row.key, v === null ? null : follows(row, v))} onMatrix={() => act({ type: 'models-matrix', priority: true })} />
           </dd>
         </div>
       )
@@ -597,6 +611,7 @@ export default function Settings() {
     setRefused((x) => ({ ...x, [at(key)]: r?.ok === false ? (r.error ?? 'Refused.') : r?.waiting ? `Set once ${machineName(snap.machines, page.machine)} is back.` : '' }))
     // a task's agent or reviewer saved: the tasks already waiting may take it too, asked first (none asked when none would change)
     if (r?.ok && !r.waiting) void askWaiting(key, page.targets?.[key] ?? page.level)
+    return r?.ok !== false
   }
   const close = () => setUI({ settings: null })
   const scroller = useRef<HTMLElement>(null)

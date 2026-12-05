@@ -112,6 +112,11 @@ describe('keeping a text', () => {
     const text = 'pi.spark/inkling-2-mini-tf-v3=/home/you/a=b.md, claude=none'
     expect(rules(formatByModel(rules(text)))).toEqual(rules(text))
   })
+
+  test('context files round-trip: format then parse gives the same entries', () => {
+    const text = 'PI.spark/Inkling-2=project, claude=worktree, opencode.opencode-go=all'
+    expect(levels(formatByModel(levels(text)))).toEqual(levels(text))
+  })
 })
 
 describe('the entry a model key picks', () => {

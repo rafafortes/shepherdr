@@ -4,11 +4,12 @@
 // lower level follows (the Summary's warnings with the `kept:` id), naming the chain and the slot. The text is written with the
 // same parser the server reads it with (shared/kept-models.ts).
 import { patternWords } from '@shared/harness.ts'
-import { buildKeptPicker, formatMinPriority, type KeptEntry, MIN_PRIORITY_KEY, parseMinPriority } from '@shared/kept-models.ts'
+import { formatMinPriority, type KeptEntry, MIN_PRIORITY_KEY, parseMinPriority } from '@shared/kept-models.ts'
 import type { MatrixRow, ModelsMatrix, SummaryWarning } from '@shared/types.ts'
 import clsx from 'clsx'
 import { useState } from 'react'
 import { act } from './kernel.ts'
+import { ModelPatternPicker } from './ModelPatternPicker.tsx'
 import { Refused } from './settings-parts.tsx'
 import { Small } from './ui.tsx'
 
@@ -28,17 +29,11 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
   const text = row?.values[MIN_PRIORITY_KEY]?.value ?? 'off'
   const parsed = parseMinPriority(text)
   const entries: KeptEntry[] = parsed.ok ? parsed.entries : []
-  const [cli, setCli] = useState('')
-  const [provider, setProvider] = useState('')
-  const [model, setModel] = useState('')
   const [level, setLevel] = useState<'high' | 'critical'>('high')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const words = (p: string) => m.keepable?.find((k) => k.pattern === p)?.words ?? patternWords(p)
-  const picker = buildKeptPicker(m.keepable ?? [])
   const kept = new Set(entries.map((e) => e.pattern))
-  const cliOpt = picker.find((c) => c.id === cli)
-  const provOpt = cliOpt?.providers?.find((p) => p.pattern === provider)
 
   /** writes the row's text: the entries given, kept as the parser reads them ("off" when none) */
   const write = async (next: KeptEntry[]) => {
@@ -50,10 +45,8 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
     if (r?.ok) {
       const fresh = (await act({ type: 'models-matrix', priority: true }).catch(() => undefined)) as ModelsMatrix | undefined
       if (fresh) setM(fresh)
-      setModel('')
     } else {
       setError(r?.error ?? "That didn't go through.")
-      setModel('')
     }
     setBusy(false)
   }
@@ -65,19 +58,10 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
     void write([...entries, { pattern, level }])
   }
 
-  const pickModel = (p: string) => {
-    setModel(p)
-    if (p) add(p)
-  }
-
   const setLevelOf = (p: string, lv: 'high' | 'critical') => void write(entries.map((e) => (e.pattern === p ? { ...e, level: lv } : e)))
   const remove = (p: string) => void write(entries.filter((e) => e.pattern !== p))
   const shown = warnings.filter((w) => w.id.startsWith('kept:'))
   const field = 'min-w-0 rounded-row bg-bg px-2.5 py-1.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
-  // the final choice for a single-account CLI: a model, or the whole CLI
-  const singleModels = cliOpt?.models ?? []
-  // the final choice for a multi-provider CLI: a model of the chosen provider, or the whole provider
-  const providerModels = provOpt?.models ?? []
 
   return (
     <section aria-label="Models kept for a priority" data-kept-models className="flex flex-col gap-3 rounded-box bg-bg p-4 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble">
@@ -141,71 +125,17 @@ export function KeptModels({ m, setM, phone, warnings }: { m: ModelsMatrix; setM
           <option value="high">High and above</option>
           <option value="critical">Critical only</option>
         </select>
-        <select
-          aria-label="CLI to keep"
-          value={cli}
-          disabled={busy}
-          onChange={(e) => {
-            setCli(e.target.value)
-            setProvider('')
-            setModel('')
+        <ModelPatternPicker
+          keepable={m.keepable ?? []}
+          kept={kept}
+          busy={busy}
+          phone={phone}
+          labels={{ cli: 'CLI to keep', provider: 'Provider to keep', model: 'Model to keep' }}
+          onPick={(p) => {
             setError('')
+            add(p)
           }}
-          className={clsx(field, phone ? 'w-full' : 'min-w-[10rem]')}
-        >
-          <option value="">Pick a CLI…</option>
-          {picker.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.label}
-            </option>
-          ))}
-        </select>
-        {cliOpt?.providers ? (
-          <select
-            aria-label="Provider to keep"
-            value={provider}
-            disabled={busy}
-            onChange={(e) => {
-              setProvider(e.target.value)
-              setModel('')
-              setError('')
-            }}
-            className={clsx(field, phone ? 'w-full' : 'min-w-[10rem]')}
-          >
-            <option value="">Pick a provider…</option>
-            {cliOpt.providers.map((p) => (
-              <option key={p.pattern} value={p.pattern}>
-                {p.label}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        {cliOpt && !cliOpt.providers ? (
-          <select aria-label="Model to keep" value={model} disabled={busy} onChange={(e) => pickModel(e.target.value)} className={clsx(field, phone ? 'w-full' : 'min-w-[12rem] flex-1')}>
-            <option value="">Pick a model…</option>
-            {cliOpt.whole && !kept.has(cliOpt.whole) ? <option value={cliOpt.whole}>Whole CLI</option> : null}
-            {singleModels
-              .filter((o) => !kept.has(o.pattern))
-              .map((o) => (
-                <option key={o.pattern} value={o.pattern}>
-                  {o.label}
-                </option>
-              ))}
-          </select>
-        ) : null}
-        {provOpt ? (
-          <select aria-label="Model to keep" value={model} disabled={busy} onChange={(e) => pickModel(e.target.value)} className={clsx(field, phone ? 'w-full' : 'min-w-[12rem] flex-1')}>
-            <option value="">Pick a model…</option>
-            {!kept.has(provOpt.pattern) ? <option value={provOpt.pattern}>Whole provider</option> : null}
-            {providerModels
-              .filter((o) => !kept.has(o.pattern))
-              .map((o) => (
-                <option key={o.pattern} value={o.pattern}>
-                  {o.label}
-                </option>
-              ))}
-          </select>
-        ) : null}
+        />
       </div>
       {error ? <Refused text={error} /> : null}
       {shown.map((w) => (
