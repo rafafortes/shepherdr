@@ -1,0 +1,412 @@
+// The model policy (server/live/model-policy.ts): each rule of the planner on a chain of its own, with the exact id, title, why
+// and chain it proposes; the cases that must propose nothing; the order of the kinds; that each proposal starts from the chain
+// as given; one realistic chain holding every kind; and one case per CLI kind. Every chain is built from the same small
+// builders on a fixed clock.
+import { describe, expect, test } from 'bun:test'
+import type { ModelEvidence } from '../server/live/model-evidence.ts'
+import { type ChainEntry, type ChainSlot, type PolicyModel, type PolicyRules, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
+
+const DAY = 86_400_000
+const NOW = Date.parse('2026-12-05T12:00:00Z')
+
+// model keys: the CLI's kind is the key's first word (before a dot or a slash), the model is the rest
+const TOP = 'claude/claude-opus-5-5'
+const LOCAL = 'pi.spark/qwen-a'
+const MID = 'opencode.opencode-go/deepseek'
+const MID2 = 'opencode.opencode-go/kimi'
+const UNTIERED = 'codex/gpt-6-sol'
+const AGY = 'agy/gemini-4-neon'
+const FREE = 'opencode.opencode/hy4-flash-free'
+const FREE2 = 'opencode.opencode/two-free'
+const GEM = 'opencode.opencode/gem-free'
+const FLINT = 'pi.commandcode/flint'
+
+/** a model as the planner reads it: listed, allowed, with no cap, not blocked, unless over says otherwise */
+function model(key: string, over: Partial<PolicyModel> = {}): PolicyModel {
+  const cut = key.search(/[./]/)
+  const kind = key.slice(0, cut)
+  const name = key.slice(cut + 1)
+  return { key, cli: kind, model: name, kind, label: name.split('/').pop() ?? name, listed: true, allowed: true, cap: null, blocked: false, ...over }
+}
+
+/** a model's evidence: nothing run, unless over says otherwise */
+function ev(over: Partial<ModelEvidence> = {}): ModelEvidence {
+  return { key: 'x', model: 'x', ran: 0, owned: 0, merged: 0, left: 0, rounds: null, mergeRate: null, mergeLow: null, leftRate: null, leftHigh: null, lastAt: null, ...over }
+}
+
+/** a chain position running the model of the key, or an off position for null */
+function slot(key: string | null): ChainSlot {
+  if (key === null) return { entry: { cli: 'off', model: 'default', effort: 'default' }, on: false }
+  const m = model(key)
+  return { entry: { cli: m.cli, model: m.model, effort: 'default' }, on: true, key }
+}
+
+/** the entry a position of the key holds: the words its model is named by, with the default effort */
+const entryOf = (key: string | null): ChainEntry => slot(key).entry
+
+const plan = (chain: ChainSlot[], models: PolicyModel[], rules: PolicyRules = POLICY_RULES) => planModels({ now: NOW, chain, models, rules })
+
+describe('planModels: nothing to propose', () => {
+  test('no model, an empty chain or a chain with no on position is an empty plan', () => {
+    expect(plan([slot(LOCAL)], [])).toEqual({ proposals: [], notes: [] })
+    expect(plan([], [model(LOCAL)])).toEqual({ proposals: [], notes: [] })
+    expect(plan([slot(null), slot(null)], [model(LOCAL)])).toEqual({ proposals: [], notes: [] })
+  })
+
+  test('an on position whose model is unknown, or that has no key, is left alone', () => {
+    const keyless: ChainSlot = { entry: entryOf(MID), on: true }
+    expect(plan([slot('pi.spark/ghost'), keyless, slot(MID)], [model(MID, { tier: 'mid' })])).toEqual({ proposals: [], notes: [] })
+  })
+
+  test('a model the chain runs and nothing says of is kept as it is', () => {
+    expect(plan([slot(FREE), slot(MID), slot(null)], [model(FREE, { tier: 'free' }), model(MID, { tier: 'mid' })])).toEqual({ proposals: [], notes: [] })
+  })
+})
+
+describe('retire: a model that left its CLI list is taken out', () => {
+  test('it is removed, the later positions move up, and the why says how long ago it left', () => {
+    const p = plan([slot(LOCAL), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW - 3 * DAY }), model(MID, { tier: 'mid' })])
+    expect(p).toEqual({
+      proposals: [
+        {
+          id: `retire:${LOCAL}`,
+          kind: 'retire',
+          key: LOCAL,
+          title: "Take qwen-a out of the tasks' chain",
+          why: ["It left its CLI's list 3 days ago."],
+          chain: [entryOf(MID), entryOf(null)],
+        },
+      ],
+      notes: [],
+    })
+  })
+
+  test('the words for when it left: today, 1 day ago, and no why when the day is unknown', () => {
+    const why = (gone?: number) => plan([slot(LOCAL), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone }), model(MID, { tier: 'mid' })]).proposals[0]?.why
+    expect(why(NOW - 1000)).toEqual(["It left its CLI's list today."])
+    expect(why(NOW - DAY)).toEqual(["It left its CLI's list 1 day ago."])
+    expect(why(undefined)).toEqual(["It is not in its CLI's list."])
+  })
+
+  test('an off position in the middle is closed up: the chain keeps its length and ends with off', () => {
+    const p = plan([slot(LOCAL), slot(null), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW - 3 * DAY }), model(MID, { tier: 'mid' })])
+    expect(p.proposals.map((x) => x.id)).toEqual([`retire:${LOCAL}`])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(MID), entryOf(null), entryOf(null)])
+  })
+
+  test('the only position it runs is kept', () => {
+    expect(plan([slot(LOCAL), slot(null)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW })])).toEqual({ proposals: [], notes: [] })
+  })
+})
+
+describe('reserve: a top-tier model is kept for review and coordination', () => {
+  test('it is taken out of the tasks chain, with the reason of the rule', () => {
+    const p = plan([slot(TOP), slot(MID)], [model(TOP, { tier: 'top' }), model(MID, { tier: 'mid' })])
+    expect(p).toEqual({
+      proposals: [
+        {
+          id: `reserve:${TOP}`,
+          kind: 'reserve',
+          key: TOP,
+          title: 'Keep claude-opus-5-5 for review and coordination',
+          why: ["It is a top-tier model, and the tasks' chain spends it on work a cheaper model does."],
+          chain: [entryOf(MID), entryOf(null)],
+        },
+      ],
+      notes: [],
+    })
+  })
+
+  test('the only position it runs is kept, and a model that is also out of its list is only retired', () => {
+    expect(plan([slot(TOP), slot(null)], [model(TOP, { tier: 'top' })]).proposals).toEqual([])
+    const p = plan([slot(TOP), slot(MID)], [model(TOP, { tier: 'top', listed: false, gone: NOW - DAY }), model(MID, { tier: 'mid' })])
+    expect(p.proposals.map((x) => x.kind)).toEqual(['retire'])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(MID), entryOf(null)])
+  })
+})
+
+describe('demote: a model taken off for a fault of its own moves to the end', () => {
+  test('it moves to the last on position, and the why gives the share and its lower bound', () => {
+    const p = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', evidence: ev({ ran: 10, left: 4 }) }), model(MID2, { tier: 'mid' })])
+    expect(p).toEqual({
+      proposals: [
+        {
+          id: `demote:${MID}`,
+          kind: 'demote',
+          key: MID,
+          title: "Move deepseek to the end of the tasks' chain",
+          why: ['It was taken off 4 of 10 tasks for a fault of its own (40 %; at least 17 % at 95 % confidence).'],
+          chain: [entryOf(MID2), entryOf(MID)],
+        },
+      ],
+      notes: [],
+    })
+  })
+
+  test('not on too few tasks, nor on a share whose lower bound is not high enough', () => {
+    const few = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', evidence: ev({ ran: 7, left: 4 }) }), model(MID2, { tier: 'mid' })])
+    const low = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', evidence: ev({ ran: 10, left: 1 }) }), model(MID2, { tier: 'mid' })])
+    expect(few.proposals).toEqual([])
+    expect(low.proposals).toEqual([])
+  })
+
+  test('the rules say how many tasks a model needs', () => {
+    const p = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', evidence: ev({ ran: 7, left: 4 }) }), model(MID2, { tier: 'mid' })], { ...POLICY_RULES, minRan: 5 })
+    expect(p.proposals.map((x) => x.kind)).toEqual(['demote'])
+  })
+
+  test('the last on position is never demoted, nor is a model that is retired or reserved', () => {
+    const bad = ev({ ran: 10, left: 4 })
+    expect(plan([slot(MID2), slot(MID)], [model(MID, { tier: 'mid', evidence: bad }), model(MID2, { tier: 'mid' })]).proposals).toEqual([])
+    const retired = plan([slot(LOCAL), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW, evidence: bad }), model(MID, { tier: 'mid' })])
+    expect(retired.proposals.map((x) => x.kind)).toEqual(['retire'])
+    const reserved = plan([slot(TOP), slot(MID)], [model(TOP, { tier: 'top', evidence: bad }), model(MID, { tier: 'mid' })])
+    expect(reserved.proposals.map((x) => x.kind)).toEqual(['reserve'])
+  })
+})
+
+describe('admit: a free model the CLI lists is offered', () => {
+  test('it goes after the last free position, with its why and a trial cap when it has none', () => {
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', context: 200_000, firstSeen: NOW - 2 * DAY })])
+    expect(p).toEqual({
+      proposals: [
+        {
+          id: `admit:${FREE}`,
+          kind: 'admit',
+          key: FREE,
+          title: 'Try hy4-flash-free, a free model',
+          why: ['It is free by its price.', 'Its context is 200k.', 'It was first seen 2 days ago.', 'It never ran here, so it starts with at most 1 at once.'],
+          chain: [entryOf(MID), entryOf(FREE)],
+          caps: [{ key: FREE, cap: 1 }],
+        },
+      ],
+      notes: [],
+    })
+  })
+
+  test('the trial cap comes from the rules', () => {
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost' })], { ...POLICY_RULES, trialCap: 3 })
+    expect(p.proposals[0]?.why).toContain('It never ran here, so it starts with at most 3 at once.')
+    expect(p.proposals[0]?.caps).toEqual([{ key: FREE, cap: 3 }])
+  })
+
+  test('a free model that ran here says so and the share it merged; a cap it has and an allowance it lacks are written', () => {
+    const models = [model(MID, { tier: 'mid' }), model(FLINT, { tier: 'free', free: 'name', context: 1_000_000, cap: 5, allowed: false, evidenceModel: ev({ ran: 9, owned: 8, merged: 6 }) })]
+    const admit = plan([slot(MID), slot(null)], models).proposals[0]
+    expect(admit?.why).toEqual(['It is free by its name.', 'Its context is 1M.', 'The same model ran 9 tasks here and merged 75 % of the 8 it did most of.'])
+    expect(admit?.caps).toBeUndefined()
+    expect(admit?.allow).toEqual([{ kind: 'pi', model: 'commandcode/flint' }])
+    expect(admit?.chain).toEqual([entryOf(MID), entryOf(FLINT)])
+  })
+
+  test('a model the settings name free, with nothing else known, says only that it never ran here', () => {
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })])
+    expect(p.proposals[0]?.why).toEqual(['It never ran here, so it starts with at most 1 at once.'])
+  })
+
+  test('a context that is no round thousand is written in thousands, with one decimal', () => {
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', context: 4096, firstSeen: NOW })])
+    expect(p.proposals[0]?.why).toEqual(['It is free by its price.', 'Its context is 4.1k.', 'It was first seen today.', 'It never ran here, so it starts with at most 1 at once.'])
+  })
+
+  test('a context of 262144 tokens is 262.1k, never a raw count', () => {
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost', context: 262_144 })])
+    expect(p.proposals[0]?.why).toContain('Its context is 262.1k.')
+  })
+
+  test('a single model that is not offered yet is named in the singular', () => {
+    const models = [model(FREE, { tier: 'free', free: 'cost', firstSeen: NOW - DAY }), model(FREE2, { tier: 'free', free: 'cost', firstSeen: NOW - 5 * DAY })]
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), ...models], { ...POLICY_RULES, maxAdmit: 1 })
+    expect(p.proposals.map((x) => x.key)).toEqual([FREE])
+    expect(p.notes).toEqual([`1 more free model is not offered yet: ${FREE2}.`])
+  })
+
+  test('the newest first sighting comes first, an unknown one last and then by key; a note counts the rest', () => {
+    const models = [
+      model(MID, { tier: 'mid' }),
+      model('opencode.opencode/one-free', { tier: 'free', free: 'cost', firstSeen: NOW - DAY }),
+      model(FREE2, { tier: 'free', free: 'cost', firstSeen: NOW - 5 * DAY }),
+      model('opencode.opencode/three-free', { tier: 'free', free: 'cost' }),
+      model('opencode.opencode/four-free', { tier: 'free', free: 'cost' }),
+    ]
+    const p = plan([slot(MID), slot(null)], models, { ...POLICY_RULES, maxAdmit: 2 })
+    expect(p.proposals.map((x) => x.key)).toEqual(['opencode.opencode/one-free', FREE2])
+    expect(p.notes).toEqual(['2 more free models are not offered yet: opencode.opencode/four-free, opencode.opencode/three-free.'])
+  })
+
+  test('a note names five keys at most', () => {
+    const frees = ['a', 'b', 'c', 'd', 'e', 'f'].map((x) => model(`opencode.opencode/${x}-free`, { tier: 'free', free: 'cost' }))
+    const p = plan([slot(MID), slot(null)], [model(MID, { tier: 'mid' }), ...frees], { ...POLICY_RULES, maxAdmit: 0 })
+    expect(p.proposals).toEqual([])
+    expect(p.notes).toEqual([
+      '6 more free models are not offered yet: opencode.opencode/a-free, opencode.opencode/b-free, opencode.opencode/c-free, opencode.opencode/d-free, opencode.opencode/e-free.',
+    ])
+  })
+
+  test('a full chain offers nothing and says how many free models wait, in the singular for one', () => {
+    const p = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid' }), model(MID2, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost' })])
+    expect(p).toEqual({ proposals: [], notes: ["1 free model is not in the tasks' chain, which is full: opencode.opencode/hy4-flash-free."] })
+    const two = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid' }), model(MID2, { tier: 'mid' }), model(FREE, { tier: 'free', free: 'cost' }), model(GEM, { tier: 'free', free: 'name' })])
+    expect(two.notes).toEqual([`2 free models are not in the tasks' chain, which is full: ${GEM}, ${FREE}.`])
+  })
+
+  test('only a listed, unblocked, free model of a CLI the rules admit, not in the chain already, is offered', () => {
+    const models = [
+      model(FREE, { tier: 'free', free: 'cost' }),
+      model('opencode.opencode/unlisted-free', { tier: 'free', free: 'cost', listed: false }),
+      model('opencode.opencode/blocked-free', { tier: 'free', free: 'cost', blocked: true }),
+      model('opencode.opencode/priced', { tier: 'mid' }),
+      model('pi.spark/local-free', { tier: 'free', free: 'name' }),
+    ]
+    expect(plan([slot(FREE), slot(null)], models)).toEqual({ proposals: [], notes: [] })
+  })
+
+  test('a free model goes after the last free position, not before the primary', () => {
+    const models = [model(FREE, { tier: 'free', free: 'cost' }), model(MID, { tier: 'mid' }), model(FREE2, { tier: 'free', free: 'cost' }), model(GEM, { tier: 'free', free: 'name' })]
+    const admit = plan([slot(FREE), slot(MID), slot(FREE2), slot(null)], models).proposals.find((x) => x.kind === 'admit')
+    expect(admit?.chain).toEqual([entryOf(FREE), entryOf(MID), entryOf(FREE2), entryOf(GEM)])
+  })
+
+  test('with no free position it goes at position 1, so an untried model is never the primary', () => {
+    const models = [model(MID, { tier: 'mid' }), model(GEM, { tier: 'free', free: 'name' })]
+    const after = plan([slot(MID), slot(null)], models).proposals[0]
+    expect(after?.chain).toEqual([entryOf(MID), entryOf(GEM)])
+    const behindOff = plan([slot(null), slot(MID), slot(null)], models).proposals[0]
+    expect(behindOff?.chain).toEqual([entryOf(null), entryOf(MID), entryOf(GEM)])
+  })
+})
+
+describe('reorder: the tiers in the order of the rules', () => {
+  test('the positions that hold a tier are filled in its sequence, and the move is named', () => {
+    const models = [model(MID, { tier: 'mid' }), model(LOCAL, { tier: 'local' }), model(FREE, { tier: 'free' })]
+    const p = plan([slot(MID), slot(LOCAL), slot(FREE), slot(null)], models)
+    expect(p).toEqual({
+      proposals: [
+        {
+          id: `reorder:${FREE}>${LOCAL}>${MID}`,
+          kind: 'reorder',
+          title: "Put the tasks' chain in tier order",
+          why: ['The order is free, local, mid.', 'hy4-flash-free (free) moves ahead of qwen-a (local).'],
+          chain: [entryOf(FREE), entryOf(LOCAL), entryOf(MID), entryOf(null)],
+        },
+      ],
+      notes: [],
+    })
+  })
+
+  test('a position with no tier keeps its place, and the tiered ones around it are sorted', () => {
+    const models = [model(UNTIERED), model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })]
+    const p = plan([slot(UNTIERED), slot(MID), slot(FREE), slot(null)], models)
+    expect(p.proposals.map((x) => x.kind)).toEqual(['reorder'])
+    expect(p.proposals[0]?.id).toBe(`reorder:${UNTIERED}>${FREE}>${MID}`)
+    expect(p.proposals[0]?.why).toEqual(['The order is free, local, mid.', 'hy4-flash-free (free) moves ahead of deepseek (mid).'])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(UNTIERED), entryOf(FREE), entryOf(MID), entryOf(null)])
+  })
+
+  test('nothing to move, no reorder', () => {
+    expect(plan([slot(FREE), slot(MID), slot(null)], [model(FREE, { tier: 'free' }), model(MID, { tier: 'mid' })]).proposals).toEqual([])
+    expect(plan([slot(UNTIERED), slot(MID)], [model(UNTIERED), model(MID, { tier: 'mid' })]).proposals).toEqual([])
+  })
+
+  test('at most five moves are named', () => {
+    const mids = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6'].map((x) => `opencode.opencode-go/${x}`)
+    const frees = ['f1', 'f2', 'f3', 'f4', 'f5', 'f6'].map((x) => `opencode.opencode/${x}-free`)
+    const models = [...mids.map((k) => model(k, { tier: 'mid' })), ...frees.map((k) => model(k, { tier: 'free' }))]
+    const reorder = plan(
+      [...mids, ...frees].map((k) => slot(k)),
+      models,
+    ).proposals.find((x) => x.kind === 'reorder')
+    expect(reorder?.why).toHaveLength(6)
+    expect(reorder?.why[1]).toBe('f1-free (free) moves ahead of m6 (mid).')
+    expect(reorder?.chain).toEqual([...frees, ...mids].map((k) => entryOf(k)))
+  })
+})
+
+describe('the plan as a whole', () => {
+  // a seven-position chain: a free model, a mid one that is out of its list, a local one that is worth moving to the end, an
+  // untiered one, a top one and a mid one; the last is off. Every kind comes out of it, in the order of the kinds.
+  const chain = [slot(FREE), slot(MID), slot(LOCAL), slot(UNTIERED), slot(TOP), slot(FLINT), slot(null)]
+  const models = [
+    model(FREE, { tier: 'free', free: 'cost' }),
+    model(MID, { tier: 'mid', listed: false, gone: NOW - 3 * DAY }),
+    model(LOCAL, { tier: 'local', evidence: ev({ ran: 10, left: 4 }) }),
+    model(UNTIERED),
+    model(TOP, { tier: 'top' }),
+    model(FLINT, { tier: 'mid' }),
+    model(GEM, { tier: 'free', free: 'name', context: 128_000, firstSeen: NOW - DAY, evidenceModel: ev({ ran: 4, owned: 3, merged: 2 }) }),
+  ]
+  const p = plan(chain, models)
+
+  test('proposes retire, reserve, demote, admit and reorder, in that order of kinds', () => {
+    expect(p.proposals.map((x) => x.id)).toEqual([`retire:${MID}`, `reserve:${TOP}`, `demote:${LOCAL}`, `admit:${GEM}`, `reorder:${FREE}>${LOCAL}>${MID}>${UNTIERED}>${TOP}>${FLINT}`])
+    expect(p.notes).toEqual([])
+  })
+
+  test('every proposal keeps the length of the chain, and its chain is computed from the chain as given', () => {
+    expect(p.proposals.map((x) => x.chain)).toEqual([
+      [entryOf(FREE), entryOf(LOCAL), entryOf(UNTIERED), entryOf(TOP), entryOf(FLINT), entryOf(null), entryOf(null)],
+      [entryOf(FREE), entryOf(MID), entryOf(LOCAL), entryOf(UNTIERED), entryOf(FLINT), entryOf(null), entryOf(null)],
+      [entryOf(FREE), entryOf(MID), entryOf(UNTIERED), entryOf(TOP), entryOf(FLINT), entryOf(LOCAL), entryOf(null)],
+      [entryOf(FREE), entryOf(GEM), entryOf(MID), entryOf(LOCAL), entryOf(UNTIERED), entryOf(TOP), entryOf(FLINT)],
+      [entryOf(FREE), entryOf(LOCAL), entryOf(MID), entryOf(UNTIERED), entryOf(TOP), entryOf(FLINT), entryOf(null)],
+    ])
+  })
+
+  test('the reasons and titles of each proposal', () => {
+    expect(p.proposals.map((x) => x.title)).toEqual([
+      "Take deepseek out of the tasks' chain",
+      'Keep claude-opus-5-5 for review and coordination',
+      "Move qwen-a to the end of the tasks' chain",
+      'Try gem-free, a free model',
+      "Put the tasks' chain in tier order",
+    ])
+    expect(p.proposals.map((x) => x.why)).toEqual([
+      ["It left its CLI's list 3 days ago."],
+      ["It is a top-tier model, and the tasks' chain spends it on work a cheaper model does."],
+      ['It was taken off 4 of 10 tasks for a fault of its own (40 %; at least 17 % at 95 % confidence).'],
+      ['It is free by its name.', 'Its context is 128k.', 'It was first seen 1 day ago.', 'The same model ran 4 tasks here and merged 67 % of the 3 it did most of.'],
+      ['The order is free, local, mid.', 'qwen-a (local) moves ahead of deepseek (mid).'],
+    ])
+    expect(p.proposals[3]?.caps).toEqual([{ key: GEM, cap: 1 }])
+  })
+
+  test('a retire and an admit in one plan each start from the chain as given', () => {
+    const two = plan([slot(UNTIERED), slot(MID), slot(null)], [model(UNTIERED, { listed: false, gone: NOW - 3 * DAY }), model(MID, { tier: 'mid' }), model(GEM, { tier: 'free', free: 'name' })])
+    expect(two.proposals.map((x) => x.kind)).toEqual(['retire', 'admit'])
+    expect(two.proposals[0]?.chain).toEqual([entryOf(MID), entryOf(null), entryOf(null)])
+    expect(two.proposals[1]?.chain).toEqual([entryOf(UNTIERED), entryOf(GEM), entryOf(MID)])
+  })
+})
+
+describe('each CLI kind is handled by its tier and its list', () => {
+  test('claude: a top model is kept for review', () => {
+    const p = plan([slot(TOP), slot(LOCAL), slot(null)], [model(TOP, { tier: 'top' }), model(LOCAL, { tier: 'local' })])
+    expect(p.proposals.map((x) => x.kind)).toEqual(['reserve'])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(LOCAL), entryOf(null), entryOf(null)])
+  })
+
+  test('codex: an untiered model keeps its position while the tiers around it are sorted', () => {
+    const p = plan([slot(UNTIERED), slot(MID), slot(FREE), slot(null)], [model(UNTIERED), model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })])
+    expect(p.proposals.map((x) => x.kind)).toEqual(['reorder'])
+    expect(p.proposals[0]?.chain[0]).toEqual(entryOf(UNTIERED))
+  })
+
+  test('agy: an untiered model that left its list is retired, and no tier moves it', () => {
+    const p = plan([slot(AGY), slot(LOCAL)], [model(AGY, { listed: false }), model(LOCAL, { tier: 'local' })])
+    expect(p.proposals).toEqual([
+      { id: `retire:${AGY}`, kind: 'retire', key: AGY, title: "Take gemini-4-neon out of the tasks' chain", why: ["It is not in its CLI's list."], chain: [entryOf(LOCAL), entryOf(null)] },
+    ])
+  })
+
+  test('pi: a local model is moved ahead of a mid one', () => {
+    const p = plan([slot(MID), slot(LOCAL), slot(null)], [model(MID, { tier: 'mid' }), model(LOCAL, { tier: 'local' })])
+    expect(p.proposals.map((x) => x.kind)).toEqual(['reorder'])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(LOCAL), entryOf(MID), entryOf(null)])
+  })
+
+  test('opencode: a free model is the place a new free model goes after', () => {
+    const p = plan([slot(FREE), slot(MID), slot(null)], [model(FREE, { tier: 'free' }), model(MID, { tier: 'mid' }), model(GEM, { tier: 'free', free: 'name' })])
+    expect(p.proposals.map((x) => x.kind)).toEqual(['admit'])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(FREE), entryOf(GEM), entryOf(MID)])
+  })
+})

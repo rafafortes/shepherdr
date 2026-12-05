@@ -63,7 +63,7 @@ export function parseTiers(text: string): { ok: true; entries: TierEntry[] } | {
 export const formatTiers = (entries: TierEntry[]): string => (entries.length ? entries.map((e) => `${e.pattern}=${e.tier}`).join(', ') : 'off')
 
 /** whether a pattern matches a whole model key, in any case: each * is any run of characters, the other characters are themselves */
-const matches = (pattern: string, key: string): boolean =>
+export const matchesKey = (pattern: string, key: string): boolean =>
   new RegExp(
     `^${pattern
       .split('*')
@@ -76,7 +76,7 @@ const matches = (pattern: string, key: string): boolean =>
  *  (the first one written), then local (this machine's own model server), then free (by its price or its name), then a known
  *  price (mid up to MID_MAX_OUTPUT of output, top above it). A model none of them gives has no tier, and is never ranked by one */
 export function tierOf(key: string, facts: { free?: 'cost' | 'name'; cost?: { input: number; output: number }; local?: boolean }, entries: TierEntry[]): Tier | undefined {
-  const entry = entries.find((e) => matches(e.pattern, key))
+  const entry = entries.find((e) => matchesKey(e.pattern, key))
   if (entry) return entry.tier
   if (facts.local) return 'local'
   if (facts.free) return 'free'

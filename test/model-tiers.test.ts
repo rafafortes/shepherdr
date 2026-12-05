@@ -3,7 +3,7 @@
 // setting's own levels, stored text and reading.
 import { describe, expect, test } from 'bun:test'
 import { Settings } from '../server/live/settings.ts'
-import { formatTiers, MID_MAX_OUTPUT, parseTiers, TIERS, TIERS_DEFAULT, TIERS_HINT, TIERS_KEY, type TierEntry, tierOf } from '../shared/model-tiers.ts'
+import { formatTiers, matchesKey, MID_MAX_OUTPUT, parseTiers, TIERS, TIERS_DEFAULT, TIERS_HINT, TIERS_KEY, type TierEntry, tierOf } from '../shared/model-tiers.ts'
 
 /** the entries of a text that must read */
 const parsed = (text: string): TierEntry[] => {
@@ -119,6 +119,11 @@ describe('tierOf: a pattern matches the whole model key, in any case', () => {
 
   test('the case of the key does not matter', () => {
     expect(tierOf('Claude/Claude-Haiku-5-5', {}, parsed('claude/claude-haiku-5-5=mid'))).toBe('mid')
+  })
+
+  test('matchesKey is the matcher tierOf uses, exported for the model policy', () => {
+    expect(matchesKey('claude*/*haiku*', 'Claude-CEO/Claude-Haiku-5-5')).toBe(true)
+    expect(matchesKey('pi.spark/qwen3.8', 'pi.spark/qwen3x8')).toBe(false)
   })
 })
 

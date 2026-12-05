@@ -127,7 +127,7 @@ export interface CatalogOpts {
 }
 
 /** a context window in tokens, as the table shows it: 1M, 200k, 4096 */
-const contextWords = (n?: number) => (n === undefined ? '-' : n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
+export const contextWords = (n?: number) => (n === undefined ? '-' : n >= 1_000_000 ? `${Math.round(n / 100_000) / 10}M` : n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n))
 /** a model's price per million tokens, input and output, or a dash when its list names none */
 const priceWords = (cost?: { input: number; output: number }) => (cost ? `$${cost.input}/$${cost.output} per M` : '-')
 /** why a model is free, in the table's words */
