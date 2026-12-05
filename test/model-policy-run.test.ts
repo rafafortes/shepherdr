@@ -229,6 +229,20 @@ describe('suggest: the chain as this machine reads it', () => {
   })
 })
 
+describe('the label of a chain position with no catalog row', () => {
+  /** the groups the view offers for a chain whose primary runs `model` of Codex, beside the one free model the catalog holds */
+  const groupsFor = (model: string) => policyOf(suggesting({ 'task.agent': 'Codex', 'task.model': model, 'task.fallback': 'off' }), withFree()).view(NOW).groups
+
+  test("a CLI's own default is named for its CLI, in any case, and a named model keeps its words, in a group's removes and notes", () => {
+    for (const model of ['default', 'Default']) {
+      const groups = groupsFor(model)
+      expect(groups.find((g) => g.group === 'only-free')?.removes).toEqual(["Codex's default model"])
+      expect(groups.find((g) => g.group === 'balanced')?.notes).toContain("Left out, with no tier: Codex's default model. Give them a tier in models.tiers to place them.")
+    }
+    expect(groupsFor('gpt-6-sol').find((g) => g.group === 'only-free')?.removes).toEqual(['gpt-6-sol'])
+  })
+})
+
 describe('the free models the policy admits', () => {
   test('a free model the CLI lists is tried after the last free position: its chain, its cap, and why', () => {
     const v = policyOf(suggesting(), withFree()).view(NOW)

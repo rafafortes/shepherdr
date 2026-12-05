@@ -164,6 +164,9 @@ function slotsOf(chain: ChainEntry[]): ChainSlot[] {
 /** the word a chain entry names a kind by: the settings keep a CLI by its name (Claude Code, pi), not by its kind */
 const cliWordOf = (kind: string): string => CLI_NAME[kind] ?? kind
 
+/** a chain position's model in words: a CLI's own default is named for its CLI, since `default` alone does not say whose it is */
+const modelWordsOf = (cli: string, kind: string, model: string): string => (model.trim().toLowerCase() === 'default' ? `${CLI_NAME[kind] ?? cli}'s default model` : model)
+
 /** a key's evidence, and its model's under every key (the same model served by another provider, or as a free offer) */
 const evidenceOf = (key: string, ev: Evidence) => ({ evidence: ev.byKey.get(key), evidenceModel: ev.byModel.get(canonicalModel(key)) })
 
@@ -205,12 +208,13 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
     if (!slot.on || slot.key === undefined || kept.has(slot.key)) continue
     const key = slot.key
     kept.add(key)
+    const kind = kindOf(slot.entry.cli) ?? slot.entry.cli
     extra.push({
       key,
       cli: slot.entry.cli,
       model: slot.entry.model,
-      kind: kindOf(slot.entry.cli) ?? slot.entry.cli,
-      label: slot.entry.model,
+      kind,
+      label: modelWordsOf(slot.entry.cli, kind, slot.entry.model),
       tier: tierOf(key, { local: isLocal(providerOfKey(key)) }, tiers),
       listed: true,
       allowed: true,
