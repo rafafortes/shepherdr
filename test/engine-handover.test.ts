@@ -171,6 +171,33 @@ for (const { cli, model, backup, sample, reason } of CLIS)
     })
   })
 
+/** each CLI's allowance ending: its provider ran out, which no wait clears, so one cut goes to the backup at once */
+const ALLOWANCES = [
+  { cli: 'claude', model: 'claude-sonnet-5-5', backup: 'codex', sample: 'claude-usage-limit-made' },
+  { cli: 'codex', model: 'gpt-5.5', backup: 'claude', sample: 'codex-usage-limit-made' },
+  { cli: 'pi', model: SPARK, backup: 'codex', sample: 'pi-usage-limit-made' },
+  { cli: 'opencode', model: 'opencode-go/beam-contributor', backup: 'codex', sample: 'opencode-free-limit-made' },
+  { cli: 'agy', model: 'claude-sonnet-5-5', backup: 'pi', sample: 'agy-third-party-quota-made' },
+]
+
+describe('a task whose agent provider ran out of allowance', () => {
+  for (const { cli, model, backup, sample } of ALLOWANCES)
+    test(`${cli}: its allowance cut goes to its backup at once, with no hold on the model it left`, async () => {
+      const w = fresh()
+      const { t, key } = await running(w, `eh-allow-${cli}`, 'Allow', cli, model, { 'task.fallback': backup })
+      w.agentIs(key, 'idle')
+      const { retries, holds } = wire(w)
+      retries.seen(key, cutOf(sample, 1), Date.now())
+      // no wait, no second cut: the backup is already starting, and the reason says its allowance ran out
+      await until(() => startsOf(w, key).length === 2)
+      expect(startsOf(w, key)[1]!.kind).toBe(backup)
+      expect(retries.get(key)).toMatchObject({ over: true, lasting: true })
+      expect(t.tookOver?.why).toStartWith('out of allowance')
+      expect(holds).toEqual([])
+      retries.stop()
+    })
+})
+
 describe('a task that cannot hand over', () => {
   test('a stopped or finished task has no backup to ask for', async () => {
     const w = fresh()
