@@ -311,6 +311,18 @@ describe('a turn the provider cut off, end to end', () => {
         src.agents.status = status
         setSystemTime()
       }
+      // a quota resetting inside the settle window keeps the settle: agy's own retry may clear it, so it is no
+      // cut-off yet at the turn's end
+      const shortReset = chat('6', 2_000, 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 20s.', 429)
+      keys.push(shortReset.key)
+      src.agents.emit('status', shortReset.key, 'idle')
+      expect(src.retries.get(shortReset.key)).toBeUndefined()
+      expect(late.has(shortReset.key)).toBe(true)
+      // the settle runs out with the error still standing (no retry landed): the late watch takes it then
+      setSystemTime(new Date(Date.now() + 31_000))
+      look()
+      expect(src.retries.get(shortReset.key)).toMatchObject({ over: true, lasting: true })
+      setSystemTime()
       // an error that passes by itself waits out its settle: agy retries a failed request by itself, so a young one is
       // no cut-off yet, and its log is looked at again each second while its window lasts
       const young = chat('3', 2_000, OVERLOADED, 503)

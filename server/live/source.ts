@@ -3533,7 +3533,11 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     const raw = this.chats.cutOff(key, false)
     if (!raw) return undefined
     const e = providerError(raw.text, raw.code, raw.status, raw.retryAfterMs ? raw.at + raw.retryAfterMs : undefined)
-    return e.blocked || runOutOf(e.reason) || e.reason === 'Signed out' ? raw : undefined
+    if (!(e.blocked || runOutOf(e.reason) || e.reason === 'Signed out')) return undefined
+    // a reset inside the settle window is the CLI's own retry's to clear: keep the settle then, and let the cut
+    // stand only if the error still stands when it runs out
+    const resetAt = raw.retryAfterMs ? raw.at + raw.retryAfterMs : resetOf(raw.text, raw.at, this.settings.zone())?.at
+    return resetAt !== undefined && resetAt - Date.now() < 60_000 ? undefined : raw
   }
 
   /** what cut off an agent's last turn, if its log says the provider did */
