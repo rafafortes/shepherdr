@@ -12,10 +12,15 @@ const chrome = () => {
   return browser
 }
 
+let refuse: ((a: Action) => { ok: false; error: string } | undefined) | undefined
 const saves: { key: string; value: string | null }[] = []
 const real = world.act.bind(world)
 world.act = async (a: Action) => {
-  if (a.type === 'setting') saves.push({ key: a.key, value: (a as { value: string | null }).value })
+  if (a.type === 'setting') {
+    saves.push({ key: a.key, value: (a as { value: string | null }).value })
+    const r = refuse?.(a)
+    if (r) return r
+  }
   return real(a)
 }
 
@@ -85,10 +90,14 @@ describe.skipIf(!browser)('Settings → Agents: instruction files / host rules b
       await hb.waitFor()
       await pick(page, hk, 'Host rules file by model CLI', 'claude')
       await pick(page, hk, 'Host rules file by model model', 'claude/claude-haiku-5-5')
+      // draft only: not saved until a path or "No file" is chosen
       await until(
         () => entries(page, hk).count(),
         (n) => n === 1,
       )
+      expect(saves.filter((s) => s.key === hk).length).toBe(0)
+      expect(await hb.textContent()).toContain('pick a path or No file')
+
       const path = hb.getByRole('textbox', { name: 'Host rules file for Claude Code · Haiku 5.5' })
       await path.fill('/home/you/rules.md')
       await path.blur()
