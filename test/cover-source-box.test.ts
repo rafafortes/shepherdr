@@ -255,12 +255,12 @@ describe('a worker for another machine', () => {
   })
 
   test('the model policy runs on the main machine: a worker answers it off and writes none', async () => {
-    expect(await src.act({ type: 'model-policy' })).toEqual({ mode: 'off', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: expect.any(Number) })
+    expect(await src.act({ type: 'model-policy' })).toEqual({ mode: 'off', modeLevel: 'all', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: expect.any(Number) })
     for (const a of [
       { type: 'model-policy-apply', id: 'x' },
       { type: 'model-policy-dismiss', id: 'x' },
       { type: 'model-policy-undo', id: 'x' },
     ] as const)
-      expect(await src.act(a)).toMatchObject({ ok: false, error: POLICY_ON_MAIN, policy: { mode: 'off', proposals: [] } })
+      expect(await src.act(a)).toMatchObject({ ok: false, error: POLICY_ON_MAIN, policy: { mode: 'off', modeLevel: 'all', proposals: [] } })
   })
 })

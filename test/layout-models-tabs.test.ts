@@ -18,7 +18,7 @@ async function openModels(page: Page, phone = false) {
   await page.goto(url())
   if (phone) await page.getByRole('button', { name: 'Spaces', exact: true }).click()
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  const settings = page.getByRole('region', { name: 'Settings' })
+  const settings = page.getByRole('region', { name: 'Settings', exact: true })
   await settings.getByRole('button', { name: 'Models', exact: true }).click()
   // the page is a lazy chunk: its tabs are there before settled() is asked, or it answers for the screen before the page
   await page.getByRole('tablist', { name: 'Models', exact: true }).waitFor()
@@ -124,9 +124,9 @@ describe.skipIf(!browser)('the tabs of Settings → Models on a desktop', () => 
       await page.getByRole('region', { name: 'Machine limits' }).waitFor()
       // Close takes Settings out of the history; a step forward brings it back, on its tab
       await page.getByRole('button', { name: 'Close', exact: true }).click()
-      await page.getByRole('region', { name: 'Settings' }).waitFor({ state: 'detached' })
+      await page.getByRole('region', { name: 'Settings', exact: true }).waitFor({ state: 'detached' })
       await page.goForward()
-      await page.getByRole('region', { name: 'Settings' }).waitFor()
+      await page.getByRole('region', { name: 'Settings', exact: true }).waitFor()
       await settled(page)
       expect(await selected(page)).toBe('Limits & usage')
     } finally {
