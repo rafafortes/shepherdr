@@ -118,10 +118,14 @@ export interface PolicyApplied {
   undone?: number
 }
 
-/** the policy as the screen reads it: its mode, the tasks' chain it plans, the proposals not dismissed, what the plan says of
- *  the models it could not offer, how many proposals were dismissed, and the applied ones */
+/** the policy as the screen reads it: its mode and the level the mode is read from (where a change of the mode is written), the
+ *  tasks' chain it plans and the level that chain is read from, the proposals not dismissed, what the plan says of the models it
+ *  could not offer, how many proposals were dismissed, and the applied ones */
 export interface ModelPolicyView {
   mode: PolicyMode
+  /** where models.policy is read on this machine: this machine when it sets the mode itself, else Everywhere. A write of the mode
+   *  at the other level would change nothing, since this machine's own value is the one read */
+  modeLevel: PolicyLevel
   level: PolicyLevel
   chain: ChainEntry[]
   proposals: Proposal[]

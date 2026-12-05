@@ -616,9 +616,9 @@ export const QUOTAS = 'Quotas'
 export const QUOTA_SWITCH = 'Quota switching'
 export const APPEARANCE: Page = { name: 'Appearance', device: true, about: 'How Shepherdr looks on this device. Your other devices keep their own.', rows: [] }
 
-/** Settings → Models: one page of seven tabs (ModelsPage.tsx): Routing (every level's chains in one table), Priority (the chains a high
+/** Settings → Models: one page of eight tabs (ModelsPage.tsx): Routing (every level's chains in one table), Priority (the chains a high
  *  or a critical task runs on), Available models, Limits & usage (every limit of this machine with what has been used), the Queue, the
- *  Summary and Ranking. It reads all levels at once, so it has no level of its own. "Limits", "Queue", "Models by priority" and "Ranking"
+ *  Summary, Ranking and Policy. It reads all levels at once, so it has no level of its own. "Limits", "Queue", "Models by priority" and "Ranking"
  *  are names for its tabs (models-tabs.ts, openPage) */
 export const MODELS: Page = {
   name: 'Models',

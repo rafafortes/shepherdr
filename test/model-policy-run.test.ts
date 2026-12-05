@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { setAccountsForTest } from '../server/live/cli-accounts.ts'
 import type { EvalTaskRecord } from '../server/live/eval-ledger.ts'
 import { ModelCatalog, tierIn } from '../server/live/model-catalog.ts'
-import { ModelPolicy, PolicyStore, planWords, policyAnswer, policyNewsWords } from '../server/live/model-policy-run.ts'
+import { ModelPolicy, offView, PolicyStore, planWords, policyAnswer, policyNewsWords } from '../server/live/model-policy-run.ts'
 import type { Model } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
 import type { ChainEntry, ModelPolicyView, PolicyApplied, Proposal } from '../shared/model-policy.ts'
@@ -136,6 +136,28 @@ describe('the policy is off by default', () => {
     expect(policy.apply(ADMIT, NOW)).toEqual({ ok: false, error: 'The model policy is off.' })
     expect(policy.dismiss(ADMIT, NOW)).toMatchObject({ ok: false })
     expect(policy.undo(ADMIT, NOW)).toMatchObject({ ok: false })
+  })
+})
+
+describe('the mode is read where this machine reads it', () => {
+  // a write of the mode goes where the view says it is read: at a machine that sets it itself, a write of Everywhere changes nothing
+  const task = { 'task.agent': 'Claude Code', 'task.model': 'claude-opus-5-5', 'task.fallback': 'off' }
+
+  test('when only Everywhere sets models.policy, the view says it is read at Everywhere, both when suggest and when off', () => {
+    expect(policyOf(suggesting(), withFree()).view(NOW)).toMatchObject({ mode: 'suggest', modeLevel: 'all' })
+    const off = new Settings({ everywhere: { 'models.policy': 'off', ...task }, machine: {}, spaces: {} })
+    expect(policyOf(off, withFree()).view(NOW)).toMatchObject({ mode: 'off', modeLevel: 'all' })
+  })
+
+  test('when this machine sets models.policy itself, the view says it is read at this machine, and its own value wins over Everywhere', () => {
+    const shadowed = new Settings({ everywhere: { 'models.policy': 'suggest', ...task }, machine: { 'models.policy': 'off' }, spaces: {} })
+    expect(policyOf(shadowed, withFree()).view(NOW)).toMatchObject({ mode: 'off', modeLevel: 'machine' })
+    const alone = new Settings({ everywhere: { ...task }, machine: { 'models.policy': 'suggest' }, spaces: {} })
+    expect(policyOf(alone, withFree()).view(NOW)).toMatchObject({ mode: 'suggest', modeLevel: 'machine' })
+  })
+
+  test('a view that is off on a worker says Everywhere', () => {
+    expect(offView(NOW)).toMatchObject({ mode: 'off', modeLevel: 'all' })
   })
 })
 
@@ -509,6 +531,7 @@ describe('planWords: shepherdr models plan in words', () => {
   const TO_APPLY = 'To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for 30 days).'
   const view = (over: Partial<ModelPolicyView> = {}): ModelPolicyView => ({
     mode: 'suggest',
+    modeLevel: 'all',
     level: 'all',
     chain: [CLAUDE, OFF_POS],
     proposals: [],

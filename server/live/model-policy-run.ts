@@ -52,7 +52,7 @@ const NOTHING_TO_UNDO = 'Nothing to undo: no applied proposal of that id is left
 const CHANGED = 'Its settings changed since it was applied: change them by hand.'
 
 /** the view of a policy that is off, or kept on the main machine: nothing is planned, and the chain is not read */
-export const offView = (now: number): ModelPolicyView => ({ mode: 'off', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: now })
+export const offView = (now: number): ModelPolicyView => ({ mode: 'off', modeLevel: 'all', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: now })
 
 interface PolicyFile {
   /** when each dismissed proposal was dismissed, by its id */
@@ -239,12 +239,13 @@ export class ModelPolicy {
     const site = this.site(now)
     const s = site.settings
     const { level, chain } = chainOf(s)
+    const modeLevel = levelOf(s, POLICY_KEY)
     const applied = this.store.f.applied.map((a) => ({ ...a }))
-    if (modeOf(s) === 'off') return { mode: 'off', level, chain, proposals: [], notes: [], dismissed: 0, applied, at: now }
+    if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, applied, at: now }
     const plan = planOf(site, now)
     const hidden = this.hidden(now)
     const proposals = plan.proposals.filter((p) => !hidden.has(p.id))
-    return { mode: 'suggest', level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
+    return { mode: 'suggest', modeLevel, level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
   }
 
   /** the proposals the chat was not told of yet, not dismissed, marked as told now: the policy's news, said once. A proposal that

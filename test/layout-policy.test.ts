@@ -1,12 +1,13 @@
 // Settings → Models → Policy on a desktop and on a phone, on the screen: the mode, the demo's proposal of a free model with its why
 // and the chain it leaves (the changed position marked), Apply and Undo, Off and Suggest, and on a phone the same card with its
-// buttons at least 44 px tall. A dismissal is kept for 30 days and the demo has no way to take it back, so the Dismiss test is the
-// last one in this file, after every test that needs the proposal to be there.
+// buttons at least 44 px tall. A dismissal is kept for 30 days and the demo has no way to take it back, so the Dismiss test comes
+// after every test that needs the proposal to be there. The last test puts a top-tier model in the demo's chain, to see a Reserve
+// card name the model it takes out; it runs after the others and puts the chain back.
 import { describe, expect, test } from 'bun:test'
 import type { Browser, Locator, Page } from 'playwright-core'
 import { layout, settled, until } from './layout.ts'
 
-const { browser, url } = await layout()
+const { browser, world, url } = await layout()
 /** the file's browser, and a page of it: every test here is skipped where none could start */
 const b = browser as Browser
 const newPage = (o: Parameters<Browser['newPage']>[0]) => b.newPage(o)
@@ -177,6 +178,37 @@ describe.skipIf(!browser)('Settings → Models → Policy: a dismissal', () => {
       ).toBe(0)
       expect(await policy.getByText('1 dismissed', { exact: true }).count()).toBe(1)
     } finally {
+      await page.close()
+    }
+  })
+})
+
+describe.skipIf(!browser)('Settings → Models → Policy: a Reserve names what it takes out', () => {
+  // the demo's default chain holds no top-tier model the test can name, so this puts Claude Code's Opus first on this machine
+  // (a top tier by the default models.tiers) and Codex behind it; it is the last test in the file and takes its settings back
+  test('a Reserve card says which model the chain loses, above Chain after', async () => {
+    const store = world.stores['vm-str']
+    for (const [key, value] of [
+      ['task.agent', 'Claude Code'],
+      ['task.model', 'Opus 5.5'],
+      ['task.fallback', 'Codex'],
+    ] as const)
+      expect(store.set(key, value, 'machine').ok).toBe(true)
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const policy = await openPolicy(page)
+      const card = proposals(policy).locator('li').filter({ hasText: 'Keep Opus 5.5 for review and coordination' })
+      await card.waitFor()
+      expect(await card.getByText('Reserve', { exact: true }).count()).toBe(1)
+      // the model it takes out is named on a line of its own, and the chain after holds only the model that stays
+      expect(await card.getByText('Takes out Claude Code · Opus 5.5', { exact: true }).count()).toBe(1)
+      const chain = card.getByRole('list', { name: 'Chain after', exact: true })
+      expect(await chain.textContent()).toContain('Codex')
+      expect(await chain.textContent()).not.toContain('Opus 5.5')
+    } finally {
+      for (const key of ['task.agent', 'task.model', 'task.fallback']) store.set(key, null, 'machine')
+      world.sections = (await import('../server/demo/data.ts')).settings(world.stores)
+      world.emit('snapshot')
       await page.close()
     }
   })

@@ -1,8 +1,9 @@
 // Settings → Models → Policy: the model policy (models.policy). It proposes changes to the tasks' chain and changes nothing by
 // itself. Off, the page says so and still lists what was applied; suggest, it lists the proposals, each with the chain it leaves
 // and the positions that differ from the chain now marked, and the human applies, dismisses or undoes each one. The mode is
-// written where the view says the chain is read (Everywhere, or this machine), and every answer of the policy is the view it
-// leaves, shown as it is. A phone gets the same content in one column.
+// written where the view says models.policy is read (modeLevel: Everywhere, or this machine when it sets the mode itself), so a
+// write always reaches the mode this machine follows. Every answer of the policy is the view it leaves, shown as it is. A phone
+// gets the same content in one column.
 import { type ChainEntry, type ModelPolicyView, POLICY_KEY, type PolicyApplied, type PolicyMode, type Proposal, type ProposalKind } from '@shared/model-policy.ts'
 import type { Action } from '@shared/types.ts'
 import clsx from 'clsx'
@@ -51,11 +52,11 @@ export default function PolicyPage({ phone }: { phone: boolean }) {
       live = false
     }
   }, [snap])
-  /** the mode, written at the level the view reads the chain from, then the view read again */
+  /** the mode, written at the level the view says models.policy is read from, then the view read again */
   const choose = async (next: PolicyMode) => {
     if (!view) return
     setModeRefusal('')
-    const place = view.level === 'machine' ? `m:${snap?.host}` : 'all'
+    const place = view.modeLevel === 'machine' ? `m:${snap?.host}` : 'all'
     const r = (await act({ type: 'setting', key: POLICY_KEY, value: next, place }).catch((e: Error) => ({ ok: false, error: e.message }))) as {
       ok?: boolean
       error?: string
@@ -162,6 +163,9 @@ function ProposalCard({
 }) {
   // only the on positions are listed: an off position holds no model, so it has nothing to name
   const after = p.chain.flatMap((e, i) => (e.cli === 'off' ? [] : [{ e, i, changed: differs(current[i], e) }]))
+  // a model the chain runs now and the proposed chain no longer holds is taken out: a retire or a reserve says which, since the
+  // chain after lists only the positions that stay
+  const out = current.flatMap((e, i) => (e.cli !== 'off' && !p.chain.some((x) => x.cli === e.cli && x.model === e.model) ? [{ e, i }] : []))
   return (
     <li className={CARD}>
       <span className={CHIP}>{KINDS[p.kind]}</span>
@@ -170,6 +174,9 @@ function ProposalCard({
         <Small key={w} className="text-pretty">
           {w}
         </Small>
+      ))}
+      {out.map(({ e, i }) => (
+        <Small key={`${i}:${e.cli}:${e.model}`}>{`Takes out ${entryWords(e)}`}</Small>
       ))}
       <Small>Chain after</Small>
       <ol aria-label="Chain after" className="flex list-decimal flex-col gap-0.5 pl-5 tabular-nums">
