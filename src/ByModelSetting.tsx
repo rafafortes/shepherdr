@@ -15,21 +15,24 @@ const CONTEXT_LABEL: Record<ContextFiles, string> = { all: 'All files', worktree
 
 type Kind = 'context' | 'rules'
 
-function PathValue({ value, busy, phone, label, onSave }: { value: string; busy: boolean; phone: boolean; label: string; onSave: (v: string) => void }) {
-  const [draft, setDraft] = useState(value)
-  useEffect(() => setDraft(value), [value])
+function PathValue({ value, busy, phone, label, onSave, draft: isDraft }: { value: string; busy: boolean; phone: boolean; label: string; onSave: (v: string) => void; draft?: boolean }) {
+  const [text, setText] = useState(value)
+  useEffect(() => setText(value), [value])
   const field = 'min-w-0 rounded-row bg-bg px-2.5 py-1.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
   const commit = () => {
-    if (draft !== value) onSave(draft.trim())
+    const next = text.trim()
+    if (!isDraft && next === value) return
+    if (isDraft && !next) return
+    onSave(next)
   }
   return (
     <div className={clsx('flex min-w-0 items-center gap-1.5', phone ? 'w-full' : 'flex-[2]')}>
       <input
         aria-label={label}
-        value={draft}
+        value={text}
         disabled={busy}
         placeholder="/home/you/rules.md"
-        onChange={(ev) => setDraft(ev.target.value)}
+        onChange={(ev) => setText(ev.target.value)}
         onBlur={commit}
         onKeyDown={(e) => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur()
@@ -39,17 +42,22 @@ function PathValue({ value, busy, phone, label, onSave }: { value: string; busy:
       <button
         type="button"
         disabled={busy}
-        aria-pressed={value === ''}
+        aria-pressed={!isDraft && value === ''}
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => onSave('')}
         title="No host rules file for this model (overrides the plain setting)"
         className={clsx(
           'press-dim shrink-0 rounded-row px-2 py-1 text-[0.75rem]',
-          value === '' ? 'font-medium text-accent shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'text-fg2 shadow-[inset_0_0_0_1px_var(--line)]',
+          !isDraft && value === '' ? 'font-medium text-accent shadow-[inset_0_0_0_1.5px_var(--accent)]' : 'text-fg2 shadow-[inset_0_0_0_1px_var(--line)]',
         )}
       >
         No file
       </button>
-      {value === '' ? <span className="shrink-0 text-[0.6875rem] text-fg3">overrides plain setting</span> : null}
+      {isDraft ? (
+        <span className="shrink-0 text-[0.6875rem] text-fg3">pick a path or No file</span>
+      ) : value === '' ? (
+        <span className="shrink-0 text-[0.6875rem] text-fg3">overrides plain setting</span>
+      ) : null}
     </div>
   )
 }
@@ -77,6 +85,8 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
   // raw edit for an unreadable value
   const [raw, setRaw] = useState(row.value)
   const [level, setLevelPick] = useState<ContextFiles>('project')
+  // host-rules: a just-picked entry waits for a path or "No file" (never saved as none by default)
+  const [draft, setDraft] = useState<string[]>([])
   // serialize saves so two quick edits both land (each builds on the last saved list)
   const q = useRef(Promise.resolve())
 
@@ -106,10 +116,13 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
 
   const save = (next: ByModel<string>[]) => {
     setError('')
+    base.current = next
     q.current = q.current.then(async () => {
       setBusy(true)
       try {
         await onSave(formatByModel(next) || 'off')
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "That didn't go through.")
       } finally {
         setBusy(false)
       }
@@ -120,12 +133,31 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
   const current = () => base.current
   const add = (pattern: string) => {
     const list = current()
-    if (!pattern || list.some((e) => e.pattern === pattern)) return
-    return save([...list, { pattern, value: kind === 'context' ? level : '' }])
+    if (!pattern || list.some((e) => e.pattern === pattern) || draft.includes(pattern)) return
+    if (kind === 'rules') {
+      // do not save "none" before the human chooses a path or "No file"
+      setDraft((d) => [...d, pattern])
+      return
+    }
+    void save([...list, { pattern, value: level }])
   }
 
-  const setLevel = (pattern: string, value: string) => save(current().map((e) => (e.pattern === pattern ? { ...e, value } : e)))
-  const remove = (pattern: string) => save(current().filter((e) => e.pattern !== pattern))
+  const setLevel = (pattern: string, value: string) => {
+    if (draft.includes(pattern)) {
+      // first explicit choice turns a draft into a saved entry
+      setDraft((d) => d.filter((p) => p !== pattern))
+      void save([...current(), { pattern, value }])
+      return
+    }
+    void save(current().map((e) => (e.pattern === pattern ? { ...e, value } : e)))
+  }
+  const remove = (pattern: string) => {
+    if (draft.includes(pattern)) {
+      setDraft((d) => d.filter((p) => p !== pattern))
+      return
+    }
+    void save(current().filter((e) => e.pattern !== pattern))
+  }
 
   // unreadable value: show the error, the raw text, and a way to fix or clear it
   if (!parsed.ok) {
@@ -157,7 +189,7 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
 
   return (
     <div data-by-model={row.key} className="flex w-full flex-col gap-2">
-      {entries.length ? (
+      {entries.length || draft.length ? (
         <ul aria-label={row.label} className="flex flex-col gap-2">
           {entries.map((e) => (
             <li key={e.pattern} data-by-model-entry={e.pattern} className={clsx('flex flex-wrap items-center gap-2', phone ? 'text-[0.9375rem]' : 'text-[0.8125rem]')}>
@@ -185,6 +217,20 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
                 onClick={() => remove(e.pattern)}
                 aria-label={`Remove ${words(e.pattern)}`}
                 className="press-dim rounded-row px-2 py-0.5 text-fg2 hover:text-need-fg"
+              >
+                Remove
+              </button>
+            </li>
+          ))}
+          {draft.map((pattern) => (
+            <li key={pattern} data-by-model-entry={pattern} className={clsx('flex min-w-0 gap-2', phone ? 'flex-col' : 'items-center')}>
+              <span className={clsx('min-w-0 truncate text-[0.8125rem] text-fg', phone ? '' : 'flex-[2]')}>{words(pattern)}</span>
+              <PathValue value="" busy={busy} phone={phone} label={`Host rules file for ${words(pattern)}`} onSave={(v) => setLevel(pattern, v)} draft />
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => remove(pattern)}
+                className={clsx('press-dim rounded-row px-2 py-1 text-[0.75rem] text-fg2 hover:text-fg', phone ? 'self-start' : 'shrink-0')}
               >
                 Remove
               </button>
