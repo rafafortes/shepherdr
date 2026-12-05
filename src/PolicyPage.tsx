@@ -162,6 +162,8 @@ function ProposalCard({
   onDismiss: () => void
 }) {
   // only the on positions are listed: an off position holds no model, so it has nothing to name
+  // the position is written as text, since a flex row draws no list marker: the number is hidden from a screen reader, which already
+  // numbers an ol's items, so it is not announced twice
   const after = p.chain.flatMap((e, i) => (e.cli === 'off' ? [] : [{ e, i, changed: differs(current[i], e) }]))
   // a model the chain runs now and the proposed chain no longer holds is taken out: a retire or a reserve says which, since the
   // chain after lists only the positions that stay
@@ -179,9 +181,10 @@ function ProposalCard({
         <Small key={`${i}:${e.cli}:${e.model}`}>{`Takes out ${entryWords(e)}`}</Small>
       ))}
       <Small>Chain after</Small>
-      <ol aria-label="Chain after" className="flex list-decimal flex-col gap-0.5 pl-5 tabular-nums">
-        {after.map(({ e, i, changed }) => (
+      <ol aria-label="Chain after" className="flex flex-col gap-0.5">
+        {after.map(({ e, i, changed }, n) => (
           <li key={`${i}:${e.cli}:${e.model}`} className="flex items-center gap-2">
+            <span aria-hidden="true" className="w-6 shrink-0 text-right tabular-nums text-fg3">{`${n + 1}.`}</span>
             <span>{entryWords(e)}</span>
             {changed ? <span role="img" aria-label="changed" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
           </li>

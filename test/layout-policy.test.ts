@@ -59,6 +59,12 @@ describe.skipIf(!browser)('Settings → Models → Policy on a desktop', () => {
       expect(await chain.textContent()).toContain('opencode/demo-nova-free')
       expect(await chain.getByRole('img', { name: 'changed', exact: true }).count()).toBeGreaterThan(0)
       expect(await chain.locator('li', { hasText: 'opencode/demo-nova-free' }).getByRole('img', { name: 'changed', exact: true }).count()).toBe(1)
+      // each row shows its position among the on positions, as text (a flex row draws no list marker), in order; the free model's row has its own
+      const rows = await chain.locator('li').allInnerTexts()
+      expect(rows.map((t) => Number(/^(\d+)\./.exec(t)?.[1]))).toEqual(rows.map((_, n) => n + 1))
+      const at = rows.findIndex((t) => t.includes('opencode/demo-nova-free'))
+      expect(at).toBeGreaterThanOrEqual(0)
+      expect(rows[at]).toMatch(new RegExp(`^${at + 1}\\.`))
       expect(await card.getByRole('button', { name: 'Apply', exact: true }).count()).toBe(1)
       expect(await card.getByRole('button', { name: 'Dismiss', exact: true }).count()).toBe(1)
     } finally {
