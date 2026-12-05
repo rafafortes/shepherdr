@@ -528,3 +528,65 @@ describe('the external benchmark file', () => {
     expect(rowOf(none, 'codex/gpt-6-sol').externalScore).toBeUndefined()
   })
 })
+
+describe('the 1-day window and the active state', () => {
+  test('1 day is the last 24 hours from now, and a thin day keeps its rows as low samples', () => {
+    const tasks = [
+      task('claude/claude-opus-5-5', 'D-1', { doneAt: NOW - 3_600_000 }),
+      task('claude/claude-opus-5-5', 'D-2', { doneAt: NOW - 23 * 3_600_000 }),
+      task('claude/claude-opus-5-5', 'D-3', { doneAt: NOW - 25 * 3_600_000 }),
+      task('codex/gpt-6-sol', 'D-4', { doneAt: NOW - 30 * 3_600_000 }),
+    ]
+    const day = computeModelRanking(input(tasks, { query: { days: 1 } }))
+    expect(day.query.days).toBe(1)
+    expect(day.totalTasks).toBe(2)
+    expect(day.rows.map((r) => [r.key, r.tasks, r.lowSample, r.rank])).toEqual([['claude/claude-opus-5-5', 2, true, null]])
+    expect(day.rows[0]?.score).not.toBeNull()
+  })
+
+  test('a model in a priority level chain, at any level, is configured', () => {
+    const s = settings((x) => {
+      x.set('task.agent', 'claude')
+      x.set('task.model', 'claude-opus-5-5')
+      x.set('task.high.agent', 'claude')
+      x.set('task.high.model', 'claude-haiku-5-5')
+      x.set('task.critical.agent', 'codex')
+      x.set('task.critical.model', 'gpt-6-sol')
+      x.set('task.critical.fallback', 'claude')
+      x.set('task.critical.fallbackModel', 'claude-sonnet-5-5')
+      x.set('reviewer.agent', 'claude')
+      x.set('reviewer.model', 'claude-sonnet-5-5')
+      // a space's own level chain
+      x.set('task.high.fallback', 'agy', { space: 'gtm' })
+      x.set('task.high.fallbackModel', 'gemini-3.8-flash', { space: 'gtm' })
+    })
+    const keys = ['claude/claude-haiku-5-5', 'codex/gpt-6-sol', 'claude/claude-sonnet-5-5', 'agy/gemini-3.8-flash', 'claude/claude-opus-5-5', 'pi/other']
+    const tasks = keys.map((k, i) => task(k, `L-${i}`))
+    const ranking = computeModelRanking(input(tasks, { settings: s }))
+    expect(rowOf(ranking, 'claude/claude-haiku-5-5').configured).toBe('primary')
+    expect(rowOf(ranking, 'codex/gpt-6-sol').configured).toBe('primary')
+    expect(rowOf(ranking, 'claude/claude-sonnet-5-5').configured).toBe('backup')
+    expect(rowOf(ranking, 'agy/gemini-3.8-flash').configured).toBe('backup')
+    expect(rowOf(ranking, 'claude/claude-opus-5-5').configured).toBe('primary')
+    expect(rowOf(ranking, 'pi/other').configured).toBe('inactive')
+    // the level chain edits no slot of the role's own rows
+    expect(rowOf(ranking, 'claude/claude-haiku-5-5').editTarget).toBeUndefined()
+    // the reviewer role reads the reviewer chain and its levels: the task level chains do not count there
+    const reviewers = computeModelRanking(
+      input([task('claude/claude-haiku-5-5', 'R-1', { reviewerRuns: [{ key: 'claude/claude-sonnet-5-5', lost: false }] as never })], { settings: s, query: { role: 'reviewer' } }),
+    )
+    expect(reviewers.rows.find((r) => r.key === 'claude/claude-sonnet-5-5')?.configured).toBe('primary')
+  })
+
+  test('a model blocked by a cap of 0 is configured but marked blocked, its provider too', () => {
+    const s = settings((x) => {
+      x.set('task.agent', 'claude')
+      x.set('task.model', 'claude-opus-5-5')
+      x.set('models.maxAtOnce', 'claude/claude-opus-5-5=0, codex=0')
+    })
+    const ranking = computeModelRanking(input([task('claude/claude-opus-5-5', 'B-1'), task('codex/gpt-6-sol', 'B-2'), task('pi/other', 'B-3')], { settings: s }))
+    expect(rowOf(ranking, 'claude/claude-opus-5-5')).toMatchObject({ configured: 'primary', blocked: true })
+    expect(rowOf(ranking, 'codex/gpt-6-sol').blocked).toBe(true)
+    expect(rowOf(ranking, 'pi/other').blocked).toBe(false)
+  })
+})

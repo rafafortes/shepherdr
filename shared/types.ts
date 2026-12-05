@@ -1847,6 +1847,8 @@ export interface RankingRow {
   local: boolean
   /** where Settings put it for this role: the chain's primary, one of its backups, or nowhere */
   configured: 'primary' | 'backup' | 'inactive'
+  /** a cap of 0 at this machine blocks it (its own or its provider's): configured, but it cannot run */
+  blocked: boolean
   /** the weighted score, 0-100, over the subscores it has; null when none of them can be said */
   score: number | null
   /** each part on its own, 0-100, or null */

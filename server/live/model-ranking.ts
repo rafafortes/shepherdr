@@ -4,6 +4,9 @@
 // the sub-scores a row does have, renormalized so missing data is neutral rather than zero. The external benchmark, when the
 // human keeps one, is only shown beside the recorded numbers: it never changes a score.
 import { readFileSync } from 'node:fs'
+import { blockIn, type MaxEntry } from '../../shared/model-caps.ts'
+import { RAISED_LEVELS } from '../../shared/priority.ts'
+import { LEVEL_ROLES } from '../../shared/priority-keys.ts'
 import type {
   ModelRanking,
   RankingPreset,
@@ -17,9 +20,9 @@ import type {
   RankingWeights,
 } from '../../shared/types.ts'
 import type { EvalTaskRecord } from './eval-ledger.ts'
-import { configuredOf, harnessName, isLocal, labelOf, providerName } from './models-summary.ts'
+import { capsOf, configuredOf, harnessName, isLocal, keyOf, labelOf, providerName } from './models-summary.ts'
 import { placeId } from './places.ts'
-import type { Settings } from './settings.ts'
+import { kindOf, type Level, rolePairs, type Settings } from './settings.ts'
 import { harnessOf, providerOf, type RunOut } from './usage-ledger.ts'
 
 /** the named ways of weighing the five sub-scores, custom aside (the human's own preset is kept in model-eval.json) */
@@ -55,7 +58,7 @@ export interface RankingInput {
 }
 
 /** the input with the two reads every row needs, done once for the whole ranking */
-type DraftInput = RankingInput & { conf: ReturnType<typeof configuredOf>; since: number | null }
+type DraftInput = RankingInput & { conf: ReturnType<typeof configuredOf>; levels: LevelRec[]; caps: MaxEntry[]; since: number | null }
 
 /** one model's numbers under one key, before it is ranked */
 interface Draft {
@@ -238,14 +241,48 @@ function settingsFor(
   key: string,
   role: 'task' | 'reviewer',
   host: string,
+  levels: LevelRec[] = [],
 ): { configured: RankingRow['configured']; editTarget?: { row: string; slot: string } } {
   // the primary's slot first, then a backup's, and a space's own row before the home space's machine row
   const mine = conf.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n || Number(a.spaceKey === '~') - Number(b.spaceKey === '~') || a.spaceKey.localeCompare(b.spaceKey))
   const first = mine[0]
-  const configured = first ? (first.n === 0 ? 'primary' : 'backup') : 'inactive'
+  // a place in a priority level's chain (task.high, reviewer.critical) counts as configured too, though no slot of the
+  // matrix's own rows edits it: it decides the state only when the role's own chain does not hold the model
+  const lv = levels.filter((c) => c.role === role && c.key === key).sort((a, b) => a.n - b.n)[0]
+  const best = first && lv ? (lv.n < first.n ? lv : first) : (first ?? lv)
+  const configured = best ? (best.n === 0 ? 'primary' : 'backup') : 'inactive'
   if (!first) return { configured }
   const row = first.spaceKey === '~' ? placeId.machine(host) : placeId.space(first.spaceKey, host)
   return { configured, editTarget: { row, slot: `${role}:${first.n}` } }
+}
+
+/** a place in a priority level's chain, as the settings read it at one space */
+export interface LevelRec {
+  key: string
+  role: 'task' | 'reviewer'
+  level: string
+  n: number
+  spaceKey: string
+}
+
+/** every place of every priority level's chain (task.high, task.critical, reviewer.high, reviewer.critical) at each space of
+ *  this machine: a level that sets no chain of its own ("Same as Normal") holds none */
+export function levelConfiguredOf(s: Settings, spaces: { key: string; name: string }[]): LevelRec[] {
+  const places = spaces.length ? spaces : [{ key: '~', name: 'home' }]
+  const out: LevelRec[] = []
+  for (const sp of places) {
+    const at: Level = { space: sp.key }
+    for (const role of LEVEL_ROLES) {
+      for (const level of RAISED_LEVELS) {
+        rolePairs(`${role}.${level}`).forEach((pair, n) => {
+          const kind = kindOf(s.readAt(pair.cli, at).value)
+          if (!kind) return
+          out.push({ key: keyOf(kind, s.modelOf(pair.name, kind, sp.key).model), role, level, n, spaceKey: sp.key })
+        })
+      }
+    }
+  }
+  return out
 }
 
 /** how long a row's tasks were at work: the active time when any task has it, else the wall time, else nothing */
@@ -434,11 +471,12 @@ function taskRows(input: DraftInput, base: EvalTaskRecord[], cleanOnly: boolean,
     const advisorCalls = list.reduce((n, t) => n + t.advisorCalls, 0)
     const humans = list.map((t) => t.humanTurns)
     const bench = benchOf(externalBench, key)
-    const where = settingsFor(conf, key, 'task', input.host)
+    const where = settingsFor(conf, key, 'task', input.host, input.levels)
     const row: RankingRow = {
       rank: null,
       ...identity(key, effort),
       configured: where.configured,
+      blocked: !!blockIn(input.caps, [], key),
       score: null,
       subScores: { delivery: null, quality: null, gate: null, stability: null, efficiency: null },
       lowSample: false,
@@ -529,12 +567,13 @@ function reviewerDrafts(input: DraftInput, base: EvalTaskRecord[], cleanOnly: bo
     const runOutsMine = runOuts.filter((o) => o.role === 'reviewer' && o.key === key && (since === null || o.at >= since))
     const runOutsPer10 = reviewed.length ? (runOutsMine.length / reviewed.length) * 10 : null
     const valid = ran ? completed / ran : null
-    const where = settingsFor(conf, key, 'reviewer', input.host)
+    const where = settingsFor(conf, key, 'reviewer', input.host, input.levels)
     const bench = benchOf(externalBench, key)
     const row: RankingRow = {
       rank: null,
       ...identity(key, effort),
       configured: where.configured,
+      blocked: !!blockIn(input.caps, [], key),
       score: null,
       subScores: { delivery: valid === null ? null : round1(valid * 100), quality: null, gate: null, stability: null, efficiency: null },
       lowSample: reviewed.length > 0 && reviewed.length < minSample,
@@ -616,7 +655,7 @@ export function computeModelRanking(input: RankingInput): ModelRanking {
   const spaces = present.map((key) => ({ key, name: names.get(key) ?? key })).sort((a, b) => a.name.localeCompare(b.name))
   const base = space === null ? inWindow : inWindow.filter((t) => t.space === space)
   // configuredOf reads the settings at each space of this machine; it is one read for every row
-  const withConf: DraftInput = { ...input, conf: configuredOf(input.settings, input.spaces), since }
+  const withConf: DraftInput = { ...input, conf: configuredOf(input.settings, input.spaces), levels: levelConfiguredOf(input.settings, input.spaces), caps: capsOf(input.settings).entries, since }
   const drafts = role === 'reviewer' ? reviewerDrafts(withConf, base, cleanOnly, byEffort, minSample, weights, names) : taskRows(withConf, base, cleanOnly, byEffort, minSample, weights, names)
   // efficiency is relative to the other rows: only a row with time, tokens or human turns has it, and cost counts only for a
   // row that has one, so a CLI without a cost estimate is never marked down for it

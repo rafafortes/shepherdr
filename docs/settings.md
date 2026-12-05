@@ -532,9 +532,15 @@ and **Ranking** were pages of their own, right after Models in the list: they ar
 - **Summary**: where the work runs and the warnings, [below](#summary); its tab carries the number of warnings it shows.
 - **Ranking**: how the models that ran finished tasks rank, weighed the way a preset says: what the tasks delivered (merged or
   closed), the reviews and your ratings (`shepherdr task rate`), the merge gate, the models' reliability and what they used.
-  The period (7d, 30d, 90d or All), a space, a role (Tasks or Reviewers), a preset (Balanced, Quality, Reliability, Efficiency
-  or your own Custom weights, saved with **Save weights**) and the two toggles **Clean runs only** and **By effort** sit above
-  the table; a header sorts it and the same header again turns the order, a row's **Details** open its parts, rounds, spaces and
+  The period (1d, the last 24 hours from now, then 7d, 30d, 90d or All), a space, a role (Tasks or Reviewers), a preset (Balanced, Quality, Reliability, Efficiency
+  or your own Custom weights, saved with **Save weights**) and the three toggles **Clean runs only**, **By effort** and **Active only** sit above
+  the table. **Active only** keeps the models Settings uses now for the role: a primary or a backup of its chain or of a
+  priority level's chain (`task.high`, `reviewer.critical`), at Everywhere, this machine or any space, and not blocked by a
+  cap of 0 (a model that cannot run is not active); a space's own chain counts whatever space the filter shows. When it leaves
+  nothing, the table says that Active only did. A row with few tasks in a short window (1d) stays, marked **low**, with no rank.
+  A header sorts the table and the same header again turns the order; hovering or focusing a header (a tap on a fact's name in
+  a phone's card) opens what the column measures, where its number comes from and what is good: the score's panel shows the
+  weights of the preset in use. The words are in `shared/ranking-help.ts`, beside the formulas they explain, a row's **Details** open its parts, rounds, spaces and
   newest tasks, and **Edit in Routing** shows the Routing tab. A phone gets one card per model. Summary's **View ranking** opens
   it, and `shepherdr models rank` prints the same rows.
 

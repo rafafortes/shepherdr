@@ -203,6 +203,108 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a desktop', () => 
     }
   })
 
+  test('the 1d period asks for the last day, and Active only keeps the models in use that are not blocked', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    const asked: unknown[] = []
+    const seen = world.act
+    world.act = (async (a: Action) => {
+      if (a.type === 'model-ranking') asked.push((a as { days?: number }).days)
+      return seen(a)
+    }) as typeof world.act
+    patch = (r) => {
+      const list = r.rows as Record<string, unknown>[]
+      return { ...r, rows: list.map((row, i) => ({ ...row, configured: i === 0 ? 'primary' : i === 1 ? 'backup' : 'inactive', blocked: i === 1 })) }
+    }
+    try {
+      const s = await openRanking(page)
+      const table = s.getByRole('table', { name: 'Model ranking' })
+      await table.waitFor()
+      const all = await rows(table).count()
+      expect(all).toBeGreaterThan(2)
+      expect(await s.getByRole('button', { name: 'Active only', exact: true }).getAttribute('aria-pressed')).toBe('false')
+      await s.getByRole('button', { name: 'Active only', exact: true }).click()
+      expect(
+        await until(
+          () => rows(table).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      expect(await s.textContent()).toContain('not blocked by a cap of 0')
+      await s.getByRole('button', { name: 'Active only', exact: true }).click()
+      expect(
+        await until(
+          () => rows(table).count(),
+          (n) => n === all,
+        ),
+      ).toBe(all)
+      // 1d sits before 7d and asks the server for one day
+      const periods = await s.getByRole('group', { name: 'Period' }).getByRole('button').allTextContents()
+      expect(periods).toEqual(['1d', '7d', '30d', '90d', 'All'])
+      await s.getByRole('button', { name: '1d', exact: true }).click()
+      expect(
+        await until(
+          async () => asked.includes(1),
+          (x) => x,
+        ),
+      ).toBe(true)
+      expect(await s.getByRole('button', { name: '1d', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      // nothing active: the empty state names the filter that emptied it
+      patch = (r) => ({ ...r, rows: (r.rows as Record<string, unknown>[]).map((row) => ({ ...row, configured: 'inactive' })) })
+      await s.getByRole('button', { name: 'Active only', exact: true }).click()
+      expect(
+        await until(
+          () => s.textContent(),
+          (t) => (t ?? '').includes('No active models'),
+        ),
+      ).toContain('Active only')
+    } finally {
+      patch = null
+      world.act = seen
+      await page.close()
+    }
+  })
+
+  test('a header opens what its column says on hover and on focus, and a click still sorts', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const s = await openRanking(page)
+      const table = s.getByRole('table', { name: 'Model ranking' })
+      await table.waitFor()
+      const score = table.getByRole('button', { name: 'Score', exact: true })
+      await score.hover()
+      const panel = page.getByRole('dialog', { name: 'Score column' })
+      await panel.waitFor()
+      const words = (await panel.textContent()) ?? ''
+      expect(words).toContain('weighted mean')
+      expect(words).toContain('25/30/20/15/10')
+      // leaving the header closes it, and keyboard focus opens it again
+      await page.mouse.move(5, 5)
+      expect(
+        await until(
+          () => page.getByRole('dialog', { name: 'Score column' }).count(),
+          (n) => n === 0,
+        ),
+      ).toBe(0)
+      await table.getByRole('button', { name: 'Gate', exact: true }).focus()
+      await page.getByRole('dialog', { name: 'Gate column' }).waitFor()
+      await table.getByRole('button', { name: 'Time', exact: true }).focus()
+      await page.getByRole('dialog', { name: 'Time column' }).waitFor()
+      expect(
+        await until(
+          () => page.getByRole('dialog', { name: 'Gate column' }).count(),
+          (n) => n === 0,
+        ),
+      ).toBe(0)
+      // the title attribute is still nowhere
+      expect(await s.locator('[title]').count()).toBe(0)
+      // a click sorts as before
+      await sortBy(table, 'N')
+      expect(await table.getByRole('columnheader', { name: 'N', exact: true }).getAttribute('aria-sort')).toBe('descending')
+    } finally {
+      await page.close()
+    }
+  })
+
   test("the presets weigh the score the other way, and the human's own weights are kept", async () => {
     const page = await newPage({ viewport: { width: 1440, height: 900 } })
     try {

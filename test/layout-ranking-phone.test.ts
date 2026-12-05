@@ -56,6 +56,24 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a phone', () => {
         ),
       ).toBe(5)
       expect(await s.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      // a tap on a fact's name opens what its column says in the card, and sorts nothing
+      await s.getByRole('button', { name: 'About Score', exact: true }).first().tap()
+      const note = s.getByRole('note', { name: 'Score column' })
+      await note.waitFor()
+      expect(await note.textContent()).toContain('weighted mean')
+      await s.getByRole('button', { name: 'About Score', exact: true }).first().tap()
+      expect(
+        await until(
+          () => s.getByRole('note').count(),
+          (n) => n === 0,
+        ),
+      ).toBe(0)
+      // Active only and the 1d period are here too
+      await s.getByRole('button', { name: '1d', exact: true }).tap()
+      expect(await s.getByRole('button', { name: '1d', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      await s.getByRole('button', { name: 'Active only', exact: true }).tap()
+      expect(await s.getByRole('button', { name: 'Active only', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      expect(await s.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
     } finally {
       await page.close()
     }
