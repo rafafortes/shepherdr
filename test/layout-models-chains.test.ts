@@ -490,6 +490,40 @@ describe.skipIf(!browser)('Max at once, in the chain editor', () => {
     }
   })
 
+  test('desktop: a space row whose machine total binds below its own opens the editor at the machine, not at the space', async () => {
+    await reset()
+    // Everywhere holds pi's spark at 2; gtm's own backup would hold it at 5. The lower one binds — the machine's — so
+    // the editor must open there too: opened at the space, a save would write a sub-limit under the very cap shown
+    vm().set('task.fallback', 'pi', { space: 'gtm' })
+    vm().set('backup.model', 'spark/qwen3.8-flash-next-mlx4-mtp-tensorfold', { space: 'gtm' })
+    vm().set('models.maxAtOnce', 'pi.spark=5', { space: 'gtm' })
+    vm().set('models.maxAtOnce', 'pi.spark=2', 'all')
+    await emit()
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openModels(page)
+      const editor = await openEditor(page, '[data-cell="p:vm-str:gtm|task"]')
+      const cap = editor.locator('[data-chain="p:vm-str:gtm|task.1"] [data-cap]')
+      await showsCap(cap, '2 · pi · spark', 60)
+      expect(await cap.getAttribute('title')).toContain('Held by pi · spark=2, set Everywhere.')
+      expect(await cap.getAttribute('title')).toContain('pi · spark=5 at gtm also applies.')
+      await cap.click()
+      const pop = editor.getByRole('group', { name: /^Most pi\.spark/ })
+      await pop.first().waitFor({ timeout: 3000 })
+      // the editor starts at the machine, not at the space whose entry sits above it
+      expect(await pop.getByRole('radio', { name: 'This machine' }).isChecked()).toBe(true)
+      const tb = pop.getByRole('textbox', { name: /^Limit, from 1 to/ })
+      await tb.fill('3')
+      await pop.getByRole('button', { name: 'Save', exact: true }).click()
+      // the save writes at the machine (Everywhere's level while it sets none), and gtm's own entry is left alone
+      await showsCap(cap, '3 · pi · spark', 60)
+      expect(vm().pick('models.maxAtOnce', { space: 'gtm' }).value).toBe('pi.spark=5')
+    } finally {
+      await reset()
+      await page.close()
+    }
+  })
+
   test('the phone shows the value beside the entry and opens the same editor under it', async () => {
     await reset()
     vm().set('task.model', 'claude-opus-5-5', 'machine')

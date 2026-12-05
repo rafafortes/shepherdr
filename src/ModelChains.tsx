@@ -43,8 +43,11 @@ const entriesOf = (text: string): MaxEntry[] => {
 /** one entry's cap at a row, in words. The levels that bind the row: Everywhere's own entries on its row, this machine's
  *  (Everywhere's while it sets none) on the machine's row, and a space's own stacked on them on its spaces — read most
  *  specific first for the value shown; the block reads the machine's first, as models-matrix says on the step's mark. The
- *  entries hold lowercase patterns, as parseMaxAtOnce writes them */
-function capView(caps: CapsText, row: MatrixRow, pattern: string): { words: string; title: string; key: string; blocked: boolean; empty?: true } {
+ *  entries hold lowercase patterns, as parseMaxAtOnce writes them.
+ *
+ *  `machineBound` says the shown value is set outside this space's own entry (a machine row never has one): there the
+ *  editor opens at "This machine", or its save would write a space sub-limit under the very cap it shows. */
+function capView(caps: CapsText, row: MatrixRow, pattern: string): { words: string; title: string; key: string; blocked: boolean; empty?: true; machineBound?: boolean } {
   const k = pattern.toLowerCase()
   const machine = entriesOf(levelText('machine', { all: caps.all, machine: caps.machine, space: '' }))
   const own = row.kind === 'space' ? entriesOf(caps.spaces.find((s) => s.place === row.id)?.text ?? '') : []
@@ -59,19 +62,22 @@ function capView(caps: CapsText, row: MatrixRow, pattern: string): { words: stri
   // the editor opens on the entry that binds (the Limits page's CapEditor does the same), not always on the model key: a
   // provider-level entry (`pi.spark=2`) caps every model under it, and changing it there edits where that cap is set, never
   // a model key nothing else holds. With no entry yet the model key itself is the pattern to write.
-  if (!found) return { key: k, blocked: false, words: 'no cap', title: 'No cap for this model yet. Click to set one.', empty: true }
+  if (!found) return { key: k, blocked: false, words: 'no cap', title: 'No cap for this model yet. Click to set one.', empty: true, machineBound: false }
   // a space's own entry sits under the machine's total and both apply to every run there: what binds is the lower of the
   // two, so that is the value shown; the other is said in the title when they differ, never left to be found by guessing
   if (byOwn && wider && wider.max < byOwn.max) found = wider
   const holder = patternWords(found.pattern)
+  // the level that entry is set at, and whether it is a space row's binding entry from outside its own: there the editor
+  // opens at "This machine", or its save would write a space sub-limit under a cap the cell shows binds from elsewhere
   const where = at(!byOwn || found !== byOwn ? 'machine' : 'space')
+  const machineBound = row.kind === 'space' && found !== byOwn
   // the other level's entry, when it also holds this model at another number: "This machine's total (4) also applies."
   const other = found === byOwn ? wider : byOwn
   const also = other && other.max !== found.max ? ` ${patternWords(other.pattern)}=${other.max} at ${at(found === byOwn ? 'machine' : 'space')} also applies.` : ''
   // its own key: the number; a broader entry holding it: said in words, so the value's source shows (`2 · pi · spark`)
   return found.pattern === k
-    ? { key: found.pattern, blocked: false, words: `${found.max}`, title: `Its cap: ${holder}=${found.max}, set ${where}.${also} Click to change.` }
-    : { key: found.pattern, blocked: false, words: `${found.max} · ${holder}`, title: `Held by ${holder}=${found.max}, set ${where}.${also} Click to set its own.` }
+    ? { key: found.pattern, blocked: false, words: `${found.max}`, title: `Its cap: ${holder}=${found.max}, set ${where}.${also} Click to change.`, machineBound }
+    : { key: found.pattern, blocked: false, words: `${found.max} · ${holder}`, title: `Held by ${holder}=${found.max}, set ${where}.${also} Click to set its own.`, machineBound }
 }
 
 /** one entry's cap cell: the blocked words as text (the row's Unblock is its control), else the value's words as a button
@@ -440,10 +446,23 @@ export function ChainEditor({
               )}
               {capW && !capW.blocked && capOpen === entry.id ? (
                 // the same editor Limits & usage opens (the same three choices, the same write), drawn here because a
-                // popover would be painted under this editor's own; its scope selector says where the value is set from
-                // a space row's editor opens at this space, as the Limits page's does: where its own value would be written
+                // popover would be painted under this editor's own; its scope selector says where the value is set from.
+                // Keyed by the entry it binds, so changing that entry's model while it is open remounts it with the new
+                // model's draft rather than saving the old number at the new model. It opens at the level the shown value
+                // is set at: a space row whose machine or provider entry binds opens at "This machine" (a save there
+                // would otherwise write a space sub-limit under the very cap it shows), and only a space row whose own
+                // entry binds opens at that space, as the Limits page's does.
                 <div className="pt-1">
-                  <CapEditor name={capW.key} pattern={capW.key} caps={m.caps} phone={phone} space={spaceKey} onClose={() => setCapOpen(null)} onSaved={onCapsChanged} />
+                  <CapEditor
+                    key={capW.key}
+                    name={capW.key}
+                    pattern={capW.key}
+                    caps={m.caps}
+                    phone={phone}
+                    space={capW.machineBound ? undefined : spaceKey}
+                    onClose={() => setCapOpen(null)}
+                    onSaved={onCapsChanged}
+                  />
                 </div>
               ) : null}
             </li>
