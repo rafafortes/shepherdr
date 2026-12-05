@@ -6,6 +6,7 @@
 // here, so they cannot disagree on which key is which.
 import { MAX_BACKUPS } from './chain-length.ts'
 import { MIN_PRIORITY_KEY } from './kept-models.ts'
+import { POLICY_KEYS } from './model-policy.ts'
 import { TIERS_KEY } from './model-tiers.ts'
 import { RAISED_LEVELS, type RaisedLevel } from './priority.ts'
 
@@ -74,5 +75,7 @@ export const CAPS_KEY = 'models.maxAtOnce'
 
 /** whether a Settings key is the human's alone: a coordinator's chat and a task's agent never set or unset it, as they never
  *  choose the models of a priority, their own limit on it, a cap (a 0 that blocks a model, and the Unblock that lifts it),
- *  or the tier of a model (models.tiers), which a task would otherwise rank its own choices by */
-export const humanOnlyKey = (key: string): boolean => key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || key === TIERS_KEY || levelKeyOf(key) !== undefined
+ *  the tier of a model (models.tiers), which a task would otherwise rank its own choices by, or the model policy and what
+ *  it may offer or order (models.policy*), which would otherwise change the chain a task runs on */
+export const humanOnlyKey = (key: string): boolean =>
+  key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || key === TIERS_KEY || POLICY_KEYS.includes(key) || levelKeyOf(key) !== undefined

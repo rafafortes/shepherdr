@@ -4,7 +4,8 @@
 // builders on a fixed clock.
 import { describe, expect, test } from 'bun:test'
 import type { ModelEvidence } from '../server/live/model-evidence.ts'
-import { type ChainEntry, type ChainSlot, type PolicyModel, type PolicyRules, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
+import { type ChainSlot, type PolicyModel, type PolicyRules, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
+import type { ChainEntry } from '../shared/model-policy.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-05T12:00:00Z')

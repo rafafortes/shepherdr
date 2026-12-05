@@ -99,6 +99,7 @@ import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
 import { type CatalogNews, ModelCatalog, newsOf, tierIn } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
+import { ModelPolicy, offView, POLICY_ON_MAIN, PolicyStore, policyAnswer } from './model-policy-run.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
 import { capsTextOf, configuredOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
@@ -349,6 +350,13 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private profileStore = new ProfileStore()
   /** the models each CLI lists, by when each was first and last seen (model-catalog.ts), kept in model-catalog.json */
   catalog = new ModelCatalog()
+  /** the model policy (model-policy-run.ts): its proposals for the tasks' chain, kept in model-policy.json; main machine only */
+  private policyStore = new PolicyStore()
+  policy = new ModelPolicy(
+    this.policyStore,
+    (now) => ({ settings: this.settings, catalog: this.catalog.view(now, tierIn(this.settings)), tasks: this.evalLedger.allTasks(), spaces: this.matrixSpaces() }),
+    (keys) => this.policyWritten(keys),
+  )
   profiles = new Profiles(
     this.profileStore,
     () => this.profileSite(),
@@ -2606,6 +2614,12 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** a profile wrote these settings: each key's follow-up, as the setting action gives it */
   private profilesWritten(changes: Change[]) {
     for (const key of new Set(changes.map((c) => c.key))) this.settingChanged(key)
+    this.emit('snapshot')
+  }
+
+  /** the model policy applied or undid a proposal: each key's follow-up, as a profile's write gets it */
+  private policyWritten(keys: string[]) {
+    for (const key of new Set(keys)) this.settingChanged(key)
     this.emit('snapshot')
   }
 
@@ -5054,6 +5068,15 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       case 'model-catalog':
         if (a.refresh) await this.refreshCatalog()
         return this.catalog.view(Date.now(), tierIn(this.settings))
+      case 'model-policy':
+        // a worker keeps no policy: it answers the view with the policy off
+        return BOX ? offView(Date.now()) : this.policy.view(Date.now())
+      case 'model-policy-apply':
+      case 'model-policy-dismiss':
+      case 'model-policy-undo':
+        // the human's own request, on the main machine only; the answer is the view after it
+        if (BOX) return { ok: false, error: POLICY_ON_MAIN, policy: offView(Date.now()) }
+        return policyAnswer(this.policy, a, Date.now())
       case 'ranking-weights': {
         const weights = this.evalLedger.setCustomWeights(a.weights)
         this.emit('snapshot')

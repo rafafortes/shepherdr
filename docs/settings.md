@@ -367,6 +367,19 @@
   `shepherdr set models.tiers "opencode.opencode-go/*=mid, pi.spark/*=local" --machine`; `off` keeps no entry, so only the
   rules apply. It is set Everywhere or at this machine, never per space, and only by the human: a coordinator's chat and a
   task's agent cannot set it. A bad tier, a bad pattern or a pattern given twice is refused where it is set.
+- **Model policy** (`models.policy`, the Machine section, under the tiers): `off` (the default) proposes nothing; `suggest`
+  plans changes to the tasks' chain from each model's tier, whether its CLI still lists it, its cap, and the evidence of its
+  finished tasks: a model that left its list is taken out, a top-tier one is kept for review, one taken off for its own faults
+  often enough moves to the end, a free model the policy may offer is tried after the last free position, and the chain is
+  put in tier order. A proposal is applied only when the human applies it, all of its changes at once, and an undo puts back
+  each value it replaced. It is set Everywhere or at this machine, and only by the human.
+- **Free models the policy may offer** (`models.policy.admit`, under the model policy): glob patterns on model keys, comma
+  separated, naming whose free models the policy may propose: the default is `opencode.opencode/*, opencode.opencode-go/*,
+  pi.commandcode/*`; `off` offers none. A free model the CLI lists and the chain does not run yet is proposed only when it
+  matches a pattern here. At most 50 patterns, each given once.
+- **Tiers of the tasks' chain, in order** (`models.policy.order`, under the model policy): the tiers the policy puts the
+  tasks' chain in, in this order, each one of `free`, `local`, `mid` or `top`, none twice, at least one. The default is
+  `free, local, mid`; a position of a tier not listed is never moved.
 - Secrets (How Shepherdr runs) holds the keys, tokens and passwords agents use, by name: add, replace and remove them
   in masked boxes, Everywhere, for a machine or for a space; the most specific one wins. An agent that needs one asks
   with `shepherdr secret ask NAME --why "…"`: its chat shows a masked box, and the agent is told by name once it is

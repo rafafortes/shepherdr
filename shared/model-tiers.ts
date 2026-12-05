@@ -20,8 +20,9 @@ export interface TierEntry {
 /** the most entries the text holds: a runaway text is refused, as the caps' text is */
 const MAX_TIER_ENTRIES = 100
 
-/** a pattern: letters, digits and . _ - / : and the * that matches any run, all lowercase once read */
-const TIER_PATTERN = /^[a-z0-9._/:*-]+$/
+/** a pattern: letters, digits and . _ - / : and the * that matches any run, all lowercase once read (the model policy's admit
+ *  patterns follow the same rule) */
+export const TIER_PATTERN = /^[a-z0-9._/:*-]+$/
 
 /** the tiers a model has when the settings name none. Claude Code's list names no price, so its models' tiers are written
  *  here. claude* also matches an extra account, such as claude-ceo/claude-haiku-5-5 */

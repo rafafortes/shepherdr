@@ -84,6 +84,7 @@ import { modelsMatrix } from '../live/models-matrix.ts'
 import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, type TaskFact } from '../live/models-summary.ts'
 import { ProfileSchedules } from '../live/profile-schedule.ts'
 import { ProfileStore, Profiles, type Site } from '../live/profiles.ts'
+import { ModelPolicy, policyAnswer, PolicyStore } from '../live/model-policy-run.ts'
 import { periodOf, periodWords, providerOf, type UsagePeriod, usageWindow } from '../live/usage-ledger.ts'
 import { demoQuota, demoQuotaHold, demoUsage } from './usage.ts'
 import { switchLastOf } from '../live/quota-switch.ts'
@@ -280,6 +281,16 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
   profiles = new Profiles(
     this.profileStore,
     () => this.profileSite(),
+    () => {
+      this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
+      this.emit('snapshot')
+    },
+  )
+  /** Settings → Models → policy in the demo: its proposals over the demo's settings, catalog and finished tasks, kept in memory
+   *  (model-policy-run.ts); the demo's Settings are set to suggest, so the plan has its proposals */
+  policy = new ModelPolicy(
+    new PolicyStore(true),
+    (now) => ({ settings: this.stores[D.DEMO_HOST], catalog: this.catalog.view(now, tierIn(this.stores[D.DEMO_HOST])), tasks: this.evals.allTasks(), spaces: this.matrixSpaces() }),
     () => {
       this.sections = D.settings(this.stores, this.checklists, this.pluginsOff)
       this.emit('snapshot')
@@ -1265,6 +1276,12 @@ export class DemoWorld extends Emitter<SourceEvents> implements Source {
       case 'model-catalog':
         // the demo reads no CLI, so a refresh has nothing to read: the catalog it holds answers, with the demo's own tiers
         return this.catalog.view(Date.now(), tierIn(this.stores[D.DEMO_HOST]))
+      case 'model-policy':
+        return this.policy.view(Date.now())
+      case 'model-policy-apply':
+      case 'model-policy-dismiss':
+      case 'model-policy-undo':
+        return policyAnswer(this.policy, a, Date.now())
       case 'ranking-weights': {
         const weights = this.evals.setCustomWeights(a.weights)
         this.emit('snapshot')

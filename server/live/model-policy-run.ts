@@ -1,0 +1,305 @@
+// The model policy's run: the planner (model-policy.ts) given this machine's settings, its model catalog and its finished
+// tasks, and the proposals the human applies, dismisses or undoes. Suggest only proposes: with the policy off nothing is
+// planned, applied or kept, and an applied proposal is one write of the settings (all of it or none) that keeps an undo point.
+// An undo puts back each value the apply replaced, and only where it still reads as the apply left it. Kept in
+// model-policy.json in Shepherdr's home; a world of its own (the demo's) keeps it in memory.
+import { patternOf } from '../../shared/available-models.ts'
+import type { ModelCatalogView } from '../../shared/model-catalog.ts'
+import { blockInLevel, CAP_KEY, providerOfKey, withEntry } from '../../shared/model-caps.ts'
+import {
+  type ChainEntry,
+  type ModelPolicyView,
+  type PolicyApplied,
+  type PolicyLevel,
+  type PolicyMode,
+  POLICY_ADMIT_KEY,
+  POLICY_KEY,
+  POLICY_ORDER_KEY,
+  type PolicyWrite,
+  type Proposal,
+  parseAdmit,
+  parseOrder,
+} from '../../shared/model-policy.ts'
+import { tierOf } from '../../shared/model-tiers.ts'
+import { home, readJson, writeJson } from '../store.ts'
+import type { EvalTaskRecord } from './eval-ledger.ts'
+import { canonicalModel, type Evidence, modelEvidence } from './model-evidence.ts'
+import { type ChainSlot, type PolicyModel, type PolicyPlan, type PolicyRules, planModels, POLICY_RULES } from './model-policy.ts'
+import { excludedKey, scopeKeyOf } from './models.ts'
+import { isLocal, keyOf } from './models-summary.ts'
+import { ownAt } from './profiles.ts'
+import { CLI_NAME, kindOf, roleKeys, type Settings } from './settings.ts'
+
+const DAY = 86_400_000
+/** the most applied proposals kept: an undo reaches back through them, the newest last */
+const APPLIED_KEEP = 50
+/** how long a dismissed proposal stays out of the plan */
+const DISMISS_DAYS = 30
+
+/** what a worker answers: the policy is kept and run on the main machine only */
+export const POLICY_ON_MAIN = 'The model policy runs on the main machine.'
+const OFF = 'The model policy is off.'
+const STALE = 'That proposal no longer holds: the settings or the model lists changed. Look at the plan again.'
+const NOT_PLANNED = 'There is no such proposal now: look at the plan again.'
+const NOTHING_TO_UNDO = 'Nothing to undo: no applied proposal of that id is left.'
+const CHANGED = 'Its settings changed since it was applied: change them by hand.'
+
+/** the view of a policy that is off, or kept on the main machine: nothing is planned, and the chain is not read */
+export const offView = (now: number): ModelPolicyView => ({ mode: 'off', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: now })
+
+interface PolicyFile {
+  /** when each dismissed proposal was dismissed, by its id */
+  dismissed: Record<string, number>
+  applied: PolicyApplied[]
+}
+
+/** model-policy.json: the dismissed proposals and the applied ones */
+export class PolicyStore {
+  f: PolicyFile
+  private dir: string | null
+
+  constructor(memory = false) {
+    this.dir = memory ? null : home()
+    const raw = this.dir ? readJson<Partial<PolicyFile>>('model-policy.json', {}, this.dir) : {}
+    this.f = { dismissed: raw.dismissed ?? {}, applied: Array.isArray(raw.applied) ? raw.applied : [] }
+  }
+
+  save() {
+    if (this.dir) writeJson('model-policy.json', this.f, this.dir)
+  }
+}
+
+/** what the plan reads: this machine's settings, the catalog at the time, the finished tasks, and the spaces the settings name */
+interface PolicySite {
+  settings: Settings
+  catalog: ModelCatalogView
+  tasks: EvalTaskRecord[]
+  spaces: { key: string; name: string }[]
+}
+
+/** the mode the settings give this machine: suggest when it reads so, else off */
+const modeOf = (s: Settings): PolicyMode => (s.pick(POLICY_KEY, 'machine').value.trim().toLowerCase() === 'suggest' ? 'suggest' : 'off')
+
+/** the level a key is read and written at: this machine's own when it sets the key, else Everywhere's */
+const levelOf = (s: Settings, key: string): PolicyLevel => (s.pick(key, 'machine').from === 'machine' ? 'machine' : 'all')
+
+/** the planner's rules as the settings give them: the tiers in their order, and the free models it may offer (none while the
+ *  policy is off, or when the text can't be read) */
+function rulesOf(s: Settings): PolicyRules {
+  const admit = parseAdmit(s.pick(POLICY_ADMIT_KEY, 'machine').value)
+  const order = parseOrder(s.pick(POLICY_ORDER_KEY, 'machine').value)
+  return { ...POLICY_RULES, order: order.ok ? order.tiers : POLICY_RULES.order, admit: admit.ok && modeOf(s) === 'suggest' ? admit.patterns : [] }
+}
+
+/** the level the tasks' chain is read and written at: this machine's own when it sets any key of the chain itself, so that every
+ *  key reads as this machine reads it and a write is not shadowed; Everywhere's otherwise */
+const chainLevelOf = (s: Settings): PolicyLevel => (roleKeys('task').some((k) => s.pick(k, 'machine').from === 'machine') ? 'machine' : 'all')
+
+/** the tasks' chain as this machine reads it, and the level it is read from */
+function chainOf(s: Settings): { level: PolicyLevel; chain: ChainEntry[] } {
+  const level = chainLevelOf(s)
+  return { level, chain: s.chainAt('task', level) }
+}
+
+/** the chain's positions as the planner reads them: a position whose CLI names a kind is on, and it runs that kind's key */
+function slotsOf(chain: ChainEntry[]): ChainSlot[] {
+  return chain.map((entry) => {
+    const kind = kindOf(entry.cli)
+    return kind ? { entry, on: true, key: keyOf(kind, entry.model) } : { entry, on: false }
+  })
+}
+
+/** the word a chain entry names a kind by: the settings keep a CLI by its name (Claude Code, pi), not by its kind */
+const cliWordOf = (kind: string): string => CLI_NAME[kind] ?? kind
+
+/** a key's evidence, and its model's under every key (the same model served by another provider, or as a free offer) */
+const evidenceOf = (key: string, ev: Evidence) => ({ evidence: ev.byKey.get(key), evidenceModel: ev.byModel.get(canonicalModel(key)) })
+
+/** what is known of each model the planner may touch: every model the catalog keeps, then each model a position runs that the
+ *  catalog does not hold (an extra account, a model named by hand). Those are listed, since what the catalog does not know is
+ *  never retired, and they have no cap of their own */
+function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence): PolicyModel[] {
+  const s = site.settings
+  const caps = s.maxAtOnce()
+  const tiers = s.tiers()
+  const capOf = (key: string) => caps.find((e) => e.pattern === key.toLowerCase())?.max ?? null
+  const known = site.catalog.entries.map(
+    (row): PolicyModel => ({
+      key: row.key,
+      cli: cliWordOf(row.kind),
+      model: row.id,
+      kind: row.kind,
+      label: row.label,
+      tier: row.tier,
+      listed: row.gone === undefined,
+      gone: row.gone,
+      firstSeen: row.firstSeen,
+      free: row.free,
+      context: row.meta?.context,
+      allowed: !excludedKey(row.key),
+      cap: capOf(row.key),
+      blocked: blockInLevel(caps, row.key) !== undefined,
+      ...evidenceOf(row.key, ev),
+    }),
+  )
+  const kept = new Set(known.map((m) => m.key))
+  const extra: PolicyModel[] = []
+  for (const slot of slots) {
+    if (!slot.on || slot.key === undefined || kept.has(slot.key)) continue
+    const key = slot.key
+    kept.add(key)
+    extra.push({
+      key,
+      cli: slot.entry.cli,
+      model: slot.entry.model,
+      kind: kindOf(slot.entry.cli) ?? slot.entry.cli,
+      label: slot.entry.model,
+      tier: tierOf(key, { local: isLocal(providerOfKey(key)) }, tiers),
+      listed: true,
+      allowed: true,
+      cap: null,
+      blocked: false,
+      ...evidenceOf(key, ev),
+    })
+  }
+  return [...known, ...extra]
+}
+
+/** the plan of this machine's tasks' chain now: the proposals and the notes the planner makes (none while the policy is off) */
+function planOf(site: PolicySite, now: number): PolicyPlan {
+  const s = site.settings
+  const slots = slotsOf(chainOf(s).chain)
+  return planModels({ now, chain: slots, models: modelsOf(site, slots, modelEvidence(site.tasks, { now })), rules: rulesOf(s) })
+}
+
+/** one value a proposal writes: the key, the value and the level it is written at */
+interface Wanted {
+  key: string
+  value: string
+  level: PolicyLevel
+}
+
+/** the writes that make a proposal hold: its chain at the level the chain is read from, its cap and its list. Only a value that
+ *  reads differently now is written, so an apply never writes what the settings already say */
+function writesOf(s: Settings, p: Proposal): Wanted[] {
+  const chainLevel = chainLevelOf(s)
+  const out: Wanted[] = s.chainWrites('task', p.chain, chainLevel).map((w) => ({ key: w.key, value: w.value, level: chainLevel }))
+  if (p.caps?.length) {
+    const level = levelOf(s, CAP_KEY)
+    out.push({ key: CAP_KEY, value: p.caps.reduce((text, c) => withEntry(text, c.key.toLowerCase(), c.cap), s.pick(CAP_KEY, level).value), level })
+  }
+  // the planner offers a model only where its CLI's list leaves it out, so the pattern is added: a list that says none is replaced
+  // by it, any other list gets it appended. An empty or all list covers every model and is left alone
+  for (const a of p.allow ?? []) {
+    const key = scopeKeyOf(a.kind)
+    const level = levelOf(s, key)
+    const text = s.pick(key, level).value.trim()
+    if (!text || text.toLowerCase() === 'all') continue
+    out.push({ key, value: text.toLowerCase() === 'none' ? patternOf(a.model) : `${text}, ${patternOf(a.model)}`, level })
+  }
+  return out.filter((w) => s.pick(w.key, w.level).value !== w.value)
+}
+
+/** the note for the spaces that set a key of the tasks' chain themselves: this plan reads and writes this machine's chain only, so
+ *  their chains are not reached. One note names up to five of them; none when no space sets one */
+const SPACES_NAMED = 5
+function spacesNote(site: PolicySite): string[] {
+  const s = site.settings
+  const keys = roleKeys('task')
+  const named = site.spaces.filter((sp) => keys.some((k) => s.pick(k, { space: sp.key }).from === 'space')).map((sp) => sp.name)
+  if (!named.length) return []
+  const shown = named.slice(0, SPACES_NAMED)
+  const rest = named.length - shown.length
+  const names = rest ? [...shown, `${rest} more`] : shown
+  const list = names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+  return [named.length === 1 ? `${list} sets its own tasks' chain, which this plan does not reach.` : `${list} set their own tasks' chain, which this plan does not reach.`]
+}
+
+/** the policy: its view, and the apply, dismiss and undo of its proposals. `written` is told each key an apply or an undo wrote */
+export class ModelPolicy {
+  constructor(
+    private store: PolicyStore,
+    /** what the plan reads at a time: this machine's settings, the catalog as it is then and the finished tasks */
+    private site: (now: number) => PolicySite,
+    /** the caller's own follow-up for the keys a write changed (the settings' follow-up, the snapshot) */
+    private written: (keys: string[]) => void,
+  ) {}
+
+  /** the policy as the screen reads it. Off: the chain and the applied proposals only; suggest: the proposals not dismissed too */
+  view(now: number): ModelPolicyView {
+    const site = this.site(now)
+    const s = site.settings
+    const { level, chain } = chainOf(s)
+    const applied = this.store.f.applied.map((a) => ({ ...a }))
+    if (modeOf(s) === 'off') return { mode: 'off', level, chain, proposals: [], notes: [], dismissed: 0, applied, at: now }
+    const plan = planOf(site, now)
+    const hidden = this.hidden(now)
+    const proposals = plan.proposals.filter((p) => !hidden.has(p.id))
+    return { mode: 'suggest', level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
+  }
+
+  /** applies a proposal of the plan, in suggest mode only: its chain, its cap and its list in one write of the settings, all of it
+   *  or none. The values it replaces are kept as an undo point */
+  apply(id: string, now: number): { ok: true; applied: PolicyApplied } | { ok: false; error: string } {
+    const site = this.site(now)
+    const s = site.settings
+    if (modeOf(s) === 'off') return { ok: false, error: OFF }
+    const hidden = this.hidden(now)
+    const p = planOf(site, now).proposals.find((x) => x.id === id && !hidden.has(x.id))
+    if (!p) return { ok: false, error: STALE }
+    const before = writesOf(s, p).map((w) => ({ ...w, from: ownAt(s, w.key, w.level) }))
+    const r = s.setMany(before.map(({ key, value, level }) => ({ key, value, level })))
+    if (!r.ok) return { ok: false, error: r.error ?? 'Nothing was applied.' }
+    const writes: PolicyWrite[] = before.map(({ key, level, from }) => ({ key, level, from, to: ownAt(s, key, level) }))
+    const applied: PolicyApplied = { id, at: now, title: p.title, writes }
+    this.store.f.applied = [...this.store.f.applied, applied].slice(-APPLIED_KEEP)
+    this.store.save()
+    this.written([...new Set(writes.map((w) => w.key))])
+    return { ok: true, applied }
+  }
+
+  /** keeps a proposal of the plan out of the plan for DISMISS_DAYS */
+  dismiss(id: string, now: number): { ok: boolean; error?: string } {
+    const site = this.site(now)
+    const planned = modeOf(site.settings) === 'suggest' && planOf(site, now).proposals.some((p) => p.id === id)
+    if (!planned) return { ok: false, error: NOT_PLANNED }
+    const f = this.store.f
+    f.dismissed = { ...Object.fromEntries(Object.entries(f.dismissed).filter(([, at]) => now - at < DISMISS_DAYS * DAY)), [id]: now }
+    this.store.save()
+    return { ok: true }
+  }
+
+  /** puts back what the latest applied proposal of the id replaced, where each value still reads as the apply left it. A value
+   *  changed since is not put back: the undo is refused, and says so */
+  undo(id: string, now: number): { ok: boolean; error?: string } {
+    const rec = [...this.store.f.applied].reverse().find((a) => a.id === id && a.undone === undefined)
+    if (!rec) return { ok: false, error: NOTHING_TO_UNDO }
+    const s = this.site(now).settings
+    if (rec.writes.some((w) => ownAt(s, w.key, w.level) !== w.to)) return { ok: false, error: CHANGED }
+    const r = s.setMany(rec.writes.map((w) => ({ key: w.key, value: w.from, level: w.level })))
+    if (!r.ok) return { ok: false, error: r.error }
+    rec.undone = now
+    this.store.save()
+    this.written([...new Set(rec.writes.map((w) => w.key))])
+    return { ok: true }
+  }
+
+  /** the ids dismissed within the last DISMISS_DAYS days */
+  private hidden(now: number): Set<string> {
+    return new Set(
+      Object.entries(this.store.f.dismissed)
+        .filter(([, at]) => now - at < DISMISS_DAYS * DAY)
+        .map(([id]) => id),
+    )
+  }
+}
+
+/** the answer to one of the three writes the screen makes: whether it held, why not, and the view after it */
+export function policyAnswer(
+  policy: ModelPolicy,
+  a: { type: 'model-policy-apply' | 'model-policy-dismiss' | 'model-policy-undo'; id: string },
+  now: number,
+): { ok: boolean; error?: string; policy: ModelPolicyView } {
+  const r = a.type === 'model-policy-apply' ? policy.apply(a.id, now) : a.type === 'model-policy-dismiss' ? policy.dismiss(a.id, now) : policy.undo(a.id, now)
+  return { ok: r.ok, ...(r.ok ? {} : { error: r.error }), policy: policy.view(now) }
+}

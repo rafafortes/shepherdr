@@ -13,6 +13,18 @@ import { EXTRA_BACKUPS, MAX_BACKUPS } from '../../shared/chain-length.ts'
 import type { SetBy } from '../../shared/brief.ts'
 import { formatMinPriority, MIN_PRIORITY_KEY, parseMinPriority, type KeptEntry } from '../../shared/kept-models.ts'
 import { fitToProviders, formatMaxAtOnce, type Lowered, loweredWords, type MaxEntry, parseMaxAtOnce, toHarnessPatterns } from '../../shared/model-caps.ts'
+import {
+  formatAdmit,
+  formatOrder,
+  parseAdmit,
+  parseOrder,
+  POLICY_ADMIT_DEFAULT,
+  POLICY_ADMIT_KEY,
+  POLICY_KEY,
+  POLICY_MODES,
+  POLICY_ORDER_DEFAULT,
+  POLICY_ORDER_KEY,
+} from '../../shared/model-policy.ts'
 import { formatTiers, parseTiers, TIERS_DEFAULT, TIERS_KEY, type TierEntry } from '../../shared/model-tiers.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
@@ -822,6 +834,32 @@ export const CATALOG: Section[] = [
         levels: ['all', 'machine'],
         hint: 'Gives each model a tier, free, local, mid or top, which shepherdr models catalog shows; nothing runs by it yet. The first rule that holds decides: an entry (pattern=tier, where * matches any characters: claude*/*haiku*=mid, opencode.opencode-go/*=mid, pi.spark/*=local), else local (this machine’s own model server), else free (a price of 0, or a -free or :free name), else a known price (mid up to $6 of output per million tokens, top above). A model none of them gives has no tier. Set Everywhere or at this machine. Off: no entries, the rules alone. Only the human sets it.',
       },
+      {
+        // the model policy (shared/model-policy.ts, server/live/model-policy-run.ts): off, or suggest, which proposes changes to
+        // the tasks' chain and applies one only when the human asks for it. Set Everywhere or at this machine, as the tiers are
+        label: 'Model policy',
+        key: POLICY_KEY,
+        value: 'off',
+        options: [...POLICY_MODES],
+        levels: ['all', 'machine'],
+        hint: 'Off (the default): nothing is proposed. Suggest: the policy proposes changes to the tasks’ chain, from the tiers, the lists the CLIs offer and the finished tasks, and a proposal is applied only when the human applies it. Set Everywhere or at this machine. Only the human sets it.',
+      },
+      {
+        label: 'Free models the policy may offer',
+        key: POLICY_ADMIT_KEY,
+        value: POLICY_ADMIT_DEFAULT,
+        text: true,
+        levels: ['all', 'machine'],
+        hint: 'The model keys the policy may offer a free model from, as patterns separated by commas (* matches any characters): opencode.opencode/*, pi.commandcode/*. A free model that matches and that the CLI lists, and that the chain does not run yet, is proposed for the chain. Off: none is offered. Set Everywhere or at this machine. Only the human sets it.',
+      },
+      {
+        label: 'Tiers of the tasks’ chain, in order',
+        key: POLICY_ORDER_KEY,
+        value: POLICY_ORDER_DEFAULT,
+        text: true,
+        levels: ['all', 'machine'],
+        hint: 'The tiers the policy puts the tasks’ chain in, in this order: free, local, mid. A position of a tier not listed here is not moved. Set Everywhere or at this machine. Only the human sets it.',
+      },
     ],
   },
   {
@@ -1348,6 +1386,13 @@ export class Settings {
         // kept as parsed: the pattern lowercased, the tiers in the order written, off for none
         const p = parseTiers(value)
         if (p.ok) value = formatTiers(p.entries)
+      } else if (key === POLICY_ADMIT_KEY) {
+        // the admit patterns lowercased and joined, off for none
+        const p = parseAdmit(value)
+        if (p.ok) value = formatAdmit(p.patterns)
+      } else if (key === POLICY_ORDER_KEY) {
+        const p = parseOrder(value)
+        if (p.ok) value = formatOrder(p.tiers)
       } else if (key === 'models.maxAtOnce') {
         // old provider names are written in the harness form, and a model's own limit above its provider's is lowered to it:
         // the note says what was kept instead
@@ -2289,6 +2334,14 @@ export function refuse(key: string, value: string): string | undefined {
   }
   if (key === TIERS_KEY) {
     const p = parseTiers(value)
+    if (!p.ok) return p.error
+  }
+  if (key === POLICY_ADMIT_KEY) {
+    const p = parseAdmit(value)
+    if (!p.ok) return p.error
+  }
+  if (key === POLICY_ORDER_KEY) {
+    const p = parseOrder(value)
     if (!p.ok) return p.error
   }
   // a space's extra launch flags (SHEP-266): checked against that CLI at set time, like a task's --flags. An empty

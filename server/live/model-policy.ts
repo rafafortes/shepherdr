@@ -3,16 +3,10 @@
 // own finished tasks. It only proposes. The operator applies a proposal or dismisses it, so a rule that is wrong costs a
 // click and never a task. Pure: it reads no file and changes nothing; the caller gives it the facts, and every proposal is
 // computed against the chain as it was given, so each one can be applied or dismissed on its own.
+import type { ChainEntry, Proposal } from '../../shared/model-policy.ts'
 import { matchesKey, type Tier } from '../../shared/model-tiers.ts'
 import { contextWords } from './model-catalog.ts'
 import { type ModelEvidence, wilson } from './model-evidence.ts'
-
-/** one position of the chain, as the settings keep it: an off position has cli 'off' */
-export interface ChainEntry {
-  cli: string
-  model: string
-  effort: string
-}
 
 /** one position of the chain with what the planner knows of it: whether the position is on, and the model key it runs (none
  *  for an off position, or one whose model has no key) */
@@ -68,23 +62,6 @@ export const POLICY_RULES: PolicyRules = {
   minRan: 8,
   leftLow: 0.15,
   maxAdmit: 10,
-}
-
-export type ProposalKind = 'retire' | 'reserve' | 'demote' | 'admit' | 'reorder'
-
-export interface Proposal {
-  id: string
-  kind: ProposalKind
-  /** the model it is about (none for a reorder) */
-  key?: string
-  title: string
-  why: string[]
-  /** the whole chain after it, same length as the one given */
-  chain: ChainEntry[]
-  /** cap entries to write with it */
-  caps?: { key: string; cap: number }[]
-  /** models to add to their CLI's available list with it */
-  allow?: { kind: string; model: string }[]
 }
 
 export interface PolicyPlan {

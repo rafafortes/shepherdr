@@ -2113,6 +2113,14 @@ export type Action =
   /** the models each CLI lists, with when each was first and last seen (model-catalog.ts), as a ModelCatalogView (read only).
    *  refresh: each CLI's list is read first */
   | { type: 'model-catalog'; refresh?: boolean }
+  /** the model policy as it stands (read only): its mode, the tasks' chain, the proposals not dismissed and the applied ones */
+  | { type: 'model-policy' }
+  /** apply a proposal of the policy's plan (suggest mode only): its chain, cap and list in one write, all of it or none */
+  | { type: 'model-policy-apply'; id: string }
+  /** keep a proposal of the plan out of it for 30 days */
+  | { type: 'model-policy-dismiss'; id: string }
+  /** put back what an applied proposal replaced, where the settings still read as it left them */
+  | { type: 'model-policy-undo'; id: string }
   /** Settings → Models → Ranking: what the human's own preset weighs (model-eval.json keeps it) */
   | { type: 'ranking-weights'; weights: RankingWeights }
   /** what the human says of a finished task's work (null clears it): its rating of the model that did it */

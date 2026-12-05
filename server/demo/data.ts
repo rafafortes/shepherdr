@@ -756,7 +756,8 @@ export function settingStores() {
     // vm-str sets the chains of two priorities for the tasks' agents (Models by priority): the rest follow Normal
     'vm-str': new Settings({
       everywhere: { 'time.zone': DEMO_ZONE },
-      machine: { 'task.effort': 'high', ...DEMO_LEVEL_CHAINS },
+      // the model policy in suggest mode, so the demo's plan proposes a free model its catalog holds (opencode/demo-nova-free)
+      machine: { 'task.effort': 'high', ...DEMO_LEVEL_CHAINS, 'models.policy': 'suggest' },
       spaces: { gtm: { 'task.agent': 'Codex', 'space.maxTasks': '2' } },
     }),
     mac: new Settings({ everywhere: { 'time.zone': DEMO_ZONE }, machine: { 'machine.maxTasks': '3' }, spaces: {} }),

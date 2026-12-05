@@ -43,6 +43,7 @@ process.env.SHEPHERDR_BOX = JSON.stringify({ label: 'faraway', target: 'faraway.
 const { LiveSource } = await import('../server/live/source.ts')
 const { placeId } = await import('../server/live/places.ts')
 const { PROFILES_ON_MAIN } = await import('../server/live/profiles.ts')
+const { POLICY_ON_MAIN } = await import('../server/live/model-policy-run.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
@@ -251,5 +252,15 @@ describe('a worker for another machine', () => {
     expect(((await src.act({ type: 'model-catalog', refresh: true })) as { entries: unknown[] }).entries).toEqual([])
     // and no news of a model reaches the home chat from a worker
     expect(src.chats.log(placeId.home()).posted.filter((p) => p.id.startsWith('model-catalog:'))).toEqual([])
+  })
+
+  test('the model policy runs on the main machine: a worker answers it off and writes none', async () => {
+    expect(await src.act({ type: 'model-policy' })).toEqual({ mode: 'off', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: expect.any(Number) })
+    for (const a of [
+      { type: 'model-policy-apply', id: 'x' },
+      { type: 'model-policy-dismiss', id: 'x' },
+      { type: 'model-policy-undo', id: 'x' },
+    ] as const)
+      expect(await src.act(a)).toMatchObject({ ok: false, error: POLICY_ON_MAIN, policy: { mode: 'off', proposals: [] } })
   })
 })
