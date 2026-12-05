@@ -219,12 +219,15 @@
   API), `opencode.opencode-go` (OpenCode's Go plan). A single-account CLI uses its own name alone: `claude` for Claude
   Code's models, `codex` for Codex's, `agy` for Antigravity's. Each such row has its own limit, usage, quota and run-outs:
   pi's Anthropic API and Claude Code's subscription share none of them. The DGX Spark takes four requests at once, so
-  `pi.spark=4` is the cap that keeps Shepherdr from sending it a fifth. It has
+  `pi.spark=4` is the cap that keeps Shepherdr from sending it a fifth. It is edited on Limits & usage, and beside each
+  entry of a chain in the Routing table's editor (below). It has
   **two scopes, both applied** (Settings → Space, next to Max tasks of this space working at once; Everywhere, this machine,
   or one space). The machine's total is the value at this machine or Everywhere: it counts every space's runs together.
   A space's value is its **sub-limit**: its own runs only, inside the machine's total, and it never replaces the total
   (a space with no value of its own reads the machine's, the same entries). `pi.spark=4` at the machine and `pi.spark=2` for
-  `lyvora-app` means the Spark takes at most four in all, and lyvora-app at most two of them. Off for a space is no
+  `lyvora-app` means the Spark takes at most four in all, and lyvora-app at most two of them. Both apply to every run at
+  that space, so the lower binds what runs: the chain editor shows the lower of the two beside each entry a model holds,
+  and says the other's number in its tip ("pi · spark=4 at Everywhere also applies."). Off for a space is no
   sub-limit of its own; the total still holds for it. Its text is checked when
   it is set: a pattern is a provider or a model key in lowercase, a number from 0 to 200 is needed, a pattern may not
   repeat, and at most 200 entries (a refusal says which). Values are kept as written, lowercased.
@@ -549,8 +552,14 @@ inside its cell, so ten backups in all four roles never make the table scroll si
   them as rows of their own, each still editable. A space leaves the fold once it sets something; a reset that leaves it with
   nothing keeps its row in view until its editor is closed. This machine's own row never folds.
 - **The chain editor** opens from a cell (a popover on a desktop, under the line on a phone): one entry to a line,
-  **Primary**, **Backup 1** … **Backup 10**, each with its **Agent**, **Model** and **Effort**, which are the controls
-  Settings has (a CLI's own models and efforts, as its list offers them). A change writes the same keys Settings writes
+  **Primary**, **Backup 1** … **Backup 10**, each with its **Agent**, **Model**, **Effort** and **Max at once**, which are
+  the controls Settings has (a CLI's own models and efforts, as its list offers them). **Max at once** shows the model's
+  cap from [Most agents at once](#models) (`models.maxAtOnce`), read at this row's level like the marks: its number where
+  an entry of its own or a broader CLI/provider entry holds it (the words say which and where, `2 · pi · spark`), pressed
+  opens the same editor Limits & usage has — No cap / Blocked · 0 allowed / Limit, with the level it is set at, a space
+  row's opening at that space — and its save writes the same setting in the same place. A model held at 0 says **blocked ·
+  0 allowed** and where the 0 is set; its one way out stays this step's **Unblock**. An entry with no model picked, or on a
+  CLI that offers no model, has no cap control. A change writes the same keys Settings writes
   (`task.agent`, `task.model`, `task.effort`, `task.fallback2…`, …) at **that row's level**, so a change in a space's row is
   that space's own. A CLI change also resets a model or effort the new CLI lacks, to default, so it is never refused for
   what the screen moved itself. A change of a task or reviewer key asks **Apply to the tasks already created?** when a waiting

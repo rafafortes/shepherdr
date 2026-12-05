@@ -7,11 +7,11 @@ import type { ChainOp, ChainRole, MatrixRow, MatrixSlot, MatrixStep, ModelsMatri
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { OnTop } from './anchored.tsx'
 import { askWaitingMany } from './apply-waiting.tsx'
+import { UnblockMark } from './CapCell.tsx'
 import { firstPickable, followsNormal, listedSlots, OFF, type Target, type Write, writesOf } from './chain-view.ts'
-import { act, useSnap } from './kernel.ts'
+import { act, useSnap, writeGen } from './kernel.ts'
 import { SetForEverySpace, writeAt } from './ModelBulk.tsx'
 import { type ChainApi, ChainCell, ChainEditor, MakeDefault } from './ModelChains.tsx'
-import { UnblockMark } from './CapCell.tsx'
 
 /** a chain shown in its new order until the matrix read has caught up */
 type PendingOrder = { order: number[]; words: string[]; settled: boolean }
@@ -20,11 +20,14 @@ export const chainKey = (row: MatrixRow, role: ChainRole) => `${row.id}|${role}`
 /** the id of what an editor edits: a role's chain (all its slots, one editor), or a plain column */
 export const idOf = (row: MatrixRow, t: Target) => ('slot' in t ? chainKey(row, t.slot.role) : `${row.id}|${t.plain.key}`)
 
-/** the read of the moment, shared by the chains on one page (the Agents page draws four): one request per snapshot, not one each */
-let latest: { snap: unknown; place?: string; priority: boolean; at: number; read: Promise<ModelsMatrix> } | null = null
+/** the read of the moment, shared by the chains on one page (the Agents page draws four): one request per snapshot, not each.
+ *  It is reused only while nothing has been written since it started (kernel's write count): a write that lands while an
+ *  older read is still in flight would otherwise put its values back over the new ones. */
+let latest: { snap: unknown; place?: string; priority: boolean; at: number; gen: number; read: Promise<ModelsMatrix> } | null = null
 const readMatrix = (snap: unknown, place?: string, priority = false) => {
-  if (!latest || latest.snap !== snap || latest.place !== place || latest.priority !== priority || Date.now() - latest.at > 1000)
-    latest = { snap, place, priority, at: Date.now(), read: act({ type: 'models-matrix', ...(place ? { place } : {}), ...(priority ? { priority } : {}) }) as Promise<ModelsMatrix> }
+  const gen = writeGen()
+  if (!latest || latest.snap !== snap || latest.place !== place || latest.priority !== priority || latest.gen !== gen || Date.now() - latest.at > 1000)
+    latest = { snap, place, priority, at: Date.now(), gen, read: act({ type: 'models-matrix', ...(place ? { place } : {}), ...(priority ? { priority } : {}) }) as Promise<ModelsMatrix> }
   return latest.read
 }
 
@@ -169,7 +172,24 @@ export function useChains(m: ModelsMatrix, setM: (m: ModelsMatrix) => void, phon
         onReset={() => void writeChain(row, role, { op: 'reset' })}
         unblock={(info) => unblockOf(info)}
       >
-        <ChainEditor m={m} row={row} role={role} phone={phone} order={orders[id]?.order} focus={open?.focus} error={open?.error} api={api} unblock={(info) => unblockOf(info, true)} />
+        <ChainEditor
+          m={m}
+          row={row}
+          role={role}
+          phone={phone}
+          order={orders[id]?.order}
+          focus={open?.focus}
+          error={open?.error}
+          api={api}
+          unblock={(info) => unblockOf(info, true)}
+          // read the table again after a cap write, not reuse this one: the server's own snapshot follows the write, and
+          // a copy of the old matrix landing last would pin the number that just changed (useChains' move reload does the same)
+          onCapsChanged={() =>
+            void act({ type: 'models-matrix' })
+              .then((next) => setM(next as ModelsMatrix))
+              .catch(() => undefined)
+          }
+        />
       </ChainCell>
     )
   }

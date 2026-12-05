@@ -1,17 +1,19 @@
-import { actionable, attentionCounts } from './attention.ts'
 // The screen's small kernel: plugin slots, the store (server data + what's on screen), and the link to the server.
-import { useSyncExternalStore, type FC, type ReactNode } from 'react'
-import { expire, loadOutbox, saveOutbox, settle, type Outgoing } from './outbox.ts'
-import { keptOf, type Kept } from './reload.ts'
+import { type FC, type ReactNode, useSyncExternalStore } from 'react'
+import { actionable, attentionCounts } from './attention.ts'
 import { capabilityOf, lastLinked, watchVisible } from './link.ts'
+import { expire, loadOutbox, type Outgoing, saveOutbox, settle } from './outbox.ts'
+import { type Kept, keptOf } from './reload.ts'
+
 export { connect, holdReload, setPushEndpoint } from './link.ts'
-import { groupFor, groupTasks, loadAllDone, loadGroups, loadShut, namesFor, saveAllDone, saveGroups, saveShut, shownGroup, type GroupBy, type Groups, type TaskGroup } from './groups.ts'
-import { canDock, CHAT_READ, fit as fitSidebars, focused, loadSidebars, PANEL, RIGHT, saveSidebars, showPanel, toggleFocus as focusTo, type Sidebars } from './sidebars.ts'
-import { hush } from './motion.ts'
-import { closed, loadPanes, MAX_PANES, normal, only, opened, PANE_MIN, replaced, samePane, savePanes, type Pane, type Panes } from './panes.ts'
+
+import { type Action, type Chat, type Message, machineName, type Need, type Place, type ReplyQuote, type Snapshot, type Task, type TermScreen, type UpdateStatus } from '@shared/types.ts'
+import { type GroupBy, type Groups, groupFor, groupTasks, loadAllDone, loadGroups, loadShut, namesFor, saveAllDone, saveGroups, saveShut, shownGroup, type TaskGroup } from './groups.ts'
 import { setupGuarded } from './guard.tsx'
-import { decide, screenOf, screenOfUrl, stepKey, stepsTo, systemSwipe, urlOf, type Entry } from './nav.ts'
-import { machineName, type Action, type Chat, type Message, type Need, type Place, type ReplyQuote, type Snapshot, type Task, type TermScreen, type UpdateStatus } from '@shared/types.ts'
+import { hush } from './motion.ts'
+import { decide, type Entry, screenOf, screenOfUrl, stepKey, stepsTo, systemSwipe, urlOf } from './nav.ts'
+import { closed, loadPanes, MAX_PANES, normal, only, opened, PANE_MIN, type Pane, type Panes, replaced, samePane, savePanes } from './panes.ts'
+import { CHAT_READ, canDock, fit as fitSidebars, focused, toggleFocus as focusTo, loadSidebars, PANEL, RIGHT, type Sidebars, saveSidebars, showPanel } from './sidebars.ts'
 
 /* ---------- slots ---------- */
 
@@ -711,7 +713,12 @@ addEventListener('resize', () => {
   }
 })
 
+/** counts every write this page made (anything but the matrix read): views that cache a read of the moment drop it after
+ *  one, or a write landing while an older read is still in flight would put its values back over the new ones */
+let writes = 0
+export const writeGen = () => writes
 export async function act(a: Action, signal?: AbortSignal) {
+  if (a.type !== 'models-matrix') writes++
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-shepherdr': '1' }
   const capability = capabilityOf()
   if (capability) headers['x-shepherdr-capability'] = capability
@@ -949,7 +956,7 @@ export function counts(snap: Snapshot, placeId: string) {
 
 /* ---------- a place's tasks, grouped (groups.ts) ---------- */
 
-export { GROUPS, groupChoices, groupFor, namesFor, type GroupBy, type Groups, type TaskGroup } from './groups.ts'
+export { GROUPS, type GroupBy, type Groups, groupChoices, groupFor, namesFor, type TaskGroup } from './groups.ts'
 
 /** a list's tasks in their groups, in the order they show: more machines' under each machine's name */
 export function taskGroups(snap: Snapshot, list: ListView, by: GroupBy): TaskGroup[] {
