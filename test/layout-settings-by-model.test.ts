@@ -264,6 +264,29 @@ describe.skipIf(!browser)('Settings → Agents: instruction files / host rules b
     }
   })
 
+  test('two quick picks both land: the saves queue behind one another instead of overwriting', { timeout: 30000 }, async () => {
+    saves.length = 0
+    const key = 'tasks.contextFilesByModel'
+    await real({ type: 'setting', key, value: 'off', place: 'p:vm-str:~' } as Action)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await openAgents(page)
+      const b = block(page, key)
+      await b.waitFor()
+      // both picked before the first answer comes back
+      await pick(page, key, 'Instruction files by model CLI', 'claude')
+      await pick(page, key, 'Instruction files by model model', 'claude/claude-haiku-5-5')
+      await pick(page, key, 'Instruction files by model model', 'claude/claude-sonnet-5-5')
+      await until(
+        () => entries(page, key).count(),
+        (n) => n === 2,
+      )
+      expect(saves.filter((s) => s.key === key).at(-1)?.value).toBe('claude/claude-haiku-5-5=project, claude/claude-sonnet-5-5=project')
+    } finally {
+      await page.close()
+    }
+  })
+
   test('a provider is picked from its own menu, whole or by one of its models, and a draft can be removed', { timeout: 30000 }, async () => {
     saves.length = 0
     const key = 'tasks.contextFilesByModel'

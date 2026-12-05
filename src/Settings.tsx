@@ -152,7 +152,7 @@ function PageBody({
 }: {
   page: Page
   phone: boolean
-  set: (key: string, value: string | null) => Promise<boolean>
+  set: (key: string, value: string | null) => Promise<boolean | undefined>
   refused: (key: string) => string | undefined
   clear: (key: string) => void
   hint?: string
@@ -600,7 +600,7 @@ export default function Settings() {
       setRefused((r) => ({ ...r, [at(key)]: '' }))
       const said = await own()
       setRefused((r) => ({ ...r, [at(key)]: said }))
-      return !said
+      return
     }
     // set at the page's level: a machine's or a space's goes to that machine
     const r = (await act({ type: 'setting', key, value, ...((page.targets?.[key] ?? page.level) ? { place: page.targets?.[key] ?? page.level } : {}) })) as {
