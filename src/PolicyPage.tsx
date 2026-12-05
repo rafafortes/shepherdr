@@ -1,10 +1,10 @@
 // Settings → Models → Policy: the model policy (models.policy). It proposes changes to the tasks' chain and changes nothing by
-// itself. Off, the page says so and still lists what was applied; suggest, it lists the proposals, each with the chain it leaves
-// and the positions that differ from the chain now marked, and the human applies, dismisses or undoes each one. The mode is
-// written where the view says models.policy is read (modeLevel: Everywhere, or this machine when it sets the mode itself), so a
-// write always reaches the mode this machine follows. Every answer of the policy is the view it leaves, shown as it is. A phone
-// gets the same content in one column.
-import { type ChainEntry, type ModelPolicyView, POLICY_KEY, type PolicyApplied, type PolicyMode, type Proposal, type ProposalKind } from '@shared/model-policy.ts'
+// itself. Off, the page says so and still lists what was applied; suggest, it lists the chains by group (a whole chain each, applied
+// in one go) above the proposals, each proposal with the chain it leaves and the positions that differ from the chain now marked, and
+// the human applies, dismisses or undoes each one. The mode is written where the view says models.policy is read (modeLevel:
+// Everywhere, or this machine when it sets the mode itself), so a write always reaches the mode this machine follows. Every answer of
+// the policy is the view it leaves, shown as it is. A phone gets the same content in one column.
+import { type ChainEntry, type ModelPolicyView, POLICY_KEY, type PolicyApplied, type PolicyGroup, type PolicyMode, type Proposal, type ProposalKind } from '@shared/model-policy.ts'
 import type { Action } from '@shared/types.ts'
 import clsx from 'clsx'
 import { useEffect, useState } from 'react'
@@ -21,7 +21,7 @@ const MODES: [PolicyMode, string][] = [
 ]
 /** the applied changes the page lists, the newest first: an undo reaches further back than this, the list does not */
 const APPLIED_SHOWN = 10
-/** a card's look: a proposal and an applied change share it */
+/** a card's look: a proposal, a group and an applied change share it */
 const CARD = 'flex flex-col gap-1.5 rounded-box bg-bg px-3 py-2.5 shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
 /** a kind's chip */
 const CHIP = 'self-start rounded-full bg-sel px-1.5 text-[0.6875rem] leading-4 whitespace-nowrap text-fg'
@@ -32,13 +32,26 @@ const entryWords = (e: ChainEntry) => `${e.cli} · ${e.model === 'default' ? 'it
 const differs = (was: ChainEntry | undefined, next: ChainEntry) => !was || was.cli !== next.cli || was.model !== next.model || was.effort !== next.effort
 /** a moment on the screen, written the way the Limits page writes one */
 const when = (at: number) => new Date(at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })
+/** the words of a cap a proposal or a group writes: from the number it replaces when it replaces one */
+const capWords = (c: { key: string; cap: number; from?: number }) => (c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`)
+/** the words of a list a proposal or a group adds a model to */
+const allowWords = (a: { kind: string; model: string }) => `Adds ${a.model} to ${a.kind}.models`
+
+/** an on position of a chain: its entry, its place in the chain, and whether it reads differently from the chain now */
+interface OnPosition {
+  e: ChainEntry
+  i: number
+  changed: boolean
+}
+/** the on positions of a chain, in order: an off position holds no model, so it has nothing to name and is not listed */
+const onPositions = (chain: ChainEntry[], current: ChainEntry[]): OnPosition[] => chain.flatMap((e, i) => (e.cli === 'off' ? [] : [{ e, i, changed: differs(current[i], e) }]))
 
 export default function PolicyPage({ phone }: { phone: boolean }) {
   const snap = useSnap()
   const [view, setView] = useState<ModelPolicyView | null>(null)
-  // one answer at a time: while one runs, every proposal and undo is off, so two answers never race for the view
+  // one answer at a time: while one runs, every proposal, group and undo is off, so two answers never race for the view
   const [busy, setBusy] = useState(false)
-  // a refusal, by the key of the card or row it came from (a proposal's id, an applied change's key)
+  // a refusal, by the key of the card or row it came from (a group's or a proposal's id, an applied change's key)
   const [refused, setRefused] = useState<Record<string, string>>({})
   const [modeRefusal, setModeRefusal] = useState('')
   // every new snapshot asks for the policy again: a setting changed elsewhere, a task that ended and changed the plan
@@ -68,7 +81,7 @@ export default function PolicyPage({ phone }: { phone: boolean }) {
     const fresh = (await act({ type: 'model-policy' }).catch(() => undefined)) as ModelPolicyView | undefined
     if (fresh) setView(fresh)
   }
-  /** a proposal's answer or an undo: the view it leaves is shown when it held, its refusal under the card or row when not */
+  /** a proposal's or a group's answer, or an undo: the view it leaves is shown when it held, its refusal under the card or row when not */
   const answer = async (key: string, req: Action) => {
     setBusy(true)
     setRefused((x) => ({ ...x, [key]: '' }))
@@ -100,34 +113,47 @@ export default function PolicyPage({ phone }: { phone: boolean }) {
       {view.mode === 'off' ? (
         <Empty>The model policy is off.</Empty>
       ) : (
-        <section aria-label="Proposals" className="flex flex-col gap-2">
-          <h3 className="font-medium">
-            Proposals <span className="tabular-nums text-fg3">{view.proposals.length}</span>
-          </h3>
-          {view.proposals.length ? (
-            <ul className="flex flex-col gap-2">
-              {view.proposals.map((p) => (
-                <ProposalCard
-                  key={p.id}
-                  p={p}
-                  current={view.chain}
-                  busy={busy}
-                  refusal={refused[p.id] ?? ''}
-                  onApply={() => void answer(p.id, { type: 'model-policy-apply', id: p.id })}
-                  onDismiss={() => void answer(p.id, { type: 'model-policy-dismiss', id: p.id })}
-                />
-              ))}
-            </ul>
-          ) : (
-            <Empty>Nothing to propose now.</Empty>
-          )}
-          {view.dismissed ? <Small>{`${view.dismissed} dismissed`}</Small> : null}
-          {view.notes.map((n) => (
-            <Small key={n} className="text-pretty">
-              {n}
-            </Small>
-          ))}
-        </section>
+        <>
+          {view.groups.length ? (
+            <section aria-label="Chains by group" className="flex flex-col gap-2">
+              <h3 className="font-medium">Chains by group</h3>
+              {/* two cards side by side on a desktop; one under the other on a phone, or when the view holds one group */}
+              <ul className={clsx('grid gap-2', !phone && view.groups.length > 1 ? 'grid-cols-2' : 'grid-cols-1')}>
+                {view.groups.map((g) => (
+                  <GroupCard key={g.id} g={g} current={view.chain} busy={busy} refusal={refused[g.id] ?? ''} onApply={() => void answer(g.id, { type: 'model-policy-apply', id: g.id })} />
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          <section aria-label="Proposals" className="flex flex-col gap-2">
+            <h3 className="font-medium">
+              Proposals <span className="tabular-nums text-fg3">{view.proposals.length}</span>
+            </h3>
+            {view.proposals.length ? (
+              <ul className="flex flex-col gap-2">
+                {view.proposals.map((p) => (
+                  <ProposalCard
+                    key={p.id}
+                    p={p}
+                    current={view.chain}
+                    busy={busy}
+                    refusal={refused[p.id] ?? ''}
+                    onApply={() => void answer(p.id, { type: 'model-policy-apply', id: p.id })}
+                    onDismiss={() => void answer(p.id, { type: 'model-policy-dismiss', id: p.id })}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <Empty>Nothing to propose now.</Empty>
+            )}
+            {view.dismissed ? <Small>{`${view.dismissed} dismissed`}</Small> : null}
+            {view.notes.map((n) => (
+              <Small key={n} className="text-pretty">
+                {n}
+              </Small>
+            ))}
+          </section>
+        </>
       )}
       {applied.length ? (
         <section aria-label="Applied" className="flex flex-col gap-2">
@@ -141,6 +167,24 @@ export default function PolicyPage({ phone }: { phone: boolean }) {
         </section>
       ) : null}
     </div>
+  )
+}
+
+/** a chain as a numbered list of its on positions, the ones that differ from the chain now marked: a proposal's chain after and a
+ *  group's chain both draw it */
+function ChainList({ label, positions }: { label: string; positions: OnPosition[] }) {
+  // the position is written as text, since a flex row draws no list marker: the number is hidden from a screen reader, which already
+  // numbers an ol's items, so it is not announced twice
+  return (
+    <ol aria-label={label} className="flex flex-col gap-0.5">
+      {positions.map(({ e, i, changed }, n) => (
+        <li key={`${i}:${e.cli}:${e.model}`} className="flex items-center gap-2">
+          <span aria-hidden="true" className="w-6 shrink-0 text-right tabular-nums text-fg3">{`${n + 1}.`}</span>
+          <span>{entryWords(e)}</span>
+          {changed ? <span role="img" aria-label="changed" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
+        </li>
+      ))}
+    </ol>
   )
 }
 
@@ -161,10 +205,7 @@ function ProposalCard({
   onApply: () => void
   onDismiss: () => void
 }) {
-  // only the on positions are listed: an off position holds no model, so it has nothing to name
-  // the position is written as text, since a flex row draws no list marker: the number is hidden from a screen reader, which already
-  // numbers an ol's items, so it is not announced twice
-  const after = p.chain.flatMap((e, i) => (e.cli === 'off' ? [] : [{ e, i, changed: differs(current[i], e) }]))
+  const after = onPositions(p.chain, current)
   // a model the chain runs now and the proposed chain no longer holds is taken out: a retire or a reserve says which, since the
   // chain after lists only the positions that stay
   const out = current.flatMap((e, i) => (e.cli !== 'off' && !p.chain.some((x) => x.cli === e.cli && x.model === e.model) ? [{ e, i }] : []))
@@ -186,22 +227,14 @@ function ProposalCard({
       {chainChanges ? (
         <>
           <Small>Chain after</Small>
-          <ol aria-label="Chain after" className="flex flex-col gap-0.5">
-            {after.map(({ e, i, changed }, n) => (
-              <li key={`${i}:${e.cli}:${e.model}`} className="flex items-center gap-2">
-                <span aria-hidden="true" className="w-6 shrink-0 text-right tabular-nums text-fg3">{`${n + 1}.`}</span>
-                <span>{entryWords(e)}</span>
-                {changed ? <span role="img" aria-label="changed" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
-              </li>
-            ))}
-          </ol>
+          <ChainList label="Chain after" positions={after} />
         </>
       ) : null}
       {p.caps?.map((c) => (
-        <Small key={c.key}>{c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`}</Small>
+        <Small key={c.key}>{capWords(c)}</Small>
       ))}
       {p.allow?.map((a) => (
-        <Small key={`${a.kind}:${a.model}`}>{`Adds ${a.model} to ${a.kind}.models`}</Small>
+        <Small key={`${a.kind}:${a.model}`}>{allowWords(a)}</Small>
       ))}
       <div className="flex flex-wrap items-center gap-2 pt-1">
         <Primary disabled={busy} onClick={onApply}>
@@ -211,6 +244,42 @@ function ProposalCard({
           Dismiss
         </Ghost>
       </div>
+      {refusal ? <Refused text={refusal} /> : null}
+    </li>
+  )
+}
+
+/** a chain group: its title and what it holds, the chain it makes with the positions that change marked, what it brings in and takes
+ *  out, the caps and lists it writes, its notes, and its Apply, or the words that it is the chain now */
+function GroupCard({ g, current, busy, refusal, onApply }: { g: PolicyGroup; current: ChainEntry[]; busy: boolean; refusal: string; onApply: () => void }) {
+  return (
+    <li data-group={g.id} className={CARD}>
+      <span className="font-medium">{g.title}</span>
+      <Small className="text-pretty">{g.about}</Small>
+      <Small>The chain</Small>
+      <ChainList label="The chain" positions={onPositions(g.chain, current)} />
+      {g.adds.length ? <Small>{`Brings in: ${g.adds.join(', ')}`}</Small> : null}
+      {g.removes.length ? <Small>{`Takes out: ${g.removes.join(', ')}`}</Small> : null}
+      {g.caps?.map((c) => (
+        <Small key={c.key}>{capWords(c)}</Small>
+      ))}
+      {g.allow?.map((a) => (
+        <Small key={`${a.kind}:${a.model}`}>{allowWords(a)}</Small>
+      ))}
+      {g.notes.map((n) => (
+        <Small key={n} className="text-pretty">
+          {n}
+        </Small>
+      ))}
+      {g.same ? (
+        <Small>This is the chain now.</Small>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <Primary disabled={busy} onClick={onApply}>
+            Apply
+          </Primary>
+        </div>
+      )}
       {refusal ? <Refused text={refusal} /> : null}
     </li>
   )
