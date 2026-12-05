@@ -66,6 +66,9 @@ describe('a local day and a period: their bounds are that day’s midnight to th
     expect(week.to).toBe(now)
     const all = usageWindow({ kind: 'all' }, now, zone)
     expect([all.from, all.to]).toEqual([now - KEEP_USAGE, now])
+    // 35 days is the same window as all of what is kept (the ledger keeps 35 days), and reads in the same words
+    expect(usageWindow({ kind: 'd35' }, now, zone)).toEqual(all)
+    expect(periodWords({ kind: 'd35' }, zone, now)).toBe('Last 35 days')
     const range = usageWindow({ kind: 'range', from: '2026-11-28', to: '2026-11-30' }, now, zone)
     expect([range.from, range.to]).toEqual([dayStart('2026-11-28', zone), dayStart('2026-12-01', zone) - 1])
     // a range whose ends are the wrong way round is its first day alone, as a day is
