@@ -14,7 +14,7 @@
 // across a chat's files, and a per-file position alone would count them twice; a per-chat set of the ids inside the
 // window does not, and a restart re-reads nothing it has counted. The ids go back as far as the usage does.
 
-import type { QuotaFigure, UsageTotals } from '../../shared/types.ts'
+import type { QuotaFigure, UsagePeriod, UsagePeriodKind, UsageTotals, UsageWindow } from '../../shared/types.ts'
 import { dayName } from '../../shared/when.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import { agyBaseId } from './models.ts'
@@ -434,25 +434,9 @@ export class UsageLedger {
   }
 }
 
-/** the periods Settings → Models → Limits & usage sums a row's requests, tokens and cost over. `all`: everything the ledger
- *  keeps (KEEP_USAGE, 35 days). A day is a local day: the machine's own time zone, or the one Settings sets, and its bounds
- *  are that day's midnight to the next one's there */
-export type UsagePeriodKind = 'today' | 'yesterday' | 'd7' | 'd35' | 'all' | 'day' | 'range'
-export interface UsagePeriod {
-  kind: UsagePeriodKind
-  /** the local day (YYYY-MM-DD) for `day` and `range`, the first one for a range; none for a preset */
-  from?: string
-  /** the local day a `range` ends on (YYYY-MM-DD; a `day` ends on `from`) */
-  to?: string
-}
-/** what a period works out to: its bounds (whole hours count whole, so they are widened to the hours they fall in), and the
- *  days a screen may pick from (the oldest inside the ledger's window, today's newest) */
-export interface UsageWindow {
-  from: number
-  to: number
-  first: string
-  last: string
-}
+/** the period a screen picked, and what it works out to: the view's own types (shared/types.ts), so the two sides of the wire
+ *  cannot drift apart */
+export type { UsagePeriod, UsagePeriodKind } from '../../shared/types.ts'
 
 const DAY = 86_400_000
 

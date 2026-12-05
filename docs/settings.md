@@ -887,13 +887,14 @@ when it is shown again.
 - **Requests**, beside the usage: what each provider and model made in a period you pick, from Shepherdr's own usage ledger
   (`usage.json`: the calls of this machine's agents, read from their logs, kept 35 days). The column's header names the
   period (`Requests · Today`, `Requests · Thu 3 Dec`, `Requests · Thu 3 Dec – Fri 4 Dec`), and each cell reads the model's
-  tokens, then its requests and pi's cost estimate where its log gave one (`17.4M` / `616 requests`, `2.4M` /
+  tokens, then its requests and the CLI's own cost estimate (pi's, and OpenCode's) where its log gave one (`17.4M` / `616 requests`, `2.4M` /
   `143 requests · ≈ $0.13`). A provider's row is its models added up, so the two never disagree; a row with no call in the
   period reads `—`, and a cost no log recorded shows nothing (never a `$0`).
 - **The period**, above the table: **Last 35 days** (all the ledger keeps, and its default), **Last 7 days**, **Today**,
   **Yesterday**, a single **Day** picked from a date, or a **From–to range** of two dates. A day or a range is summed on the
   server, in the machine's own time zone (`time.zone`), from that day's midnight to the next one's; each hour's bucket
-  counts whole, so a call at 23:59 is that day's. Days before the ledger's window are not offered (each date input's own
+  counts whole, so a call at 23:59 is that day's — and in a zone whose offset is not a whole hour (India, Newfoundland), the
+  one hour that straddles local midnight counts whole in both days. Days before the ledger's window are not offered (each date input's own
   first and last day are the window's), and the line under the control says how far back it goes. The page keeps its choice
   in the browser, so a reload lands on it.
 - **Every CLI the same way**: the column comes from what each CLI's reader records in the ledger, so Claude Code, Codex, pi,

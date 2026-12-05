@@ -373,7 +373,7 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /** Settings → Models → Limits & usage' view and Queue's view, each kept for the next asker (limitsNow, queueNow): the tables and the
    *  whole queue are a build each, and several screens may have the page open. Nothing of one outlives LIMITS_KEPT of the moment
    *  it was built, and a setting change or a held line that changed drops both at once. */
-  private limitsKept?: { at: number; key: string; view: LimitsView }
+  private limitsKept: { at: number; key: string; held: string; view: LimitsView }[] = []
   private queueKept?: { at: number; held: string; view: QueueView }
   /** how many times each view was built since this started, never counting the asks a kept one answers */
   limitsBuilds = 0
@@ -992,18 +992,22 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private limitsNow(period: UsagePeriod = { kind: 'all' }): LimitsView {
     const now = Date.now()
     const held = this.engine.heldStamp()
-    const key = `${held}|${period.kind}|${period.from ?? ''}|${period.to ?? ''}`
-    const kept = this.limitsKept
-    if (kept && kept.key === key && now - kept.at < LIMITS_KEPT) return kept.view
+    // a few views are kept, each by its period and the held stamp of the moment it was built: a phone on Today and a desktop
+    // on the last 35 days ask for their own again and again, and neither evicts the other's
+    const live = this.limitsKept.filter((k) => k.at >= now - LIMITS_KEPT && k.held === held)
+    this.limitsKept = live
+    const key = JSON.stringify(period)
+    const kept = live.find((k) => k.key === key)
+    if (kept) return kept.view
     const view = this.stall.run('limits-view', () => this.buildLimits(now, period))
     this.limitsBuilds++
-    this.limitsKept = { at: now, key, view }
+    this.limitsKept = [...live, { at: now, key, held, view }].slice(-LIMITS_VIEWS)
     return view
   }
 
   /** the Limits & usage view and the Queue view are dropped: what they read changed, and neither waits for its interval */
   private dropViews() {
-    this.limitsKept = undefined
+    this.limitsKept = []
     this.queueKept = undefined
   }
 
@@ -5850,6 +5854,8 @@ const WAIT_LOOK = 5_000
  *  and the page asks no more often than this while something changes (src/LimitsPage.tsx). Dropped at once when a
  *  setting changes or a held task comes or goes (source.ts limitsNow) */
 const LIMITS_KEPT = 1_000
+/** how many built Limits & usage views are kept at once, one per period a screen asked for (a phone and a desktop, say) */
+const LIMITS_VIEWS = 4
 /** a question the advisor will take by itself waits this much longer than advisor.after before an alert goes out anyway,
  *  so an advisor that never finishes (a run that hangs, no model that can run) cannot swallow the alert */
 const ADVISOR_MARGIN = 60_000

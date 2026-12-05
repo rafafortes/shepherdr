@@ -35,7 +35,7 @@ import type {
   UsagePeriodKind,
 } from '@shared/types.ts'
 import { dayName } from '@shared/when.ts'
-import { tokens as tokensWords } from '../shared/quota-words.ts'
+import { tokens as tokensWords } from '@shared/quota-words.ts'
 import { useClock } from './clock.ts'
 import { act, useSnap } from './kernel.ts'
 import { askWaitingMany } from './apply-waiting.tsx'
@@ -77,11 +77,19 @@ function saveColumns(list: string[]) {
 
 /** the page's period is kept in this browser, as its added columns are: a reload lands on the period it was showing */
 const PERIOD = 'limits:period'
+/** the oldest local day the ledger still reaches, from a moment (35 days back), in the machine's own time zone */
+function oldestDay(now = Date.now()): string {
+  return new Date(now - 35 * 86_400_000).toISOString().slice(0, 10)
+}
 function readPeriod(): UsagePeriod | null {
   try {
     const raw = JSON.parse(localStorage.getItem(PERIOD) ?? 'null') as UsagePeriod | null
     if (!raw || typeof raw !== 'object') return null
-    return typeof raw.kind === 'string' ? raw : null
+    if (typeof raw.kind !== 'string') return null
+    // a day or a range the ledger no longer reaches is no period any more: the page opens on all of what it keeps
+    const first = oldestDay()
+    if ((raw.kind === 'day' || raw.kind === 'range') && !(raw.from && raw.from >= first)) return null
+    return raw
   } catch {
     return null
   }
@@ -190,15 +198,18 @@ function Usage({ quota, read, now, sw }: { quota?: QuotaFigure; read?: QuotaRead
   return <QuotaView quota={quota} read={read} now={now} sw={sw} />
 }
 
-/** what a row made in the period the page picked, in words: its tokens, then its requests (and pi's cost estimate where its
+/** what a row made in the period the page picked, in words: its tokens, then its requests (and the CLI's own cost estimate where its
  *  logs gave one). Nothing a period did not count shows as a dash, never a $0: a cost nobody recorded is not a zero */
+/** a cost in dollars, as it shows: under a cent it is `≈ < $0.01` (a known figure is never printed as $0.00) */
+export const costWords = (cost: number) => (cost < 0.01 ? '≈ < $0.01' : `≈ $${cost.toFixed(2)}`)
+
 export function usageCell(u: SummaryUsage) {
   if (!u.calls) return { main: '—', sub: '' }
-  return { main: tokensWords(u.tokens), sub: [`${u.calls} ${u.calls === 1 ? 'request' : 'requests'}`, u.cost !== undefined ? `≈ $${u.cost.toFixed(2)}` : ''].filter(Boolean).join(' · ') }
+  return { main: tokensWords(u.tokens), sub: [`${u.calls} ${u.calls === 1 ? 'request' : 'requests'}`, u.cost !== undefined ? costWords(u.cost) : ''].filter(Boolean).join(' · ') }
 }
 
 /** one row's requests, tokens and cost in the page's period: the tokens, then its requests and (where a log gave one) pi's
- *  cost estimate. The period's own words are the column's header, above */
+ *  cost estimate (pi's, and OpenCode's own). The period's own words are the column's header, above */
 function UsageCell({ u }: { u: SummaryUsage }) {
   const w = usageCell(u)
   return (
@@ -560,13 +571,15 @@ const PERIOD_PRESETS: [UsagePeriodKind, string][] = [
  * line under it says how far back the numbers go and what they are: the calls of Shepherdr's own agents on this machine, read
  * from their logs.
  */
-function PeriodPicker({ range, phone, onPick }: { range: SummaryRange; phone: boolean; onPick: (p: UsagePeriod) => void }) {
+function PeriodPicker({ range, picked, phone, onPick }: { range: SummaryRange; picked: UsagePeriod | null; phone: boolean; onPick: (p: UsagePeriod) => void }) {
   // the day and the two ends the inputs hold: the page's own when it picked a day or a range, else the latest day and the window
   const [day, setDay] = useState(range.period.kind === 'day' ? (range.period.from ?? range.last) : range.last)
   const [from, setFrom] = useState(range.period.kind === 'range' ? (range.period.from ?? range.first) : range.first)
   const [to, setTo] = useState(range.period.kind === 'range' ? (range.period.to ?? range.last) : range.last)
-  // 35 days and all of what is kept are one choice: the ledger keeps 35 days whatever this says
-  const on = range.period.kind === 'day' || range.period.kind === 'range' ? range.period.kind : range.period.kind === 'd35' ? 'all' : range.period.kind
+  // the page's own pick lights the choice, never a view a read was still bringing back when the pick was made; 35 days and all
+  // of what is kept are one choice (the ledger keeps 35 days whatever this says)
+  const kind = (picked ?? range.period).kind
+  const on = kind === 'd35' ? 'all' : kind
   const pick = (kind: UsagePeriodKind) => {
     if (kind === 'day') onPick({ kind: 'day', from: day })
     else if (kind === 'range') onPick({ kind: 'range', from, to })
@@ -617,8 +630,11 @@ function PeriodPicker({ range, phone, onPick }: { range: SummaryRange; phone: bo
                 onChange={(e) => {
                   const v = e.target.value
                   if (!v) return
+                  // the two ends never cross: a From past the To carries the To with it (and the other way round below)
+                  const end = v > to ? v : to
                   setFrom(v)
-                  onPick({ kind: 'range', from: v, to })
+                  setTo(end)
+                  onPick({ kind: 'range', from: v, to: end })
                 }}
                 className={date}
               />
@@ -634,8 +650,10 @@ function PeriodPicker({ range, phone, onPick }: { range: SummaryRange; phone: bo
                 onChange={(e) => {
                   const v = e.target.value
                   if (!v) return
+                  const start = v < from ? v : from
                   setTo(v)
-                  onPick({ kind: 'range', from, to: v })
+                  setFrom(start)
+                  onPick({ kind: 'range', from: start, to: v })
                 }}
                 className={date}
               />
@@ -645,7 +663,7 @@ function PeriodPicker({ range, phone, onPick }: { range: SummaryRange; phone: bo
       </div>
       <Small className="text-pretty" data-period-range={range.words}>
         The ledger keeps 35 days: {dayName(range.first)} to {dayName(range.last)}. Its requests are the calls of Shepherdr's own agents on this machine, read from their logs; the tokens are each
-        call's whole use, and the cost is pi's own estimate where a log gives one.
+        call's whole use, and the cost is the CLI's own estimate (pi's, and OpenCode's) where a log gives one.
       </Small>
     </div>
   )
@@ -723,9 +741,12 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
     r.at = Date.now()
     r.for = seen.current
     r.moves = moved.current
+    // the period this read asks for: an answer for one the page has left behind (a pick made while it was on its way) says
+    // nothing of what the page shows, so it is dropped and the pick's own read brings the view
+    const asked = JSON.stringify(chosen.current ?? { kind: 'all' })
     act({ type: 'limits-view', ...(chosen.current ? { period: chosen.current } : {}) })
       .then((next) => {
-        if (r.gone) return
+        if (r.gone || asked !== JSON.stringify(chosen.current ?? { kind: 'all' })) return
         setV(next as LimitsView)
         setFailed('')
         // a move's write is in: its arrows come back with the rows the write made, never with the ones before it. A read
@@ -1033,7 +1054,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
               {t}
             </th>
           ))}
-          <th scope="col" title={`Requests, tokens and pi's cost estimate in ${v.range.words}`} className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+          <th scope="col" title={`Requests, tokens and the CLI's own cost estimate in ${v.range.words}`} className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
             Requests · {v.range.words}
           </th>
           <th scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
@@ -1327,7 +1348,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
             .
           </Small>
         </div>
-        <PeriodPicker range={v.range} phone={phone} onPick={pickPeriod} />
+        <PeriodPicker range={v.range} picked={period} phone={phone} onPick={pickPeriod} />
         <QuotaSettings phone={phone} quota={v.quota}>
           <MachineTable table={v.quota} label="Quota switch" machine={v.machine.name} phone={phone} />
         </QuotaSettings>
@@ -1390,7 +1411,11 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
                           {t}
                         </th>
                       ))}
-                      <th scope="col" title={`Requests, tokens and pi's cost estimate in ${v.range.words}`} className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
+                      <th
+                        scope="col"
+                        title={`Requests, tokens and the CLI's own cost estimate in ${v.range.words}`}
+                        className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3"
+                      >
                         Requests · {v.range.words}
                       </th>
                       <th scope="col" className="sticky top-0 z-20 bg-bg px-2 pb-2 text-left align-bottom font-medium text-fg3">
@@ -1456,7 +1481,7 @@ function ProviderFacts({
   held: number
   runOuts: LimitProvider['runOuts']
   usage?: { quota?: QuotaFigure; read?: QuotaRead; switch?: LimitSwitch }
-  /** what the row made in the page's period: its requests, tokens and (where a log gave one) pi's cost estimate */
+  /** what the row made in the page's period: its requests, tokens and (where a log gave one) the CLI's own cost estimate */
   used?: SummaryUsage
   /** that period in words, for the line's label */
   period?: string

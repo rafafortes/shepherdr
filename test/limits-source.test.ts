@@ -82,10 +82,10 @@ describe('the Limits action', () => {
 })
 
 describe('the views kept between asks (SHE-165)', () => {
-  /** a view as the page asks for it, and how many builds of it that took */
-  const look = async () => {
+  /** a view as the page asks for it (for a period, or for all of what the ledger keeps), and how many builds that took */
+  const look = async (period?: { kind: string }) => {
     const before = src.limitsBuilds
-    const v = (await src.act({ type: 'limits-view' })) as View
+    const v = (await src.act({ type: 'limits-view', ...(period ? { period } : {}) } as never)) as View
     return { v, builds: src.limitsBuilds - before }
   }
   const lookQueue = async () => {
@@ -126,6 +126,23 @@ describe('the views kept between asks (SHE-165)', () => {
     await Bun.sleep(1_100)
     expect((await look()).builds).toBe(1)
     expect((await look()).builds).toBe(0)
+    await src.act({ type: 'setting', key: 'machine.maxTasks', value: null, place: await here() })
+  })
+
+  test('each period a screen asks for keeps its own build: a phone on Today and a desktop on the last 35 days never evict each other', async () => {
+    expect(await src.act({ type: 'setting', key: 'machine.maxTasks', value: '5', place: await here() })).toMatchObject({ ok: true })
+    const today = await look({ kind: 'today' })
+    expect(today.builds).toBe(1)
+    expect(today.v.range.words).toBe('Today')
+    const all = await look()
+    expect(all.builds).toBe(1)
+    expect(all.v.range.words).toBe('Last 35 days')
+    // each one asked again is its own build, not the other's and not a new one
+    expect((await look({ kind: 'today' })).builds).toBe(0)
+    expect((await look()).builds).toBe(0)
+    // a period a screen asks for the first time is one more build
+    expect((await look({ kind: 'yesterday' })).builds).toBe(1)
+    expect((await look({ kind: 'today' })).builds).toBe(0)
     await src.act({ type: 'setting', key: 'machine.maxTasks', value: null, place: await here() })
   })
 

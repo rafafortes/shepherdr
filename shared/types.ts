@@ -1278,6 +1278,15 @@ export interface UsagePeriod {
   /** the local day a `range` ends on (a `day` ends on `from`) */
   to?: string
 }
+/** what a period works out to on this machine's clock: its bounds (whole hours count whole, so they are the hours they fall in),
+ *  and the days a screen may pick from (the oldest inside the ledger's window, and today) */
+export interface UsageWindow {
+  from: number
+  to: number
+  first: string
+  last: string
+}
+
 /** what a row's requests, tokens and cost cover on the Limits & usage tab: the period the screen picked, the words its column's
  *  header names it by, and the days the screen may pick from (the oldest the ledger still keeps to today) */
 export interface SummaryRange {
