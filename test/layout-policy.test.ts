@@ -4,7 +4,8 @@
 // after every test that needs the proposal to be there. The last test puts a top-tier model in the demo's chain, to see a Reserve
 // card name the model it takes out; it runs after the others and puts the chain back.
 import { describe, expect, test } from 'bun:test'
-import type { Browser, Locator, Page } from 'playwright-core'
+import type { Browser, Locator, Page, Route } from 'playwright-core'
+import type { ModelPolicyView } from '../shared/model-policy.ts'
 import { layout, settled, until } from './layout.ts'
 
 const { browser, world, url } = await layout()
@@ -155,6 +156,87 @@ describe.skipIf(!browser)('Settings → Models → Policy on a phone', () => {
       // nothing slides off the side of the phone
       expect(await policy.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+    } finally {
+      await page.close()
+    }
+  })
+})
+
+/** the page's own reads and writes, with the action `mine` names answered by `answer` (a refusal, or a view changed on its way) and
+ *  every other action let through to the demo */
+async function answerWhen(page: Page, mine: (a: { type?: string; key?: string }) => boolean, answer: (route: Route) => Promise<void>) {
+  await page.route('**/api/action', (route) => {
+    const a = route.request().postDataJSON() as { type?: string; key?: string }
+    return mine(a) ? answer(route) : route.continue()
+  })
+}
+
+describe.skipIf(!browser)('Settings → Models → Policy: what the server refuses, and an allowance', () => {
+  // the demo never refuses a write of its own, and its lists cover every model, so no proposal adds one: each answer here is the
+  // server's, replaced on its way to the page, and the page's own error path shows it
+  test('a mode the server refuses is said under the modes, and the mode stays as it was', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await answerWhen(
+        page,
+        (a) => a.type === 'setting' && a.key === 'models.policy',
+        (route) => route.fulfill({ json: { ok: false, error: 'The settings file is read only.' } }),
+      )
+      const policy = await openPolicy(page)
+      await policy.getByRole('button', { name: 'Off', exact: true }).click()
+      expect(
+        await until(
+          () => policy.getByText('The settings file is read only.', { exact: true }).count(),
+          (n) => n === 1,
+        ),
+      ).toBe(1)
+      // nothing changed: Suggest is still the mode shown, and the proposal is still there
+      expect(await policy.getByRole('button', { name: 'Suggest', exact: true }).getAttribute('aria-pressed')).toBe('true')
+      expect(await admitCard(policy).count()).toBe(1)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('an apply the server refuses is said on its card, and the card stays with its buttons on again', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      await answerWhen(
+        page,
+        (a) => a.type === 'model-policy-apply',
+        (route) => route.fulfill({ json: { ok: false, error: 'Another change got there first.' } }),
+      )
+      const policy = await openPolicy(page)
+      const card = admitCard(policy)
+      await card.waitFor()
+      await card.getByRole('button', { name: 'Apply', exact: true }).click()
+      await card.getByText('Another change got there first.', { exact: true }).waitFor()
+      // the card is still there, and both its buttons take a click again
+      expect(await card.getByRole('button', { name: 'Apply', exact: true }).isEnabled()).toBe(true)
+      expect(await card.getByRole('button', { name: 'Dismiss', exact: true }).isEnabled()).toBe(true)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a proposal that adds a model to a CLI list says so on its card', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      // the real view, with the admit of the demo's free model also writing its entry in OpenCode's list
+      await answerWhen(
+        page,
+        (a) => a.type === 'model-policy',
+        async (route) => {
+          const real = await route.fetch()
+          const view = (await real.json()) as ModelPolicyView
+          const proposals = view.proposals.map((p) => (p.id === 'admit:opencode.opencode/demo-nova-free' ? { ...p, allow: [{ kind: 'opencode', model: 'opencode/demo-nova-free' }] } : p))
+          await route.fulfill({ status: real.status(), json: { ...view, proposals } })
+        },
+      )
+      const policy = await openPolicy(page)
+      const card = admitCard(policy)
+      await card.waitFor()
+      expect(await card.getByText('Adds opencode/demo-nova-free to opencode.models', { exact: true }).count()).toBe(1)
     } finally {
       await page.close()
     }
