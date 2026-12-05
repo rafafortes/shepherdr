@@ -17,8 +17,8 @@ export const POLICY_KEYS = [POLICY_KEY, POLICY_ADMIT_KEY, POLICY_ORDER_KEY]
 export const POLICY_MODES = ['off', 'suggest'] as const
 export type PolicyMode = (typeof POLICY_MODES)[number]
 
-/** the free models the policy may offer when the settings name none: the free offers of OpenCode and pi's Command Code */
-export const POLICY_ADMIT_DEFAULT = 'opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*'
+/** the free models the policy may offer when the settings name none: the free offers of OpenCode, and pi's Command Code and OpenRouter */
+export const POLICY_ADMIT_DEFAULT = 'opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*'
 /** the tiers of the tasks' chain, in the order the policy puts them in */
 export const POLICY_ORDER_DEFAULT = 'free, local, mid'
 

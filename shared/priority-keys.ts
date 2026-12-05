@@ -73,9 +73,14 @@ export const MAX_PRIORITY_KEY = 'coordinator.maxPriority'
 /** the caps: the most agents at once per model or provider (models.maxAtOnce), which a screen unblocks a model with */
 export const CAPS_KEY = 'models.maxAtOnce'
 
+/** whether pi's list also takes the models OpenRouter publishes (Settings → Available models): a request to an outside server,
+ *  so the human's alone to turn on */
+export const OPENROUTER_LIST_KEY = 'pi.openrouterList'
+
 /** whether a Settings key is the human's alone: a coordinator's chat and a task's agent never set or unset it, as they never
  *  choose the models of a priority, their own limit on it, a cap (a 0 that blocks a model, and the Unblock that lifts it),
- *  the tier of a model (models.tiers), which a task would otherwise rank its own choices by, or the model policy and what
- *  it may offer or order (models.policy*), which would otherwise change the chain a task runs on */
+ *  the tier of a model (models.tiers), which a task would otherwise rank its own choices by, the model policy and what
+ *  it may offer or order (models.policy*), which would otherwise change the chain a task runs on, or pi's OpenRouter list
+ *  (pi.openrouterList), which makes the server ask an outside service */
 export const humanOnlyKey = (key: string): boolean =>
-  key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || key === TIERS_KEY || POLICY_KEYS.includes(key) || levelKeyOf(key) !== undefined
+  key === MAX_PRIORITY_KEY || key === MIN_PRIORITY_KEY || key === CAPS_KEY || key === TIERS_KEY || key === OPENROUTER_LIST_KEY || POLICY_KEYS.includes(key) || levelKeyOf(key) !== undefined

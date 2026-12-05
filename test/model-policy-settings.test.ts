@@ -49,7 +49,7 @@ describe('the model policy settings: their rows and defaults', () => {
   })
 
   test('the defaults read as the planner expects them', () => {
-    expect(admitted(POLICY_ADMIT_DEFAULT)).toEqual(['opencode.opencode/*', 'opencode.opencode-go/*', 'pi.commandcode/*'])
+    expect(admitted(POLICY_ADMIT_DEFAULT)).toEqual(['opencode.opencode/*', 'opencode.opencode-go/*', 'pi.commandcode/*', 'pi.openrouter/*'])
     expect(ordered(POLICY_ORDER_DEFAULT)).toEqual(['free', 'local', 'mid'])
   })
 

@@ -1,5 +1,5 @@
 // Each CLI's models and effort levels, as read from the CLI itself (models.ts): what its output looks like here
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { chmodSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -34,11 +34,16 @@ import {
   scopePi,
   setModels,
   setOpencodeScope,
+  setOpenRouterFetch,
+  setOpenRouterList,
   stillHolds,
   withMeta,
+  withPublished,
   type CliModels,
+  type Model,
 } from '../server/live/models.ts'
 import { opencodeConfigDir, opencodeDataDir } from '../server/live/opencode.ts'
+import { home } from '../server/store.ts'
 import { tmp } from './tmp.ts'
 
 describe('reading what each CLI takes', () => {
@@ -637,5 +642,139 @@ esac
       else process.env.PI_CODING_AGENT_DIR = saved
       setModels('pi', undefined)
     }
+  })
+})
+
+/** OpenRouter's public list with the models given, each with the fields the reader looks at */
+const openRouterAnswer = (...ids: string[]) => ({
+  data: ids.map((id) => ({
+    id,
+    created: 1796352012,
+    context_length: 1048576,
+    pricing: { prompt: '0', completion: '0' },
+    architecture: { output_modalities: ['text'] },
+    supported_parameters: ['tools'],
+  })),
+})
+
+/** a fake fetch that answers OpenRouter's list with `body` at `status`, and records the URLs it was asked */
+function openRouterFetch(body: unknown, status = 200) {
+  const asked: string[] = []
+  const f = (async (input: string | URL | Request) => {
+    asked.push(String(input))
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+  }) as unknown as typeof fetch
+  return { f, asked }
+}
+
+/** a fake pi on PATH that lists `list` (its --list-models) and names the thinking levels of its --help */
+function fakePi(list: string) {
+  const bin = tmp('openrouter-pi-bin')
+  writeFileSync(join(bin, 'list.txt'), list)
+  writeFileSync(
+    join(bin, 'pi'),
+    `#!/bin/sh
+case "$1" in
+  --list-models) cat '${join(bin, 'list.txt')}' ;;
+  --help) printf '%s\\n' '  --thinking <level>  Set thinking level: off, minimal, low, medium, high' ;;
+esac
+`,
+  )
+  chmodSync(join(bin, 'pi'), 0o755)
+  return bin
+}
+
+/** read('pi') with the fake pi first on PATH, and a pi home of its own (no models-store, no enabledModels) */
+async function readPi(bin: string) {
+  const path = process.env.PATH
+  const saved = process.env.PI_CODING_AGENT_DIR
+  process.env.PATH = `${bin}:${path}`
+  process.env.PI_CODING_AGENT_DIR = tmp('openrouter-pi-home')
+  try {
+    return await read('pi')
+  } finally {
+    process.env.PATH = path
+    if (saved === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = saved
+  }
+}
+
+describe("pi's list with the models OpenRouter publishes", () => {
+  afterEach(() => {
+    setOpenRouterList(false)
+    setOpenRouterFetch(undefined)
+    setModels('pi', undefined)
+    rmSync(join(home(), 'openrouter-models.json'), { force: true })
+  })
+
+  test('withPublished adds the models pi lacks after its own, gives a model pi lists without a price the published facts, and changes no list it is given', () => {
+    const pi: CliModels = {
+      models: [
+        { id: 'openrouter/acme/free', label: 'openrouter/acme/free', efforts: [], meta: { cost: { input: 0, output: 0 }, context: 9 } },
+        { id: 'openrouter/acme/priced', label: 'openrouter/acme/priced', efforts: [], meta: { context: 5 } },
+        { id: 'openrouter/acme/bare', label: 'openrouter/acme/bare', efforts: [] },
+      ],
+      others: [{ id: 'openrouter/acme/kept', label: 'openrouter/acme/kept', efforts: [] }],
+      efforts: [],
+    }
+    const published: Model[] = [
+      { id: 'openrouter/acme/free', label: 'openrouter/acme/free', efforts: [], meta: { cost: { input: 5, output: 5 } } },
+      { id: 'OPENROUTER/ACME/PRICED', label: 'OPENROUTER/ACME/PRICED', efforts: [], meta: { cost: { input: 2, output: 4 }, context: 100 } },
+      { id: 'openrouter/acme/bare', label: 'openrouter/acme/bare', efforts: [], meta: { cost: { input: 1, output: 1 } } },
+      { id: 'openrouter/acme/kept', label: 'openrouter/acme/kept', efforts: [], meta: { cost: { input: 1, output: 1 } } },
+      { id: 'openrouter/stealth/tinsel-alpha', label: 'openrouter/stealth/tinsel-alpha', efforts: ['low'], meta: { cost: { input: 0, output: 0 } } },
+    ]
+    const before = JSON.stringify([pi, published])
+    const out = withPublished(pi, published)
+    expect(out.models.map((m) => m.id)).toEqual(['openrouter/acme/free', 'openrouter/acme/priced', 'openrouter/acme/bare', 'openrouter/stealth/tinsel-alpha'])
+    // pi's own price stays as it is, and a model it names is the same object
+    expect(out.models[0]).toBe(pi.models[0])
+    expect(out.models[1]?.meta).toEqual({ cost: { input: 2, output: 4 }, context: 100 })
+    expect(out.models[2]?.meta).toEqual({ cost: { input: 1, output: 1 } })
+    expect(out.models[3]).toEqual(published[4])
+    expect(out.others).toBe(pi.others)
+    expect(JSON.stringify([pi, published])).toBe(before)
+  })
+
+  test("with the switch on, pi's list also takes the models OpenRouter publishes, found by their ids; with it off nothing is asked", async () => {
+    const bin = fakePi('provider  model  context  thinking  images\nopenrouter  nvidia/x:free  1M  no  no\n')
+    const list = openRouterFetch(openRouterAnswer('nvidia/x:free', 'stealth/tinsel-alpha'))
+    setOpenRouterFetch(list.f)
+    expect((await readPi(bin))?.models.map((m) => m.id)).toEqual(['openrouter/nvidia/x:free'])
+    expect(list.asked).toEqual([])
+    setOpenRouterList(true)
+    const got = await readPi(bin)
+    expect(got?.models.map((m) => m.id)).toEqual(['openrouter/nvidia/x:free', 'openrouter/stealth/tinsel-alpha'])
+    // pi's own model takes the published price, which it had none of; the one only OpenRouter lists comes whole
+    expect(got?.models.map((m) => m.meta)).toEqual([
+      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000 },
+      { cost: { input: 0, output: 0 }, context: 1048576, released: 1796352012_000 },
+    ])
+    expect(list.asked).toEqual(['https://openrouter.ai/api/v1/models'])
+  })
+
+  test("with the switch on and OpenRouter's list failing, pi's own list is returned whole", async () => {
+    const bin = fakePi('provider  model  context  thinking  images\nopenrouter  nvidia/x:free  1M  no  no\n')
+    const own = await readPi(bin)
+    setOpenRouterList(true)
+    setOpenRouterFetch(openRouterFetch('oops', 500).f)
+    expect(await readPi(bin)).toEqual(own)
+  })
+
+  test('in a test with the switch on and no fetch given, nothing is fetched and pi’s own list is returned', async () => {
+    const bin = fakePi('provider  model  context  thinking  images\nopenrouter  nvidia/x:free  1M  no  no\n')
+    const own = await readPi(bin)
+    setOpenRouterList(true)
+    expect(await readPi(bin)).toEqual(own)
+  })
+
+  test('a change of the switch asks pi again: the list read before it no longer says what it was made from, and a value that does not change keeps it', () => {
+    setModels('pi', { models: [{ id: 'openrouter/nvidia/x:free', label: 'openrouter/nvidia/x:free', efforts: [] }], efforts: [], from: 'pi-files@1' })
+    setOpenRouterList(true)
+    expect(rawOf('pi')?.from).toBeUndefined()
+    expect(rawOf('pi')?.models.length).toBe(1)
+    setModels('pi', { models: [{ id: 'openrouter/nvidia/x:free', label: 'openrouter/nvidia/x:free', efforts: [] }], efforts: [], from: 'pi-files@2' })
+    setOpenRouterList(true)
+    expect(rawOf('pi')?.from).toBe('pi-files@2')
   })
 })

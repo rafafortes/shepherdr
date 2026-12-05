@@ -20,6 +20,7 @@ import { swallow } from './debug.ts'
 import { codexHome, piHome } from './readers/find.ts'
 import { agyHome } from './agy.ts'
 import { defaultModel, listModels, opencodeConfigDir, opencodeDataDir, type OpencodeModel } from './opencode.ts'
+import { publishedOpenRouter } from './openrouter.ts'
 
 export interface Model {
   /** what the CLI takes: claude-opus-5-5, gpt-6-sol, exe-dev-openai/gpt-4.1@llm */
@@ -627,6 +628,27 @@ async function run(cmd: string[], limitMs = 20_000) {
   return `${out}${err}`
 }
 
+/** whether pi's list also takes the models OpenRouter publishes (pi.openrouterList, handed in by settings.ts): off until the human
+ *  turns it on, and nothing is fetched while it is off */
+let openRouterOn = false
+/** for tests only: the fetch the OpenRouter list is read with. Nothing is fetched in a test that gave none */
+let testFetch: typeof fetch | undefined
+
+/** settings.ts hands in pi.openrouterList. A change asks pi again at once: its list holds for six hours otherwise, and the switch
+ *  would not show until then */
+export function setOpenRouterList(on: boolean) {
+  if (on === openRouterOn) return
+  openRouterOn = on
+  looked.delete('pi')
+  // a list read without the OpenRouter models is no longer the one it was made from
+  if (cache.pi) cache = { ...cache, pi: { ...cache.pi, from: undefined } }
+}
+
+/** for tests only: the fetch the OpenRouter list is read with (none: no outside list is read) */
+export function setOpenRouterFetch(f?: typeof fetch) {
+  testFetch = f
+}
+
 export async function read(kind: string, from?: string): Promise<CliModels | undefined> {
   if (kind === 'opencode') {
     const models = await listModels()
@@ -645,7 +667,11 @@ export async function read(kind: string, from?: string): Promise<CliModels | und
   if (kind === 'pi') {
     const [list, help] = await Promise.all([run(['pi', '--list-models']), run(['pi', '--help'])])
     const c = parsePi(list, help)
-    return c && withMeta(c, piMeta())
+    if (!c) return undefined
+    const own = withMeta(c, piMeta())
+    // a test reads no outside list unless it gave a fetch of its own
+    if (!openRouterOn || (TEST && !testFetch)) return own
+    return withPublished(own, await publishedOpenRouter(Date.now(), piLevels(help), testFetch))
   }
   return undefined
 }
@@ -738,10 +764,15 @@ export function parseAgy(out: string): CliModels | undefined {
 /** agy's model list as its own `agy models` says it: nothing when it fails or runs past limitMs */
 export const readAgy = (limitMs = 20_000) => run(['agy', 'models'], limitMs).then(parseAgy)
 
+/** the thinking levels pi's --help names, or all of pi's when it names none */
+const piLevels = (help: string) => {
+  const levels = helpLevels(help, '--thinking')
+  return levels.length ? levels : PI_LEVELS
+}
+
 /** `pi --list-models`: a table of provider, model, …, thinking (yes or no); the levels from its --help */
 export function parsePi(list: string, help: string): CliModels | undefined {
-  const levels = helpLevels(help, '--thinking')
-  const efforts = levels.length ? levels : PI_LEVELS
+  const efforts = piLevels(help)
   const rows = list.split('\n').map((l) => l.trim().split(/\s+/))
   const head = rows.findIndex((r) => r[0] === 'provider' && r[1] === 'model')
   if (head < 0) return undefined
@@ -793,6 +824,23 @@ export function piMeta(dir = piHome()): Record<string, ModelMeta> {
 /** a CLI's list with what its own catalog says of each model (piMeta): a model with no entry keeps no meta */
 export function withMeta(c: CliModels, meta: Record<string, ModelMeta>): CliModels {
   return { ...c, models: c.models.map((m) => (Object.hasOwn(meta, m.id) ? { ...m, meta: meta[m.id] } : m)) }
+}
+
+/**
+ * A list with the models OpenRouter publishes that it lacks: each one whose id (any case) neither its models nor its others hold
+ * is added after pi's own. A model pi lists with no price takes the published one's facts, and keeps its own where the published
+ * list has none; a price pi has is never replaced. The list given is not changed.
+ */
+export function withPublished(c: CliModels, published: Model[]): CliModels {
+  const have = new Map(published.map((m) => [m.id.toLowerCase(), m]))
+  const known = new Set([...c.models, ...(c.others ?? [])].map((m) => m.id.toLowerCase()))
+  const models = c.models.map((m) => {
+    const p = have.get(m.id.toLowerCase())
+    if (!p?.meta || m.meta?.cost) return m
+    return { ...m, meta: { ...m.meta, ...p.meta } }
+  })
+  const added = published.filter((m) => !known.has(m.id.toLowerCase()))
+  return { ...c, models: [...models, ...added] }
 }
 
 /** for tests: what the CLIs said */

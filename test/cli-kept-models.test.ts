@@ -15,7 +15,7 @@ const { placeId } = await import('../server/live/places.ts')
 const { Worktrees } = await import('../server/live/engine/worktrees.ts')
 const { fakeHerdr } = await import('./fake-herdr.ts')
 const { MIN_PRIORITY_KEY } = await import('../shared/kept-models.ts')
-const { humanOnlyKey } = await import('../shared/priority-keys.ts')
+const { humanOnlyKey, OPENROUTER_LIST_KEY } = await import('../shared/priority-keys.ts')
 const { TIERS_DEFAULT, TIERS_KEY } = await import('../shared/model-tiers.ts')
 
 const src = new LiveSource()
@@ -69,6 +69,15 @@ describe('models.minPriority: the setting', () => {
     expect(r.code).not.toBe(0)
     expect(r.out).toMatch(/coordinator|human|Settings/)
     expect(src.settings.get(TIERS_KEY)).toBe(TIERS_DEFAULT)
+  })
+
+  test("the OpenRouter list for pi is the human's to set too: a coordinator's chat never turns it on", async () => {
+    expect(humanOnlyKey(OPENROUTER_LIST_KEY)).toBe(true)
+    const s = await space('openrouter-setting')
+    const r = await s.cli(['set', OPENROUTER_LIST_KEY, 'on'], s.place).catch((e: Error) => ({ out: e.message, code: 1 }))
+    expect(r.code).not.toBe(0)
+    expect(r.out).toMatch(/coordinator|human|Settings/)
+    expect(src.settings.get(OPENROUTER_LIST_KEY)).toBe('off')
   })
 })
 

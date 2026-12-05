@@ -95,7 +95,7 @@ describe('the lists of available models: their settings', () => {
     const s = new Settings({ everywhere: {}, machine: {}, spaces: {} })
     const section = must(CATALOG.find((x) => x.name === 'Available models'))
     expect(section.levels).toEqual(['all', 'machine'])
-    expect(section.rows.map((r) => r.key)).toEqual(['claude.models', 'codex.models', 'pi.models', 'agy.models'])
+    expect(section.rows.map((r) => r.key)).toEqual(['claude.models', 'codex.models', 'pi.models', 'pi.openrouterList', 'agy.models'])
     // OpenCode's own row stays where it was, untouched
     expect(must(CATALOG.find((x) => x.name === 'OpenCode')).rows.map((r) => r.key)).toEqual(['opencode.models'])
     for (const key of SCOPE_KEYS) {

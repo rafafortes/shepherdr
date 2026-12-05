@@ -701,6 +701,19 @@ aliases) follow `claude.models`. `all` and `none` are written on their own: `non
 - **pi** has its own list outside Shepherdr, `enabledModels` in pi's settings. `pi.models` applies on top of it: a model is
   offered only when both let it through. A model outside pi's `enabledModels` stays where it was (usable by id), and
   pi's list stays the outer source.
+- **pi's OpenRouter list** (`pi.openrouterList`, Settings → Available models, Everywhere or this machine, `off` by default).
+  pi's own copy of OpenRouter's catalog lags: a free model released the day before was missing from it. pi still runs such a
+  model by id, but Shepherdr would not, since a model its CLI's list does not hold becomes the CLI's own default. With `on`,
+  pi's list also takes the list OpenRouter publishes at `https://openrouter.ai/api/v1/models`, read each time pi's list is
+  read and asked again at once when the setting changes. The request is public: no key, no cookie, and nothing of this
+  machine or its user in it (only the `accept` and `user-agent` headers). Only text models that take tools are kept; routers
+  (`auto`, `free`…) and aliases (`~provider/…`) are left out. Each is named `openrouter/<id>` with its price per million
+  tokens, and a model priced at 0 is free whatever its id says, so `:free` is not needed. When the request fails or holds no
+  model, the list saved last is used while it is under 24 hours old (`openrouter-models.json` in Shepherdr's home), and none
+  after that. A model it adds starts by its id (pi says it uses a custom model id). Where pi's `enabledModels` is set and does
+  not name it, the model is kept in `others`: usable by id, not in the menus. Without `enabledModels`, pi's whole list is in
+  the menus, these models too. OpenCode's list, and pi's Command Code models, need none of this: each comes from its
+  provider's own list.
 - **The CLI's own older models** (the ones Claude Code and Codex keep outside their menus, offered once one is in use)
   are not part of the list: it picks among the models the CLI offers, and the older ones behave as before. Codex's
   built-in fallback table (used until `codex debug models` answers) is scoped too.
@@ -794,8 +807,8 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 - **Admit**: a free model the CLI lists and the chain does not run yet is tried after the last free position of the chain, or
   after the first position when no free one is on, so an untried model is never the primary. It gets a cap of 1 when it has none.
   Only the free models `models.policy.admit` names are offered, at most ten at once, and only where the chain has an off position
-  to take them. A model with a cap of 0 is never offered. The default names OpenCode's and Command Code's free models
-  (`opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*`); `off` offers none.
+  to take them. A model with a cap of 0 is never offered. The default names OpenCode's, Command Code's and OpenRouter's free models
+  (`opencode.opencode/*, opencode.opencode-go/*, pi.commandcode/*, pi.openrouter/*`); `off` offers none.
 - **Reorder**: the positions of the tiers in `models.policy.order` (`free, local, mid` by default) are filled in that order; a
   position of a tier the order leaves out keeps its place.
 

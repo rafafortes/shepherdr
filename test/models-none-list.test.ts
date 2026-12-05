@@ -167,8 +167,10 @@ describe('none is a list of its own', () => {
       expect(s.set(key, 'none', { space: 'web' }).ok).toBe(false)
       expect(s.set(key, 'a*, none', 'machine').ok).toBe(false)
     }
-    // the rows say it too: Settings → Available models and OpenCode's own row
-    const hints = [...must(CATALOG.find((x) => x.name === 'Available models')).rows, ...must(CATALOG.find((x) => x.name === 'OpenCode')).rows].map((r) => r.hint ?? '')
+    // the rows say it too: Settings → Available models' lists (not the OpenRouter switch beside them) and OpenCode's own row
+    const hints = [...must(CATALOG.find((x) => x.name === 'Available models')).rows.filter((r) => r.key.endsWith('.models')), ...must(CATALOG.find((x) => x.name === 'OpenCode')).rows].map(
+      (r) => r.hint ?? '',
+    )
     for (const hint of hints) expect(hint).toContain('none: no model at all')
   })
 })

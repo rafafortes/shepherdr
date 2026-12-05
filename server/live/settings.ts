@@ -28,7 +28,19 @@ import {
 import { formatTiers, parseTiers, TIERS_DEFAULT, TIERS_KEY, type TierEntry } from '../../shared/model-tiers.ts'
 import { NO_PICKS, orderByPicks } from '../../shared/picks.ts'
 import { MAX_PRIORITY_DEFAULT, PRIORITY_LEVELS, type PriorityLevel, RAISED_LEVELS, type RaisedLevel, raisedLevelOf } from '../../shared/priority.ts'
-import { LEVEL_ROLES, levelChainOf, levelChainTitle, levelKeyOf, levelPair, levelPairs, type LevelChainRole, type LevelRole, MAX_PRIORITY_KEY, SAME_AS_NORMAL } from '../../shared/priority-keys.ts'
+import {
+  LEVEL_ROLES,
+  levelChainOf,
+  levelChainTitle,
+  levelKeyOf,
+  levelPair,
+  levelPairs,
+  type LevelChainRole,
+  type LevelRole,
+  MAX_PRIORITY_KEY,
+  OPENROUTER_LIST_KEY,
+  SAME_AS_NORMAL,
+} from '../../shared/priority-keys.ts'
 import { PLACE_MAX } from '../../shared/space-order.ts'
 import type { ChainOp, SettingRow, SettingSection, TriggerRow } from '../../shared/types.ts'
 import { home, readJson, writeJson } from '../store.ts'
@@ -36,7 +48,7 @@ import { accountOf, accounts, baseKind, onAccountsReload } from './cli-accounts.
 import { type ByModel, byModel, CONTEXT_FILES, type ContextFiles, formatByModel, parseContextFilesByModel, parseHostRulesByModel } from './context-by-model.ts'
 import { cleanFlagsLine, KINDS as FLAG_KINDS, NAMES as FLAG_NAMES, parseFlags } from './flags.ts'
 import { picksOf, rememberModel } from './model-picks.ts'
-import { effortFor, effortsOf, excludedModel, findModel, knowsModels, LEVELS, modelsOf, noModels, offers, SCOPE_KEYS, scopeKeyOf, scopePatterns, scopeText } from './models.ts'
+import { effortFor, effortsOf, excludedModel, findModel, knowsModels, LEVELS, modelsOf, noModels, offers, SCOPE_KEYS, scopeKeyOf, scopePatterns, scopeText, setOpenRouterList } from './models.ts'
 import { type Reviewer, type Said, SEVERITIES, settingsBlock, settingsLines, type Ways } from './prompts.ts'
 import { CHAT_KINDS, chatKinds, chatProblem } from './readers/index.ts'
 import { type EventRule, eventRules, eventsText, eventWords, nextWords, OWN_ZONE, timeRule, timeWords, validZone } from './trigger.ts'
@@ -744,6 +756,14 @@ export const CATALOG: Section[] = [
         text: true,
         hint: `${availableHint('pi', 'spark/*, opencode-go/deepseek-*')} It applies on top of pi's own enabledModels: only a model both let through is offered.`,
       },
+      {
+        label: "OpenRouter's own list for pi",
+        key: OPENROUTER_LIST_KEY,
+        value: 'off',
+        options: ['off', 'on'],
+        levels: ['all', 'machine'],
+        hint: "Off: pi's OpenRouter models are the ones pi itself lists, and its copy of OpenRouter's catalog can lag behind (a free model released the day before may be missing). On: Shepherdr also reads the list OpenRouter publishes, every time pi's list is read: a request to openrouter.ai with no key and nothing of this machine in it. A model OpenRouter added today is then known at once. It is used by its id (pi says it uses a custom model id) and, where pi's enabledModels is set and does not name it, left out of the menus. Only the human sets it.",
+      },
       { label: 'Antigravity models shown', key: 'agy.models', value: 'all', text: true, hint: availableHint('Antigravity', 'gemini-3.8-*') },
     ],
   },
@@ -1315,6 +1335,7 @@ export class Settings {
   private scopeModels() {
     if (this.seed) return
     for (const key of SCOPE_KEYS) scopeText(key.slice(0, key.indexOf('.')), this.pick(key, 'machine').value)
+    setOpenRouterList(this.pick(OPENROUTER_LIST_KEY, 'machine').value === 'on')
   }
 
   /** the values set at one level */
@@ -1420,7 +1441,7 @@ export class Settings {
     else at[key] = value
     if (typeof l === 'object' && !Object.keys(at).length) delete this.d.spaces[l.space]
     this.save()
-    if (SCOPE_KEYS.includes(key)) this.scopeModels()
+    if (SCOPE_KEYS.includes(key) || key === OPENROUTER_LIST_KEY) this.scopeModels()
     this.choseModel(key, value, l)
     return note ? { ok: true, note } : { ok: true }
   }
@@ -1457,7 +1478,7 @@ export class Settings {
     this.d = trial.d
     this.save()
     for (const m of moves) {
-      if (SCOPE_KEYS.includes(m.key)) this.scopeModels()
+      if (SCOPE_KEYS.includes(m.key) || m.key === OPENROUTER_LIST_KEY) this.scopeModels()
       this.choseModel(m.key, m.value, m.level)
     }
     return { ok: true }
