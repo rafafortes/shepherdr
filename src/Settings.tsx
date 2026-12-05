@@ -13,6 +13,7 @@ import { act, registry, setUI, useSnap, useUI } from './kernel.ts'
 import { usePluginErrors } from './guard.tsx'
 import { PlacesToggle } from './Frame.tsx'
 import { askWaiting } from './apply-waiting.tsx'
+import { ByModelSetting } from './ByModelSetting.tsx'
 import { Stack } from './Stack.tsx'
 import { APPEARANCES, setAppearance, useAppearance } from './theme.ts'
 import { BackIcon, CheckIcon, Ghost, Head, IconButton, NextIcon, PhoneTop, PlaceIcon, PlusIcon, RoundButton, SecretField, Small, Who, XIcon, field, ic } from './ui.tsx'
@@ -304,6 +305,19 @@ function PageBody({
           </dt>
           <dd>
             <TriggerValue row={{ ...row, trigger: row.trigger }} phone={phone} onPick={(x) => set(row.key, follows(row, x))} />
+          </dd>
+        </div>
+      )
+    // instruction/host-rules files by model: a list of model patterns with a picked level or path (SHE-219)
+    if (row.key === 'tasks.contextFilesByModel' || row.key === 'tasks.hostRulesByModel')
+      return (
+        <div className={clsx(rowLook(phone), 'flex-col items-stretch! gap-2.5 pb-3!', row.inherits && 'border-l-2 border-accent pl-3')}>
+          <dt className="flex min-w-0 flex-col">
+            {row.label}
+            {under(row)}
+          </dt>
+          <dd>
+            <ByModelSetting row={row} phone={phone} onSave={(v) => set(row.key, v === null ? null : follows(row, v))} />
           </dd>
         </div>
       )

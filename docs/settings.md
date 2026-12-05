@@ -92,18 +92,22 @@
     and `shepherdr set tasks.hostRules /home/you/host-rules.md` set them Everywhere; add `--space NAME` to give one
     space its own, such as `shepherdr set tasks.contextFiles all --space NAME` for one that wants the old start. The
     [Private instructions](#private-instructions) of the task agents deliver text the same way, from Settings itself.
-  - **By model** (`tasks.contextFilesByModel` and `tasks.hostRulesByModel`, texts, empty by default): the same two
+  - **By model** (`tasks.contextFilesByModel` and `tasks.hostRulesByModel`, empty by default): the same two
     choices for some models, so a model that does better with fewer instructions (a small local one, say) can be kept to
-    its project while the rest keep the plain setting. Each is a comma-separated list of `pattern=value` entries, the patterns written as in
+    its project while the rest keep the plain setting. Settings → Agents shows each as a list: pick a CLI, then a provider
+    or model (or a whole CLI/provider), and set its value; entries already in the list are left out of the pickers. For
+    **Instruction files by model** the value is the level (`All files`, `Worktree`, `Project`), changeable in place. For
+    **Host rules file by model** the value is the absolute path of a text file (or **No file**), typed per entry. Each
+    entry can be removed. The stored text is a comma-separated list of `pattern=value` entries, the patterns written as in
     [Most agents at once](#models) (`models.maxAtOnce`): a provider (`pi.spark`, every model of pi's `spark` provider;
     `claude`, every Claude Code model) or one model (`pi.spark/inkling-2-mini-tf-v3`, `claude/claude-opus-5-5`), in
     lowercase. Name pi's and OpenCode's providers after a dot (`pi.spark`, `opencode.opencode-go`): `pi` or `opencode`
     alone covers no model of a provider, and, unlike in `models.maxAtOnce`, is not rewritten. The value of
     `tasks.contextFilesByModel` is `all`, `worktree` or `project`; the value of `tasks.hostRulesByModel` is the absolute
-    path of a text file (no comma in it; a later `=` is part of it) or `none`, no file for those models even where the
-    plain setting names one. `shepherdr set tasks.contextFilesByModel "pi.spark/inkling-2-mini-tf-v3=project"` and
+    path of a text file (no comma in it; a later `=` is part of it) or `none`. `shepherdr set tasks.contextFilesByModel "pi.spark/inkling-2-mini-tf-v3=project"` and
     `shepherdr set tasks.hostRulesByModel "pi.spark/inkling-2-mini-tf-v3=/home/you/task-safety-rules.md"` give that one
-    model the project level and its own rules file; `pi.spark=project, claude=worktree` covers a provider and a CLI.
+    model the project level and its own rules file; `pi.spark=project, claude=worktree` covers a provider and a CLI. A
+    value that cannot be read is shown with the reason and can be fixed or cleared.
     - **Which entry wins.** The model the task's agent starts on picks it, at every start and restart: its own model's
       entry, else its provider's, else the plain setting (`tasks.contextFiles`, `tasks.hostRules`). So a restart on another
       model, or a backup that takes over on another model, reads that model's entries and not its predecessor's. The two
