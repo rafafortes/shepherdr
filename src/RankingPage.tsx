@@ -208,7 +208,7 @@ export default function RankingPage({ phone }: { phone: boolean }) {
       </div>
       {activeOnly ? (
         <p id="ranking-active-hint" className="text-[0.75rem] text-fg3">
-          Active: a primary or a backup of a role's chain or a priority level's, at any level, and not blocked by a cap of 0.
+          Active: a primary or a backup of this role's chain or of a priority level's, at Everywhere, this machine or any space, and not blocked by a cap of 0 at this machine or Everywhere.
         </p>
       ) : null}
       {preset === 'custom' ? <Weights base={r.customWeights} onSaved={() => setAgain((n) => n + 1)} /> : null}

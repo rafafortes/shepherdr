@@ -469,13 +469,22 @@ describe.skipIf(!browser)('Settings → Models → Ranking on a desktop', () => 
     }
   })
 
-  test('a window with no finished task says so', async () => {
+  test('a window with no finished task says so, naming the filters that emptied it', async () => {
     const page = await newPage({ viewport: { width: 1440, height: 900 } })
     try {
       patch = (r) => ({ ...r, rows: [] })
       const s = await openRanking(page)
       expect(await s.textContent()).toContain('No finished tasks in this window.')
+      expect(await s.textContent()).toContain('Clean runs only may be leaving some out.')
       expect(await s.getByRole('table').count()).toBe(0)
+      // the 1d period is named as the last 24 hours
+      await s.getByRole('button', { name: '1d', exact: true }).click()
+      expect(
+        await until(
+          () => s.textContent(),
+          (t) => (t ?? '').includes('the last 24 hours'),
+        ),
+      ).toContain('No finished tasks in this window (the last 24 hours).')
     } finally {
       patch = null
       await page.close()
