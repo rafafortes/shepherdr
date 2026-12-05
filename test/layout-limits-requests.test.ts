@@ -228,39 +228,49 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
     }
   })
 
-  test('a cost a log recorded reads in dollars: a free call as $0, a sub-cent one as < $0.01 — never a $0.00', async () => {
+  /** a call of one day inside the ledger's window, so the day's own figures are that call's (the row's, and its provider's) */
+  const oneDay = (id: string, model: string, daysAgo: number, tokens: number, cost?: number) => {
+    const iso = new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10)
+    world.usage.count('T-1/Agent', model, { id, at: Date.parse(`${iso}T12:00:00Z`), tokens, ...(cost !== undefined ? { cost } : {}) }, Date.now())
+    return iso
+  }
+  /** the day picked from the date, its figures read: A day… opens on the latest day and reads it first */
+  const pickDay = async (page: Page, day: string) => {
+    await page.getByRole('button', { name: 'A day…', exact: true }).click()
+    const input = page.getByLabel('A day', { exact: true })
+    await input.waitFor()
+    const opened = (await head(page).textContent()) ?? ''
+    await input.fill(day)
+    return until(
+      () => head(page).textContent(),
+      (t) => t !== opened && /^Requests · \w{3} \d{1,2} \w{3}$/.test(t ?? ''),
+    )
+  }
+
+  test('a cost a log recorded reads in dollars, and a free call as $0 (never a $0.00)', async () => {
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
-      // two days inside the ledger's window: one a log said was free, one under a cent (a day each, so the provider's own
-      // sums are one call's)
-      const free = new Date(Date.now() - 20 * 86_400_000).toISOString().slice(0, 10)
-      const tiny = new Date(Date.now() - 21 * 86_400_000).toISOString().slice(0, 10)
-      const now = Date.now()
-      world.usage.count('T-1/Agent', 'claude/claude-opus-5-5', { id: 'free-call', at: Date.parse(`${free}T12:00:00Z`), tokens: 1_000, cost: 0 }, now)
-      world.usage.count('T-1/Agent', 'claude/claude-opus-5-5', { id: 'tiny-call', at: Date.parse(`${tiny}T12:00:00Z`), tokens: 2_000, cost: 0.004 }, now)
+      const day = oneDay('free-call', 'claude/claude-opus-5-5', 20, 1_000, 0)
       await openLimits(page)
-      await page.getByRole('button', { name: 'A day…', exact: true }).click()
-      const input = page.getByLabel('A day', { exact: true })
-      await input.waitFor()
-      // each day's header is its own: the page has read the day before its figures are asked for
-      const pickDay = async (day: string, not: string) => {
-        await input.fill(day)
-        return until(
-          () => head(page).textContent(),
-          (t) => t !== not && /^Requests · \w{3} \d{1,2} \w{3}$/.test(t ?? ''),
-        )
-      }
-      const opened = (await head(page).textContent()) ?? ''
-      await pickDay(free, opened)
-      // the free call's cost shows as $0, on the provider's row and its model's
+      await pickDay(page, day)
+      // the day's own call: the row shows $0, not $0.00 and not nothing (the models the day did not use fold away)
       expect(
         await until(
           () => requests(row(page, 'Claude Code')).textContent(),
           (t) => /≈ \$0$/.test(t ?? ''),
         ),
       ).toMatch(/≈ \$0$/)
-      // and the day under a cent: < $0.01, never a $0.00
-      await pickDay(tiny, 'Requests · a')
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a known cost under a cent reads < $0.01, never a $0.00', async () => {
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      const day = oneDay('tiny-call', 'claude/claude-opus-5-5', 21, 2_000, 0.004)
+      await openLimits(page)
+      await pickDay(page, day)
       expect(
         await until(
           () => requests(row(page, 'Claude Code')).textContent(),
