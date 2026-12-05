@@ -30,6 +30,8 @@ import type {
   QueueView,
   SettingRow,
   SummaryProvider,
+  SummaryRange,
+  SummaryUsage,
   UnblockInfo,
   WaitingGroup,
   WaitingNow,
@@ -42,7 +44,7 @@ import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './mod
 import { placeId } from './places.ts'
 import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
 import { CATALOG, kindOf, type Level, type Settings } from './settings.ts'
-import { providerOf } from './usage-ledger.ts'
+import { providerOf, type UsageLedger } from './usage-ledger.ts'
 
 /** the machine's keys that start tasks, in the order the page shows them */
 export const MACHINE_KEYS = [
@@ -103,6 +105,12 @@ export interface LimitsInput {
   machineName: string
   matrix: ModelsMatrix
   summary: ModelsSummary
+  /** the ledger the Requests column sums (usage-ledger.ts: its hourly buckets, over the period's whole hours) */
+  usage: UsageLedger
+  /** what the Requests column covers on this read: the period the page picked, in words, and its bounds as the ledger sums
+   *  them — the same object on the view (limitsView's `range`), so the screen and the sums cannot disagree */
+  range: SummaryRange
+  period: { from: number; to: number }
   /** what counts toward models.maxAtOnce now: the model key, the space's key (~ for home), the role that runs it and, for a
    *  task, its id */
   runs: (RunOn & { role: MatrixRole; id?: string })[]
@@ -508,17 +516,40 @@ function switchOf(input: LimitsInput, p: SummaryProvider): LimitSwitch | undefin
   return { marks, words }
 }
 
-/** the Providers table: every provider the summary has (its entries, agents, runs, usage or run-outs), with what runs by role */
+/** the Providers table: every provider the summary has (its entries, agents, runs, usage or run-outs), with what runs by role,
+ *  and what its models made in the period the page picked. The requests, tokens and cost are the ledger's own hourly sums, read
+ *  once per model, over the period's bounds: the provider's row is its models added up, so the two rows never disagree */
 function providersOf(input: LimitsInput): LimitProvider[] {
+  const used = periodSums(input)
+  const sum = (list: SummaryUsage[]): SummaryUsage => {
+    const t: SummaryUsage = { tokens: 0, calls: 0 }
+    for (const x of list) {
+      t.tokens += x.tokens
+      t.calls += x.calls
+      if (x.cost !== undefined) t.cost = (t.cost ?? 0) + x.cost
+    }
+    return t
+  }
+  const none: SummaryUsage = { tokens: 0, calls: 0 }
   return input.summary.providers.map((p) => {
     const quota = switchOf(input, p)
+    const models = p.models.map((m) => ({ ...m, ...byRoleOf(input.runs, (k) => k === m.key), used: used.get(m.key) ?? none }))
+    // the provider's own sum, over every model of it the ledger counted in the period: a model the table filters out from its
+    // drawn rows (off the CLI's available list, behind a fold) is still its usage, and the two rows never disagree
+    const mine = [...used].filter(([k, u]) => u.calls && providerOf(k) === p.provider).map(([, u]) => u)
     return {
       ...p,
       ...byRoleOf(input.runs, (k) => providerOf(k) === p.provider),
-      models: p.models.map((m) => ({ ...m, ...byRoleOf(input.runs, (k) => k === m.key) })),
+      models,
+      used: sum(mine),
       ...(quota ? { switch: quota } : {}),
     }
   })
+}
+
+/** each model key's requests, tokens and pi's cost over the period the page asked for, summed from the hourly ledger */
+function periodSums(input: LimitsInput): Map<string, SummaryUsage> {
+  return input.usage.byKey(input.period.from, input.period.to)
 }
 
 /** the view of Settings → Models → Queue: what waits now and why (read only). Built from the engine's line alone: the usage and
@@ -539,6 +570,7 @@ export function limitsView(input: LimitsInput): LimitsView {
     alerts: machineTable(input, ALERT_KEYS, machinePlace),
     spaces: spacesOf(input),
     providers: providersOf(input),
+    range: input.range,
     caps: input.summary.caps,
     known: input.known,
   }
