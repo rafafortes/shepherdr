@@ -4,7 +4,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import { join } from 'node:path'
 import type { Model } from '../server/live/models.ts'
-import type { ModelCatalogView } from '../shared/types.ts'
+import type { Alert, ModelCatalogView } from '../shared/types.ts'
 import { tmp } from './tmp.ts'
 
 const home = tmp('model-catalog-source')
@@ -16,6 +16,7 @@ const { LiveSource } = await import('../server/live/source.ts')
 const { DemoWorld } = await import('../server/demo/world.ts')
 const { SCOPED_CLIS } = await import('../server/live/models.ts')
 const { ModelCatalog } = await import('../server/live/model-catalog.ts')
+const { placeId } = await import('../server/live/places.ts')
 
 const src = new LiveSource()
 afterAll(() => src.stop())
@@ -170,5 +171,83 @@ describe("the demo's world answers the model catalog", () => {
     expect(nova?.firstSeen).toBeGreaterThan(view.seeded.opencode)
     // a refresh asked of the demo reads no CLI and answers the same view
     expect(((await demo.act({ type: 'model-catalog', refresh: true })) as ModelCatalogView).entries.length).toBe(view.entries.length)
+  })
+})
+
+describe('the news of a read: a card in the home chat, and an alert when a model a chain names ends', () => {
+  const WHERE = 'A model runs once a chain names it: Settings → Models → Routing; shepherdr models catalog --free lists the free ones.'
+  // the cards the catalog posted to the home chat; the reads of the tests above posted some too, so each test counts from its start
+  const cards = () =>
+    src.chats
+      .log(placeId.home())
+      .posted.filter((p) => p.id.startsWith('model-catalog:'))
+      .map((p) => p.card?.text)
+
+  test('a free OpenCode model, by its price, that appears is one card; the same list read again says nothing more', async () => {
+    src.catalog = new ModelCatalog(true)
+    await src.refreshCatalog(NOW - 3 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE)] }))
+    const before = cards().length
+    const events = await src.refreshCatalog(NOW - 2 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE), m('opencode/nova-free', FREE)] }))
+    expect(events.map((e) => [e.type, e.entry.key])).toEqual([['appeared', 'opencode.opencode/nova-free']])
+    expect(cards().slice(before)).toEqual([`New free model: opencode.opencode/nova-free (free by its price). ${WHERE}`])
+    await src.refreshCatalog(NOW - DAY, reading({ opencode: [m('opencode/minimax-free', FREE), m('opencode/nova-free', FREE)] }))
+    expect(cards()).toHaveLength(before + 1)
+  })
+
+  // Claude Code's, Codex's and Antigravity's lists name no price, so their free models reach the same code by name only
+  test('a free pi model, by its :free name, that appears is one card in the same words', async () => {
+    src.catalog = new ModelCatalog(true)
+    await src.refreshCatalog(NOW - 3 * DAY, reading({ pi: [m('opencode/hy4-flash')] }))
+    const before = cards().length
+    await src.refreshCatalog(NOW - DAY, reading({ pi: [m('opencode/hy4-flash'), m('commandcode/recursive/flint-v1.1:free')] }))
+    expect(cards().slice(before)).toEqual([`New free model: pi.commandcode/recursive/flint-v1.1:free (free by its name). ${WHERE}`])
+  })
+
+  test("a model the tasks' primary names that is gone after two reads is one card and one alert; a model nothing names is no news", async () => {
+    src.catalog = new ModelCatalog(true)
+    expect(src.settings.set('task.agent', 'opencode', 'all').ok).toBe(true)
+    expect(src.settings.set('task.model', 'opencode/hy4', 'all').ok).toBe(true)
+    // the home chat is open on a screen, so its card is pushed to that screen as well as kept
+    src.watch([placeId.home()], [])
+    const alerts: Alert[] = []
+    const off = src.on('alert', (a) => void (a.tag?.startsWith('model-catalog:') && alerts.push(a)))
+    try {
+      await src.refreshCatalog(NOW - 5 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE), m('opencode/hy4'), m('opencode/old')] }))
+      const before = cards().length
+      // opencode/old leaves its list and is gone at the second read; nothing names it, so nothing is said
+      await src.refreshCatalog(NOW - 4 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE), m('opencode/hy4')] }))
+      expect(await src.refreshCatalog(NOW - 3 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE), m('opencode/hy4')] }))).toEqual([
+        { type: 'gone', entry: expect.objectContaining({ key: 'opencode.opencode/old' }) },
+      ])
+      expect(cards().slice(before)).toEqual([])
+      // opencode/hy4, named as the tasks' primary, leaves the list: a miss, then gone
+      await src.refreshCatalog(NOW - 2 * DAY, reading({ opencode: [m('opencode/minimax-free', FREE)] }))
+      expect(alerts).toEqual([])
+      await src.refreshCatalog(NOW - DAY, reading({ opencode: [m('opencode/minimax-free', FREE)] }))
+      expect(cards().slice(before)).toEqual([
+        `opencode.opencode/hy4 left OpenCode's list and is still named: tasks' primary in home. A start on it goes to the next model of its chain: take it out in Settings → Models → Routing.`,
+      ])
+      expect(alerts.map((a) => [a.title, a.tag, a.go])).toEqual([['opencode.opencode/hy4 ended', 'model-catalog:opencode.opencode/hy4', { place: placeId.home(), focus: expect.any(String) }]])
+    } finally {
+      off()
+      src.watch([], [])
+    }
+  })
+
+  test('the places a model is named in are said three at most, then how many more', () => {
+    // the tasks' primary, backup 1 and backups 2 and 3: the same model in four places of the home space
+    for (const [key, value] of [
+      ['task.fallback', 'opencode'],
+      ['backup.model', 'opencode/hy4'],
+      ['task.fallback2', 'opencode'],
+      ['task.fallback2Model', 'opencode/hy4'],
+      ['task.fallback3', 'opencode'],
+      ['task.fallback3Model', 'opencode/hy4'],
+    ] as const) {
+      expect(src.settings.set(key, value, 'all').ok).toBe(true)
+    }
+    const use = (key: string) => (src as unknown as { catalogUse(key: string): string[] }).catalogUse(key)
+    expect(use('opencode.opencode/hy4')).toEqual(["tasks' primary in home", "tasks' backup 1 in home", "tasks' backup 2 in home", 'and 1 more'])
+    expect(use('opencode.opencode/nothing')).toEqual([])
   })
 })

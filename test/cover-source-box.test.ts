@@ -249,5 +249,7 @@ describe('a worker for another machine', () => {
     ).toEqual([])
     expect(reads).toBe(0)
     expect(((await src.act({ type: 'model-catalog', refresh: true })) as { entries: unknown[] }).entries).toEqual([])
+    // and no news of a model reaches the home chat from a worker
+    expect(src.chats.log(placeId.home()).posted.filter((p) => p.id.startsWith('model-catalog:'))).toEqual([])
   })
 })

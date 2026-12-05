@@ -33,6 +33,7 @@ import {
   type GateLogView,
   type LimitsView,
   type Machine,
+  type MatrixRole,
   type ModelRanking,
   type ModelsSummary,
   modeCard,
@@ -96,11 +97,11 @@ import { Mirror } from './mirror.ts'
 import { picksOf, pinModel, rememberModel } from './model-picks.ts'
 import { computeModelRanking, readExternalBenchmark } from './model-ranking.ts'
 import { type CliModels, excludedKey, findModel, modelsOf, noModelsKey, refresh, SCOPE_KEYS, SCOPED_CLIS } from './models.ts'
-import { ModelCatalog } from './model-catalog.ts'
+import { type CatalogNews, ModelCatalog, newsOf } from './model-catalog.ts'
 import { chainDefault, namedModels, replaceModel } from './model-chains.ts'
 import { applyMove, availableView, movePlan } from './models-available.ts'
 import { modelsMatrix } from './models-matrix.ts'
-import { capsTextOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
+import { capsTextOf, configuredOf, keyOf, type LiveAgent, modelsSummary, patternName, providerWords, roleOfChat, type SummaryInput, type TaskFact } from './models-summary.ts'
 import {
   endDeps,
   end as endOrphans,
@@ -163,6 +164,9 @@ type CapWait = { kind: 'start'; at: number } | { kind: 'takeover'; at: number; o
 
 /** a start that never became a turn, in one line for the chat and the task: which CLI, and the reason it stopped on */
 const startWords = (kind: string | undefined, why: string) => `${kind ? (CLI_NAME[kind] ?? kind) : 'Its agent'} couldn't start: ${why}`
+
+/** a role's slots in the catalog's news, as its owner's words before "primary" or "backup 1": the tasks' primary, the reviewer's */
+const ROLE_OWNER: Record<MatrixRole, string> = { task: "tasks'", coordinator: "coordinators'", reviewer: "reviewer's", advisor: "advisor's" }
 
 function userName(): string {
   const set = readJson<{ user?: string }>('config.json', {}).user
@@ -888,7 +892,8 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   /**
    * Reads each CLI's list now and observes it in the catalog (model-catalog.ts), returning what changed. On the main machine
    * only: a worker keeps no catalog. A CLI whose read fails is skipped and the others are still observed. A refresh while one
-   * runs returns nothing, so the timer and a `model-catalog` with refresh never read the CLIs twice at once.
+   * runs returns nothing, so the timer and a `model-catalog` with refresh never read the CLIs twice at once. What changed that
+   * the operator should hear of goes to the home chat (catalogReport).
    */
   async refreshCatalog(now = Date.now(), read: (kind: string) => Promise<CliModels | undefined> = refresh): Promise<CatalogEvent[]> {
     if (BOX || this.catalogReading) return []
@@ -899,10 +904,42 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         const c = await read(kind).catch(() => undefined)
         if (c) events.push(...this.catalog.observe(kind, [...c.models, ...(c.others ?? [])], now))
       }
+      this.catalogReport(newsOf(events, (key) => this.catalogUse(key)))
       return events
     } finally {
       this.catalogReading = false
     }
+  }
+
+  /** where the settings name a model key now, in words (the Models table's slots): three places at most, then how many more,
+   *  for the catalog's news (newsOf) */
+  private catalogUse(key: string): string[] {
+    const places = configuredOf(this.settings, this.matrixSpaces())
+      .filter((x) => x.key === key)
+      .map((x) => `${ROLE_OWNER[x.role]} ${x.n === 0 ? 'primary' : `backup ${x.n}`} in ${x.space}`)
+    return places.length > 3 ? [...places.slice(0, 3), `and ${places.length - 3} more`] : places
+  }
+
+  /** the catalog's news as a card in the home space's chat, each as a scheduled profile's line is (profileReport); an ended model
+   *  also raises an alert, so the end is seen once and not only in the chat */
+  private catalogReport(news: CatalogNews[]) {
+    if (!news.length) return
+    const home = placeId.home()
+    for (const n of news) {
+      const id = `model-catalog:${randomUUID().slice(0, 8)}`
+      this.chats.post(home, { id, card: { id, text: n.text } })
+      if (n.kind === 'ended')
+        this.alert({
+          id: randomUUID(),
+          from: 'Shepherdr',
+          title: clip(`${n.keys[0]} ended`, TITLE_MAX),
+          body: clip(n.text, BODY_MAX),
+          go: { place: home, focus: id },
+          tag: `model-catalog:${n.keys[0]}`,
+        })
+    }
+    if (this.watched.includes(home)) this.emit('chat', home)
+    this.emit('snapshot')
   }
 
   /** turns the tasks that finished before the evaluation ledger existed into its records, once per start: the engine's

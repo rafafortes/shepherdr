@@ -4,9 +4,9 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { catalogTable, ModelCatalog } from '../server/live/model-catalog.ts'
+import { catalogTable, ModelCatalog, newsOf } from '../server/live/model-catalog.ts'
 import type { Model } from '../server/live/models.ts'
-import { type CatalogEntry, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
+import { type CatalogEntry, type CatalogEvent, freeOf, type ModelCatalogView, type ModelMeta } from '../shared/model-catalog.ts'
 import { tmp } from './tmp.ts'
 
 const at = (iso: string) => Date.parse(iso)
@@ -260,5 +260,79 @@ describe('catalogTable: the lines of shepherdr models catalog', () => {
     expect(catalogTable(view([]), {}, 'UTC')).toBe('No model is kept yet: no CLI has listed one. The lists are read every ten minutes on the main machine, or now with --refresh.')
     expect(catalogTable(view([hy4]), { free: true, gone: true }, 'UTC')).toBe('No model matches --free --gone.')
     expect(catalogTable(view([deepseek]), {}, 'UTC')).toBe('No model matches what is listed now (not gone).')
+  })
+})
+
+describe('newsOf: what a read changed that the operator hears of', () => {
+  const WHERE = 'A model runs once a chain names it: Settings → Models → Routing; shepherdr models catalog --free lists the free ones.'
+  const nothing = () => []
+  /** one event of a read: its type, and the entry it is about (its key, its CLI and what it holds) */
+  const event = (type: CatalogEvent['type'], key: string, o: Partial<CatalogEntry> = {}, kind = 'opencode'): CatalogEvent => ({
+    type,
+    entry: { key, kind, id: key, label: key, firstSeen: T0, lastSeen: T1, ...o },
+  })
+
+  test('a model that appeared free is one card: its price, and its context when its list names one', () => {
+    const news = newsOf([event('appeared', 'opencode.opencode/hy4-flash-free', { free: 'cost', meta: { cost: { input: 0, output: 0 }, context: 200_000 } })], nothing)
+    expect(news).toEqual([{ kind: 'free', text: `New free model: opencode.opencode/hy4-flash-free (free by its price, 200k context). ${WHERE}`, keys: ['opencode.opencode/hy4-flash-free'] }])
+  })
+
+  test('several free models are one card: one that turned free among them, and the name or the price of each, without a context it does not know', () => {
+    const news = newsOf([event('appeared', 'opencode.opencode/hy4-flash-free', { free: 'cost' }), event('free', 'pi.commandcode/flint:free', { free: 'name' }, 'pi')], nothing)
+    expect(news).toEqual([
+      {
+        kind: 'free',
+        text: `New free models: opencode.opencode/hy4-flash-free (free by its price), pi.commandcode/flint:free (free by its name). ${WHERE}`,
+        keys: ['opencode.opencode/hy4-flash-free', 'pi.commandcode/flint:free'],
+      },
+    ])
+  })
+
+  test('a model that came paid, one back, and one that left a list nothing names are no news; the places are asked only of the ones that left or stopped being free', () => {
+    const asked: string[] = []
+    const news = newsOf(
+      [
+        event('appeared', 'opencode.opencode/hy4', { meta: { cost: { input: 0.5, output: 2 } } }),
+        event('back', 'opencode.opencode/nova-free', { free: 'cost' }),
+        event('gone', 'opencode.opencode/old'),
+      ],
+      (key) => {
+        asked.push(key)
+        return []
+      },
+    )
+    expect(news).toEqual([])
+    expect(asked).toEqual(['opencode.opencode/old'])
+    expect(newsOf([], nothing)).toEqual([])
+  })
+
+  test("a model that left its CLI's list while a chain names it: where it is named, and the way out", () => {
+    const where = (key: string) => (key === 'opencode.opencode/hy4' ? ["tasks' primary in lyvora-app", "tasks' backup 2 in shepherdr"] : [])
+    expect(newsOf([event('gone', 'opencode.opencode/hy4')], where)).toEqual([
+      {
+        kind: 'ended',
+        text: "opencode.opencode/hy4 left OpenCode's list and is still named: tasks' primary in lyvora-app, tasks' backup 2 in shepherdr. A start on it goes to the next model of its chain: take it out in Settings → Models → Routing.",
+        keys: ['opencode.opencode/hy4'],
+      },
+    ])
+  })
+
+  test('a model that stopped being free while a chain names it: its price when its list gives one, and no price when it names none', () => {
+    const where = () => ["tasks' primary in home"]
+    expect(newsOf([event('paid', 'opencode.opencode/hy4', { meta: { cost: { input: 0.5, output: 2 } } })], where)).toEqual([
+      { kind: 'ended', text: "opencode.opencode/hy4 is no longer free ($0.5/$2 per M) and is still named: tasks' primary in home.", keys: ['opencode.opencode/hy4'] },
+    ])
+    expect(newsOf([event('paid', 'pi.commandcode/flint:free', {}, 'pi')], where)).toEqual([
+      { kind: 'ended', text: "pi.commandcode/flint:free is no longer free and is still named: tasks' primary in home.", keys: ['pi.commandcode/flint:free'] },
+    ])
+  })
+
+  test('a free model and an ended one in one read are two pieces of news, the free one first', () => {
+    const where = () => ["tasks' primary in home"]
+    const news = newsOf([event('gone', 'opencode.opencode/hy4'), event('appeared', 'opencode.opencode/nova-free', { free: 'cost' })], where)
+    expect(news.map((n) => [n.kind, n.keys])).toEqual([
+      ['free', ['opencode.opencode/nova-free']],
+      ['ended', ['opencode.opencode/hy4']],
+    ])
   })
 })

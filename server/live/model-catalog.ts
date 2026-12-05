@@ -6,6 +6,7 @@
 import { type CatalogEntry, type CatalogEvent, freeOf, type ModelCatalogView } from '../../shared/model-catalog.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { Model } from './models.ts'
+import { CLI_NAME } from './settings.ts'
 import { dayOf, modelKey } from './usage-ledger.ts'
 
 const DAY = 86_400_000
@@ -145,4 +146,58 @@ export function catalogTable(view: ModelCatalogView, opts: CatalogOpts, zone: st
       .trimEnd()
   const head = `${shown.length} model${shown.length === 1 ? '' : 's'} ${opts.gone ? 'gone' : 'not gone'}${opts.free ? ', free' : ''}${opts.newDays !== undefined ? `, first seen in the last ${opts.newDays} days` : ''}:`
   return [head, line(columns), ...rows.map((row) => line(row))].join('\n')
+}
+
+/** a piece of news for the home chat: a free model that came, or a model that ended while a chain still names it */
+export interface CatalogNews {
+  kind: 'free' | 'ended'
+  text: string
+  /** the model keys the news is about */
+  keys: string[]
+}
+
+/** how a free model's news ends: a model runs once a chain names it (a new free model may not be named yet, and one that
+ *  turned free may be), and the free ones are listed by the catalog */
+const FREE_HOW = 'A model runs once a chain names it: Settings → Models → Routing; shepherdr models catalog --free lists the free ones.'
+
+/** one free model in words: its key, why it is free and its context when its list names one */
+function freeWordsOf(e: CatalogEntry): string {
+  const why = e.free === 'name' ? 'free by its name' : 'free by its price'
+  const context = e.meta?.context === undefined ? [] : [`${contextWords(e.meta.context)} context`]
+  return `${e.key} (${[why, ...context].join(', ')})`
+}
+
+/** the free news, one card for every model that came free in the read: the models are named and nothing runs on them yet */
+function freeNews(entries: CatalogEntry[]): CatalogNews {
+  const words = entries.map(freeWordsOf).join(', ')
+  const text = entries.length === 1 ? `New free model: ${words}. ${FREE_HOW}` : `New free models: ${words}. ${FREE_HOW}`
+  return { kind: 'free', text, keys: entries.map((e) => e.key) }
+}
+
+/** the news of a model that left its CLI's list or stopped being free while the settings still name it: where it is named */
+function endedNews(ev: CatalogEvent, where: string[]): CatalogNews {
+  const { entry } = ev
+  const names = where.join(', ')
+  const text =
+    ev.type === 'gone'
+      ? `${entry.key} left ${CLI_NAME[entry.kind] ?? entry.kind}'s list and is still named: ${names}. A start on it goes to the next model of its chain: take it out in Settings → Models → Routing.`
+      : `${entry.key} is no longer free${entry.meta?.cost ? ` (${priceWords(entry.meta.cost)})` : ''} and is still named: ${names}.`
+  return { kind: 'ended', text, keys: [entry.key] }
+}
+
+/**
+ * What a read of the lists changed that the operator should hear of: the free models that came, as one piece of news (a
+ * model that appeared free, or turned free), and each model that left its list or stopped being free while a chain still
+ * names it. Nothing else is news: a model that came paid, one back, or one that nothing names. usedIn says where the
+ * settings name a model key now (LiveSource.catalogUse).
+ */
+export function newsOf(events: CatalogEvent[], usedIn: (key: string) => string[]): CatalogNews[] {
+  const free = events.filter((ev) => ev.type === 'free' || (ev.type === 'appeared' && ev.entry.free !== undefined)).map((ev) => ev.entry)
+  const out: CatalogNews[] = free.length ? [freeNews(free)] : []
+  for (const ev of events) {
+    if (ev.type !== 'gone' && ev.type !== 'paid') continue
+    const where = usedIn(ev.entry.key)
+    if (where.length) out.push(endedNews(ev, where))
+  }
+  return out
 }

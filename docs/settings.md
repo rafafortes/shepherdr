@@ -737,7 +737,9 @@ remembers per model when it was first and last seen, whether it is gone, and whe
 list says one (OpenCode's and pi's do), by a `-free` or `:free` name otherwise (Claude Code's, Codex's and Antigravity's lists
 name no price, so only the name counts there). The record is kept in `model-catalog.json` in Shepherdr's home. A CLI's first
 read is its baseline, so its models are not news. `shepherdr models catalog` prints it: `--free`, `--new DAYS` (the last DAYS
-days, after the baseline), `--gone`, `--refresh` to read the lists first, `--json` for the whole record.
+days, after the baseline), `--gone`, `--refresh` to read the lists first, `--json` for the whole record. A new free model, or one that
+turned free, is said in a card in the home chat; a model that left its CLI's list or stopped being free while a chain still names it
+is said in a card and an alert.
 
 ### Summary
 
