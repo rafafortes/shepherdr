@@ -152,7 +152,7 @@ function PageBody({
 }: {
   page: Page
   phone: boolean
-  set: (key: string, value: string | null) => void
+  set: (key: string, value: string | null) => Promise<boolean>
   refused: (key: string) => string | undefined
   clear: (key: string) => void
   hint?: string
@@ -600,7 +600,7 @@ export default function Settings() {
       setRefused((r) => ({ ...r, [at(key)]: '' }))
       const said = await own()
       setRefused((r) => ({ ...r, [at(key)]: said }))
-      return
+      return !said
     }
     // set at the page's level: a machine's or a space's goes to that machine
     const r = (await act({ type: 'setting', key, value, ...((page.targets?.[key] ?? page.level) ? { place: page.targets?.[key] ?? page.level } : {}) })) as {
@@ -611,6 +611,7 @@ export default function Settings() {
     setRefused((x) => ({ ...x, [at(key)]: r?.ok === false ? (r.error ?? 'Refused.') : r?.waiting ? `Set once ${machineName(snap.machines, page.machine)} is back.` : '' }))
     // a task's agent or reviewer saved: the tasks already waiting may take it too, asked first (none asked when none would change)
     if (r?.ok && !r.waiting) void askWaiting(key, page.targets?.[key] ?? page.level)
+    return r?.ok !== false
   }
   const close = () => setUI({ settings: null })
   const scroller = useRef<HTMLElement>(null)

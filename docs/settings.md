@@ -104,7 +104,8 @@
     lowercase. Name pi's and OpenCode's providers after a dot (`pi.spark`, `opencode.opencode-go`): `pi` or `opencode`
     alone covers no model of a provider, and, unlike in `models.maxAtOnce`, is not rewritten. The value of
     `tasks.contextFilesByModel` is `all`, `worktree` or `project`; the value of `tasks.hostRulesByModel` is the absolute
-    path of a text file (no comma in it; a later `=` is part of it) or `none`. `shepherdr set tasks.contextFilesByModel "pi.spark/inkling-2-mini-tf-v3=project"` and
+    path of a text file (no comma in it; a later `=` is part of it) or `none`, no file for those models even where the
+    plain setting names one. `shepherdr set tasks.contextFilesByModel "pi.spark/inkling-2-mini-tf-v3=project"` and
     `shepherdr set tasks.hostRulesByModel "pi.spark/inkling-2-mini-tf-v3=/home/you/task-safety-rules.md"` give that one
     model the project level and its own rules file; `pi.spark=project, claude=worktree` covers a provider and a CLI. A
     value that cannot be read is shown with the reason and can be fixed or cleared.

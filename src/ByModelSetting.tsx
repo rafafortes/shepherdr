@@ -74,16 +74,27 @@ function parse(kind: Kind, text: string) {
   return kind === 'context' ? parseContextFilesByModel(text) : parseHostRulesByModel(text)
 }
 
-export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingRow; phone: boolean; onSave: (value: string | null) => void | Promise<void>; onMatrix?: () => Promise<unknown> }) {
+export function ByModelSetting({
+  row,
+  phone,
+  onSave,
+  onMatrix,
+}: {
+  row: SettingRow
+  phone: boolean
+  onSave: (value: string | null) => undefined | boolean | Promise<undefined | boolean>
+  onMatrix?: () => Promise<unknown>
+}) {
   const kind = kindOf(row.key)
   const parsed = parse(kind, row.value)
   const entries: ByModel<string>[] = parsed.ok ? (parsed.entries as ByModel<string>[]) : []
-  const rowRef = useRef(row)
-  rowRef.current = row
-  // base list for edits: synced from the saved value, and advanced optimistically so rapid edits don't race
+  // the list the server last accepted, and the list edits are built on: advanced optimistically so rapid edits don't race,
+  // and put back to the accepted one when a save is refused
+  const saved = useRef(entries)
   const base = useRef(entries)
   // biome-ignore lint/correctness/useExhaustiveDependencies: resync only when the saved value changes; entries is derived from row.value
   useEffect(() => {
+    saved.current = entries
     base.current = entries
   }, [row.value])
   const [keepable, setKeepable] = useState<{ pattern: string; words: string }[]>([])
@@ -121,13 +132,26 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
   const kept = new Set(entries.map((e) => e.pattern))
   const field = 'min-w-0 rounded-row bg-bg px-2.5 py-1.5 text-[0.8125rem] shadow-[inset_0_0_0_1px_var(--line)] dark:bg-bubble'
 
-  const save = (next: ByModel<string>[]) => {
+  /** queue a change, built from the last list the queue left (never from a stale row): one save in flight at a time, so two
+   *  quick edits both land; a refused or failed save puts the base back where the server still is and says why */
+  const save = (change: (list: ByModel<string>[]) => ByModel<string>[]) => {
     setError('')
-    base.current = next
     q.current = q.current.then(async () => {
+      const prev = base.current
+      const next = change(prev)
+      const text = formatByModel(next) || 'off'
+      if (text === (formatByModel(prev) || 'off')) return
+      base.current = next
       setBusy(true)
       try {
-        await onSave(formatByModel(next) || 'off')
+        const ok = await onSave(text)
+        if (ok === false) {
+          base.current = saved.current
+          setError('That change did not go through.')
+        } else saved.current = next
+      } catch (e) {
+        base.current = saved.current
+        setError(e instanceof Error ? e.message : "That change didn't go through.")
       } finally {
         setBusy(false)
       }
@@ -135,39 +159,37 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
     return q.current
   }
 
-  const current = () => base.current
   const add = (pattern: string) => {
-    const list = current()
-    if (!pattern || list.some((e) => e.pattern === pattern) || draft.includes(pattern)) return
+    if (!pattern) return
     if (kind === 'rules') {
       // do not save "none" before the human chooses a path or "No file"
       setDraft((d) => [...d, pattern])
       return
     }
-    void save([...list, { pattern, value: level }])
+    void save((l) => (l.some((e) => e.pattern === pattern) ? l : [...l, { pattern, value: level }]))
   }
 
   const setLevel = (pattern: string, value: string) => {
     if (draft.includes(pattern)) {
       // first explicit choice turns a draft into a saved entry
       setDraft((d) => d.filter((p) => p !== pattern))
-      void save([...current(), { pattern, value }])
+      void save((l) => [...l.filter((e) => e.pattern !== pattern), { pattern, value }])
       return
     }
-    void save(current().map((e) => (e.pattern === pattern ? { ...e, value } : e)))
+    void save((l) => l.map((e) => (e.pattern === pattern ? { ...e, value } : e)))
   }
   const remove = (pattern: string) => {
     if (draft.includes(pattern)) {
       setDraft((d) => d.filter((p) => p !== pattern))
       return
     }
-    void save(current().filter((e) => e.pattern !== pattern))
+    void save((l) => l.filter((e) => e.pattern !== pattern))
   }
 
   // unreadable value: show the error, the raw text, and a way to fix or clear it
   if (!parsed.ok) {
     return (
-      <div className="flex w-full flex-col gap-2">
+      <div data-by-model={row.key} className="flex w-full flex-col gap-2">
         <Refused text={parsed.error} />
         <Small className="text-pretty">The value saved here could not be read. Fix it, or clear it to inherit.</Small>
         <textarea aria-label={`${row.label} value`} value={raw} onChange={(e) => setRaw(e.target.value)} rows={2} className={clsx(field, 'w-full font-mono text-[0.75rem]')} />
@@ -178,7 +200,7 @@ export function ByModelSetting({ row, phone, onSave, onMatrix }: { row: SettingR
             onClick={() => {
               const p = parse(kind, raw)
               if (!p.ok) return setError(p.error)
-              void save(p.entries as ByModel<string>[])
+              void save(() => p.entries as ByModel<string>[])
             }}
           >
             Save
