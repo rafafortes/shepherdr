@@ -812,6 +812,21 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 - **Reorder**: the positions of the tiers in `models.policy.order` (`free, local, mid` by default) are filled in that order; a
   position of a tier the order leaves out keeps its place.
 
+**Chains by group.** Beside the proposals, the plan offers two whole chains, each applied in one go and undone like a proposal.
+**Only frees** holds the free models only: the ones the CLIs list now that are not blocked and do not keep failing, the proven
+ones first (a model with at least 5 finished tasks of its own here, or the same model's), then the fewer review rounds, the higher
+merge rate and the more tasks, and the unproven ones newest first. It fills the positions and leaves the rest off. It has no last
+resort: when every free model is out of allowance the tasks wait, and the group says so. **Balanced** reserves a position for each
+local and mid-tier model that is enabled (the chain runs it, or its cap in `models.maxAtOnce` is above 0) and not failing; the free
+models fill the positions left, and the chain is then sorted by `models.policy.order`. A model that is failing (its tasks were taken
+off for a fault of its own, at the demote rule's bound), unlisted or blocked is in neither group. Balanced names an untiered model
+it leaves out: give it a tier in `models.tiers` to place it. A top-tier model is in no group. An unproven model with no cap of its
+own gets the trial cap of 1 in a group, as in a proposal; a local or mid-tier model never gets a cap from a group, since its room is
+the operator's to set. A group that is the chain now is said so, and there is nothing to apply.
+A group is not dismissed, and the chat is not told of it as news: it is on the screen and in `shepherdr models plan`. Apply one with
+`shepherdr models plan apply group:only-free` or `shepherdr models plan apply group:balanced`; the action is still
+`model-policy-apply`, with the group's id.
+
 **How often a model is at its cap.** Each catalog read (every ten minutes on the main machine) looks once at every model with a cap
 of its own above 0 in `models.maxAtOnce`, in suggest mode only. A look is counted, and counted as at the cap when the runs of that
 model (the ones the caps count) reach its cap. The looks are kept by day in `model-policy.json` for 14 days, and the planner reads

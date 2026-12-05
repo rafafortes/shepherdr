@@ -13,7 +13,7 @@ import { ModelCatalog, tierIn } from '../server/live/model-catalog.ts'
 import { ModelPolicy, offView, PolicyStore, planWords, policyAnswer, policyNewsWords } from '../server/live/model-policy-run.ts'
 import type { Model } from '../server/live/models.ts'
 import { Settings } from '../server/live/settings.ts'
-import type { ChainEntry, ModelPolicyView, PolicyApplied, Proposal } from '../shared/model-policy.ts'
+import type { ChainEntry, ModelPolicyView, PolicyApplied, PolicyGroup, Proposal } from '../shared/model-policy.ts'
 import { tmp } from './tmp.ts'
 
 const DAY = 86_400_000
@@ -21,6 +21,7 @@ const NOW = Date.parse('2026-12-05T12:00:00Z')
 const FREE = { cost: { input: 0, output: 0 } }
 const MINIMAX = 'opencode.opencode/minimax-free'
 const ADMIT = `admit:${MINIMAX}`
+const GROUP_ONLY = 'group:only-free'
 
 const m = (id: string, meta?: Model['meta']): Model => ({ id, label: id, efforts: [], ...(meta ? { meta } : {}) })
 
@@ -537,6 +538,7 @@ describe('planWords: shepherdr models plan in words', () => {
     proposals: [],
     notes: [],
     dismissed: 0,
+    groups: [],
     applied: [],
     at: NOW,
     ...over,
@@ -604,6 +606,49 @@ describe('planWords: shepherdr models plan in words', () => {
           '2026-11-30 Try m5 (admit:m5) · shepherdr models plan undo admit:m5',
         ].join('\n'),
       ].join('\n\n'),
+    )
+  })
+
+  const ONLY: PolicyGroup = {
+    id: GROUP_ONLY,
+    group: 'only-free',
+    title: 'Only frees',
+    about: 'Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
+    chain: [{ cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' }, OFF_POS],
+    adds: ['minimax-free'],
+    removes: ['claude-opus-5-5'],
+    caps: [{ key: MINIMAX, cap: 1 }],
+    allow: [{ kind: 'opencode', model: 'opencode/minimax-free' }],
+    notes: ['When every free model is out of allowance the tasks wait: this chain has no other model.'],
+    same: false,
+  }
+
+  test('the chain groups come after the proposals: each names its chain, what it brings in and takes out, what it writes, and how to apply it', () => {
+    expect(planWords(view({ groups: [ONLY] }), 'UTC')).toBe(
+      [
+        `${HEAD}\n\nNothing to propose now.`,
+        [
+          'Chains by group:',
+          [
+            GROUP_ONLY,
+            'Only frees: Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
+            'The chain: 1. OpenCode opencode/minimax-free',
+            'Brings in: minimax-free.',
+            'Takes out: claude-opus-5-5.',
+            `Cap: ${MINIMAX} = 1`,
+            'Adds opencode/minimax-free to opencode.models.',
+            'When every free model is out of allowance the tasks wait: this chain has no other model.',
+            `To apply it: shepherdr models plan apply ${GROUP_ONLY}`,
+          ].join('\n'),
+        ].join('\n\n'),
+      ].join('\n\n'),
+    )
+  })
+
+  test('a group that is the chain now says so, and names no list or cap it does not write', () => {
+    const same: PolicyGroup = { ...ONLY, same: true, adds: [], removes: [], caps: undefined, allow: undefined, notes: [] }
+    expect(planWords(view({ groups: [same] }), 'UTC')).toBe(
+      `${HEAD}\n\nNothing to propose now.\n\nChains by group:\n\n${GROUP_ONLY}\nOnly frees: ${ONLY.about}\nThe chain: 1. OpenCode opencode/minimax-free\nThis is the chain now.`,
     )
   })
 
@@ -772,5 +817,80 @@ describe('a raise and a lower through the view: the looks and the evidence the p
     expect(written).toEqual([['models.maxAtOnce']])
     expect(policy.undo(LOWER, NOW + 1000)).toEqual({ ok: true })
     expect(live.get('models.maxAtOnce')).toBe(before)
+  })
+})
+
+describe('chain groups: the view, an apply as one write, and undo', () => {
+  const GROUP_BALANCED = 'group:balanced'
+  const UNKNOWN = 'That proposal no longer holds: the settings or the model lists changed. Look at the plan again.'
+  const NOT_DISMISSED = 'A group is not dismissed: it is one of the chains on offer, and applying nothing leaves the chain as it is.'
+
+  test('off: no group is offered; suggest: the free models are offered as the two groups, with the same chain and its cap', () => {
+    expect(policyOf(suggesting({ 'models.policy': 'off' }), withFree()).view(NOW).groups).toEqual([])
+    expect(offView(NOW).groups).toEqual([])
+    const { policy } = admitting()
+    const groups = policy.view(NOW).groups
+    expect(groups.map((g) => g.id)).toEqual([GROUP_ONLY, GROUP_BALANCED])
+    expect(groups.map((g) => g.chain[0])).toEqual([
+      { cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' },
+      { cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' },
+    ])
+    expect(groups[0]?.notes).toEqual([
+      'When every free model is out of allowance the tasks wait: this chain has no other model.',
+      'Its first model has not proven itself here yet.',
+      'Left out, top tier: claude-opus-5-5.',
+    ])
+    expect(groups[1]?.notes).toEqual(['Left out, top tier: claude-opus-5-5.'])
+    expect(groups.map((g) => g.caps)).toEqual([[{ key: MINIMAX, cap: 1 }], [{ key: MINIMAX, cap: 1 }]])
+  })
+
+  test('apply of the balanced group writes its chain, its cap and its list in one go, and undo puts every value back', () => {
+    const { live, policy, keys } = admitting()
+    expect(live.chainAt('task', 'all')[0]?.cli).toBe('Claude Code')
+    const r = policy.apply(GROUP_BALANCED, NOW)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.applied.title).toBe("Tasks' chain: Balanced")
+    expect(keys).toHaveLength(1)
+    expect(live.chainAt('task', 'all')[0]).toEqual({ cli: 'OpenCode', model: 'opencode/minimax-free', effort: 'default' })
+    expect(live.maxAtOnce()).toEqual([{ pattern: MINIMAX, max: 1 }])
+    expect(live.get('opencode.models')).toBe('opencode/minimax-free')
+    expect(policy.view(NOW).applied.map((a) => a.id)).toEqual([GROUP_BALANCED])
+
+    expect(policy.undo(GROUP_BALANCED, NOW + 1000)).toEqual({ ok: true })
+    expect(keys).toHaveLength(2)
+    expect(live.chainAt('task', 'all')[0]).toEqual({ cli: 'Claude Code', model: 'claude-opus-5-5', effort: 'default' })
+    expect(live.pick('models.maxAtOnce', 'all').from).toBe('default')
+    expect(live.get('opencode.models')).toBe('none')
+  })
+
+  test('a group that is the chain now is refused, with nothing written', () => {
+    // the chain already runs the free model, with a cap of its own and a list that allows it: both groups are the chain now
+    const settings = suggesting({ 'task.agent': 'OpenCode', 'task.model': 'opencode/minimax-free', 'models.maxAtOnce': `${MINIMAX}=2` })
+    const written: string[][] = []
+    const policy = policyOf(settings, withFree(), [], (k) => written.push(k))
+    expect(policy.view(NOW).groups.map((g) => [g.id, g.same])).toEqual([
+      [GROUP_ONLY, true],
+      [GROUP_BALANCED, true],
+    ])
+    expect(policy.apply(GROUP_ONLY, NOW)).toEqual({ ok: false, error: 'That is the chain now: nothing to apply.' })
+    expect(written).toEqual([])
+    expect(policy.view(NOW).applied).toEqual([])
+  })
+
+  test('an unknown group id is refused with the stale words, and a group is never dismissed', () => {
+    const policy = policyOf(suggesting(), withFree())
+    expect(policy.apply('group:nope', NOW)).toEqual({ ok: false, error: UNKNOWN })
+    expect(policy.dismiss(GROUP_ONLY, NOW)).toEqual({ ok: false, error: NOT_DISMISSED })
+    expect(policyAnswer(policy, { type: 'model-policy-dismiss', id: GROUP_BALANCED }, NOW)).toMatchObject({ ok: false, error: NOT_DISMISSED })
+    expect(policy.view(NOW).dismissed).toBe(0)
+  })
+
+  test('the news of the plan is about proposals only: a group is never told as news', () => {
+    const store = new PolicyStore(true)
+    const policy = policyOf(suggesting(), withFree(), [], () => undefined, store)
+    expect(policy.view(NOW).groups.length).toBe(2)
+    expect(policy.fresh(NOW).map((p) => p.id)).toEqual([ADMIT])
+    expect(Object.keys(store.f.told)).toEqual([ADMIT])
   })
 })

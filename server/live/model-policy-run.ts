@@ -8,8 +8,10 @@ import type { ModelCatalogView } from '../../shared/model-catalog.ts'
 import { blockInLevel, CAP_KEY, providerOfKey, withEntry } from '../../shared/model-caps.ts'
 import {
   type ChainEntry,
+  GROUP_PREFIX,
   type ModelPolicyView,
   type PolicyApplied,
+  type PolicyGroup,
   type PolicyLevel,
   type PolicyMode,
   POLICY_ADMIT_KEY,
@@ -19,12 +21,13 @@ import {
   type Proposal,
   parseAdmit,
   parseOrder,
+  sameChain,
 } from '../../shared/model-policy.ts'
 import { tierOf } from '../../shared/model-tiers.ts'
 import { home, readJson, writeJson } from '../store.ts'
 import type { EvalTaskRecord } from './eval-ledger.ts'
 import { canonicalModel, type Evidence, modelEvidence } from './model-evidence.ts'
-import { type ChainSlot, type PolicyModel, type PolicyPlan, type PolicyRules, planModels, POLICY_RULES } from './model-policy.ts'
+import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES } from './model-policy.ts'
 import { excludedKey, scopeKeyOf } from './models.ts'
 import { isLocal, keyOf } from './models-summary.ts'
 import { ownAt } from './profiles.ts'
@@ -86,9 +89,11 @@ const STALE = 'That proposal no longer holds: the settings or the model lists ch
 const NOT_PLANNED = 'There is no such proposal now: look at the plan again.'
 const NOTHING_TO_UNDO = 'Nothing to undo: no applied proposal of that id is left.'
 const CHANGED = 'Its settings changed since it was applied: change them by hand.'
+const SAME_CHAIN = 'That is the chain now: nothing to apply.'
+const NOT_DISMISSED = 'A group is not dismissed: it is one of the chains on offer, and applying nothing leaves the chain as it is.'
 
 /** the view of a policy that is off, or kept on the main machine: nothing is planned, and the chain is not read */
-export const offView = (now: number): ModelPolicyView => ({ mode: 'off', modeLevel: 'all', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, applied: [], at: now })
+export const offView = (now: number): ModelPolicyView => ({ mode: 'off', modeLevel: 'all', level: 'all', chain: [], proposals: [], notes: [], dismissed: 0, groups: [], applied: [], at: now })
 
 interface PolicyFile {
   /** when each dismissed proposal was dismissed, by its id */
@@ -218,12 +223,15 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Loo
   return [...known, ...extra]
 }
 
-/** the plan of this machine's tasks' chain now: the proposals and the notes the planner makes (none while the policy is off) */
-function planOf(site: PolicySite, now: number, looks: Looks): PolicyPlan {
+/** what the planner reads at a time: this machine's tasks' chain, its models and the rules (the plan and the groups both read it) */
+function inputsOf(site: PolicySite, now: number, looks: Looks) {
   const s = site.settings
   const slots = slotsOf(chainOf(s).chain)
-  return planModels({ now, chain: slots, models: modelsOf(site, slots, modelEvidence(site.tasks, { now }), looks, now), rules: rulesOf(s) })
+  return { now, chain: slots, models: modelsOf(site, slots, modelEvidence(site.tasks, { now }), looks, now), rules: rulesOf(s) }
 }
+
+/** the plan of this machine's tasks' chain now: the proposals and the notes the planner makes (none while the policy is off) */
+const planOf = (site: PolicySite, now: number, looks: Looks) => planModels(inputsOf(site, now, looks))
 
 /** one value a proposal writes: the key, the value and the level it is written at */
 interface Wanted {
@@ -232,9 +240,9 @@ interface Wanted {
   level: PolicyLevel
 }
 
-/** the writes that make a proposal hold: its chain at the level the chain is read from, its cap and its list. Only a value that
- *  reads differently now is written, so an apply never writes what the settings already say */
-function writesOf(s: Settings, p: Proposal): Wanted[] {
+/** the writes that make a proposal or a group hold: its chain at the level the chain is read from, its cap and its list. Only a value
+ *  that reads differently now is written, so an apply never writes what the settings already say */
+function writesOf(s: Settings, p: Pick<Proposal, 'chain' | 'caps' | 'allow'>): Wanted[] {
   const chainLevel = chainLevelOf(s)
   const out: Wanted[] = s.chainWrites('task', p.chain, chainLevel).map((w) => ({ key: w.key, value: w.value, level: chainLevel }))
   if (p.caps?.length) {
@@ -285,11 +293,23 @@ export class ModelPolicy {
     const { level, chain } = chainOf(s)
     const modeLevel = levelOf(s, POLICY_KEY)
     const applied = this.store.f.applied.map((a) => ({ ...a }))
-    if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, applied, at: now }
-    const plan = planOf(site, now, this.store.f.load)
+    if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, groups: [], applied, at: now }
+    const input = inputsOf(site, now, this.store.f.load)
+    const plan = planModels(input)
     const hidden = this.hidden(now)
     const proposals = plan.proposals.filter((p) => !hidden.has(p.id))
-    return { mode: 'suggest', modeLevel, level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
+    return {
+      mode: 'suggest',
+      modeLevel,
+      level,
+      chain,
+      proposals,
+      notes: [...plan.notes, ...spacesNote(site)],
+      dismissed: plan.proposals.length - proposals.length,
+      groups: planGroups(input),
+      applied,
+      at: now,
+    }
   }
 
   /** looks at each model with a cap of its own above 0 (models.maxAtOnce): once per call, and a look is counted at the cap when the
@@ -334,28 +354,36 @@ export class ModelPolicy {
     return news
   }
 
-  /** applies a proposal of the plan, in suggest mode only: its chain, its cap and its list in one write of the settings, all of it
-   *  or none. The values it replaces are kept as an undo point */
+  /** applies a proposal of the plan, or a chain group (`group:` ids), in suggest mode only: its chain, its cap and its list in one write
+   *  of the settings, all of it or none. The values it replaces are kept as an undo point */
   apply(id: string, now: number): { ok: true; applied: PolicyApplied } | { ok: false; error: string } {
     const site = this.site(now)
     const s = site.settings
     if (modeOf(s) === 'off') return { ok: false, error: OFF }
     const hidden = this.hidden(now)
-    const p = planOf(site, now, this.store.f.load).proposals.find((x) => x.id === id && !hidden.has(x.id))
-    if (!p) return { ok: false, error: STALE }
-    const before = writesOf(s, p).map((w) => ({ ...w, from: ownAt(s, w.key, w.level) }))
+    const input = inputsOf(site, now, this.store.f.load)
+    let target: Pick<Proposal, 'title' | 'chain' | 'caps' | 'allow'> | undefined
+    if (id.startsWith(GROUP_PREFIX)) {
+      const g: PolicyGroup | undefined = planGroups(input).find((x) => x.id === id)
+      if (!g) return { ok: false, error: STALE }
+      if (g.same) return { ok: false, error: SAME_CHAIN }
+      target = { ...g, title: `Tasks' chain: ${g.title}` }
+    } else target = planModels(input).proposals.find((x) => x.id === id && !hidden.has(x.id))
+    if (!target) return { ok: false, error: STALE }
+    const before = writesOf(s, target).map((w) => ({ ...w, from: ownAt(s, w.key, w.level) }))
     const r = s.setMany(before.map(({ key, value, level }) => ({ key, value, level })))
     if (!r.ok) return { ok: false, error: r.error ?? 'Nothing was applied.' }
     const writes: PolicyWrite[] = before.map(({ key, level, from }) => ({ key, level, from, to: ownAt(s, key, level) }))
-    const applied: PolicyApplied = { id, at: now, title: p.title, writes }
+    const applied: PolicyApplied = { id, at: now, title: target.title, writes }
     this.store.f.applied = [...this.store.f.applied, applied].slice(-APPLIED_KEEP)
     this.store.save()
     this.written([...new Set(writes.map((w) => w.key))])
     return { ok: true, applied }
   }
 
-  /** keeps a proposal of the plan out of the plan for DISMISS_DAYS */
+  /** keeps a proposal of the plan out of the plan for DISMISS_DAYS. A group is never dismissed: it is refused, as it is not a proposal */
   dismiss(id: string, now: number): { ok: boolean; error?: string } {
+    if (id.startsWith(GROUP_PREFIX)) return { ok: false, error: NOT_DISMISSED }
     const site = this.site(now)
     const planned = modeOf(site.settings) === 'suggest' && planOf(site, now, this.store.f.load).proposals.some((p) => p.id === id)
     if (!planned) return { ok: false, error: NOT_PLANNED }
@@ -420,16 +448,32 @@ function chainWords(chain: ChainEntry[]): string {
   return on.map((e, i) => `${i + 1}. ${e.cli} ${e.model === 'default' ? 'its default model' : e.model}`).join(', ')
 }
 
-/** whether two chains hold the same entries in the same positions: a proposal that changes only a cap leaves the chain as it is */
-const sameChain = (a: ChainEntry[], b: ChainEntry[]): boolean => a.length === b.length && a.every((e, i) => e.cli === b[i]?.cli && e.model === b[i]?.model && e.effort === b[i]?.effort)
+/** a cap a proposal or a group writes, in words: from the number it replaces when it replaces one */
+const capWords = (c: { key: string; cap: number; from?: number }): string => (c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`)
+
+/** a list a proposal or a group adds a model to, in words */
+const allowWords = (a: { kind: string; model: string }): string => `Adds ${a.model} to ${scopeKeyOf(a.kind)}.`
 
 /** one proposal as `shepherdr models plan` lists it: its id, its title, its reasons, the chain after it when that changes, and what it
  *  writes; a cap that replaces one says from what */
 function proposalWords(p: Proposal, chain: ChainEntry[]): string {
   const lines = [p.id, p.title, ...p.why]
   if (!sameChain(p.chain, chain)) lines.push(`The chain after: ${chainWords(p.chain)}`)
-  for (const c of p.caps ?? []) lines.push(c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`)
-  for (const a of p.allow ?? []) lines.push(`Adds ${a.model} to ${scopeKeyOf(a.kind)}.`)
+  for (const c of p.caps ?? []) lines.push(capWords(c))
+  for (const a of p.allow ?? []) lines.push(allowWords(a))
+  return lines.join('\n')
+}
+
+/** one chain group as `shepherdr models plan` lists it: its id, its title and what it holds, the chain it makes, what it brings in and
+ *  takes out, what it writes, its notes, and whether it is the chain now or how to apply it */
+function groupWords(g: PolicyGroup): string {
+  const lines = [g.id, `${g.title}: ${g.about}`, `The chain: ${chainWords(g.chain)}`]
+  if (g.adds.length) lines.push(`Brings in: ${g.adds.join(', ')}.`)
+  if (g.removes.length) lines.push(`Takes out: ${g.removes.join(', ')}.`)
+  for (const c of g.caps ?? []) lines.push(capWords(c))
+  for (const a of g.allow ?? []) lines.push(allowWords(a))
+  lines.push(...g.notes)
+  lines.push(g.same ? 'This is the chain now.' : `To apply it: shepherdr models plan apply ${g.id}`)
   return lines.join('\n')
 }
 
@@ -456,6 +500,7 @@ export function planWords(view: ModelPolicyView, zone: string): string {
   if (!view.proposals.length) parts.push('Nothing to propose now.')
   for (const p of view.proposals) parts.push(proposalWords(p, view.chain))
   if (view.proposals.length) parts.push(`To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for ${DISMISS_DAYS} days).`)
+  if (view.groups.length) parts.push(['Chains by group:', ...view.groups.map(groupWords)].join('\n\n'))
   if (view.notes.length) parts.push(view.notes.join('\n'))
   if (view.dismissed) parts.push(`${view.dismissed} dismissed.`)
   if (applied) parts.push(applied)

@@ -4,8 +4,8 @@
 // builders on a fixed clock.
 import { describe, expect, test } from 'bun:test'
 import type { ModelEvidence } from '../server/live/model-evidence.ts'
-import { type ChainSlot, type PolicyModel, type PolicyRules, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
-import type { ChainEntry } from '../shared/model-policy.ts'
+import { type ChainSlot, type PolicyModel, type PolicyRules, planGroups, planModels, POLICY_RULES } from '../server/live/model-policy.ts'
+import type { ChainEntry, PolicyGroup } from '../shared/model-policy.ts'
 
 const DAY = 86_400_000
 const NOW = Date.parse('2026-12-05T12:00:00Z')
@@ -625,5 +625,250 @@ describe('each CLI kind is handled by its tier and its list', () => {
     const p = plan([slot(FREE), slot(MID), slot(null)], [model(FREE, { tier: 'free' }), model(MID, { tier: 'mid' }), model(GEM, { tier: 'free', free: 'name' })])
     expect(p.proposals.map((x) => x.kind)).toEqual(['admit'])
     expect(p.proposals[0]?.chain).toEqual([entryOf(FREE), entryOf(GEM), entryOf(MID)])
+  })
+})
+
+describe('planGroups: whole chains by group', () => {
+  const LOCAL2 = 'pi.spark/qwen-b'
+  const F1 = 'opencode.opencode/f1-free'
+  const F2 = 'opencode.opencode/f2-free'
+  const UNLISTED = 'opencode.opencode/unlisted-free'
+  const grouped = (chain: ChainSlot[], models: PolicyModel[], rules: PolicyRules = POLICY_RULES) => planGroups({ now: NOW, chain, models, rules })
+  const groupOf = (id: 'only-free' | 'balanced', chain: ChainSlot[], models: PolicyModel[], rules?: PolicyRules): PolicyGroup | undefined => grouped(chain, models, rules).find((g) => g.group === id)
+  /** the models a group's chain holds, in its order, the off positions left out; none when the group is not returned */
+  const keysIn = (g: PolicyGroup | undefined) => g?.chain.filter((e) => e.cli !== 'off').map((e) => e.model) ?? []
+  /** a position with a chain entry and no model key: the words its entry names it by */
+  const bare = (entry: ChainEntry): ChainSlot => ({ entry, on: true })
+  const MIDS = model(MID, { tier: 'mid' })
+  const OPEN_FREE = (name: string, over: Partial<PolicyModel> = {}) => model(`opencode.opencode/${name}-free`, { tier: 'free', free: 'cost', ...over })
+
+  test('nothing to group: no model, no chain or no on position gives no group', () => {
+    expect(grouped([slot(MID)], [])).toEqual([])
+    expect(grouped([], [model(MID, { tier: 'mid' })])).toEqual([])
+    expect(grouped([slot(null), slot(null)], [model(MID, { tier: 'mid' }), model(FREE, { tier: 'free' })])).toEqual([])
+  })
+
+  test('a group with no model is not returned: with no free model, Balanced alone is offered, and a top-tier chain has none', () => {
+    expect(grouped([slot(TOP), slot(null)], [model(TOP, { tier: 'top' })])).toEqual([])
+    const only = grouped([slot(MID), slot(null)], [MIDS, model('pi.spark/x-free', { tier: 'free', free: 'name' })])
+    expect(only.map((g) => g.id)).toEqual(['group:balanced'])
+  })
+
+  test('the free pool: a model is in it when listed, not blocked, not failing, and on a position or admitted; each other one is left out', () => {
+    const chain = [slot(MID), slot(null), slot(null)]
+    const pool = (free: PolicyModel) => keysIn(groupOf('only-free', chain, [MIDS, free]))
+    expect(pool(model(FREE, { tier: 'free' }))).toEqual(['opencode/hy4-flash-free'])
+    expect(pool(model(UNLISTED, { tier: 'free', listed: false }))).toEqual([])
+    expect(pool(model(FREE, { tier: 'free', blocked: true }))).toEqual([])
+    expect(pool(model(FREE, { tier: 'free', evidence: ev({ ran: 10, left: 5 }) }))).toEqual([])
+    expect(pool(model('pi.spark/own-free', { tier: 'free', free: 'name' }))).toEqual([])
+    expect(pool(model(FREE, { tier: 'free', cap: 1 }))).toEqual(['opencode/hy4-flash-free'])
+    expect(keysIn(groupOf('only-free', [slot('pi.spark/own-free'), slot(null)], [model('pi.spark/own-free', { tier: 'free', free: 'name' })]))).toEqual(['spark/own-free'])
+  })
+
+  test('the local and mid pool: only the enabled, listed and not failing models; a top-tier or an untiered one is in no group', () => {
+    // the one position runs a top-tier model that is in no group, so the plan has an on position and the pools are read
+    const chain = [slot(TOP), slot(null)]
+    const local = (key: string, over: Partial<PolicyModel> = {}) => model(key, { tier: 'local', ...over })
+    const balanced = (models: PolicyModel[]) => keysIn(groupOf('balanced', chain, [model(TOP, { tier: 'top' }), ...models]))
+    expect(balanced([local(LOCAL), MIDS])).toEqual([])
+    expect(balanced([local(LOCAL, { cap: 1 }), MIDS])).toEqual(['spark/qwen-a'])
+    expect(balanced([local(LOCAL, { cap: 1, evidence: ev({ ran: 10, left: 4 }) }), MIDS])).toEqual([])
+    expect(balanced([local(LOCAL, { listed: false, cap: 1 }), MIDS])).toEqual([])
+    expect(balanced([local(LOCAL, { blocked: true, cap: 1 }), MIDS])).toEqual([])
+    expect(balanced([model(UNTIERED), model(TOP, { tier: 'top', cap: 1 })])).toEqual([])
+  })
+
+  test('the free pool order: proven first, then the fewer review rounds, the higher merge rate, the more owned; the unproven newest first', () => {
+    const models = [
+      MIDS,
+      OPEN_FREE('a', { evidence: ev({ ran: 6, owned: 6, merged: 6, rounds: 3, mergeRate: 1 }) }),
+      OPEN_FREE('b', { evidence: ev({ ran: 6, owned: 5, merged: 4, rounds: 2, mergeRate: 0.9 }) }),
+      OPEN_FREE('c', { evidence: ev({ ran: 9, owned: 9, merged: 7, rounds: 2, mergeRate: 0.8 }) }),
+      OPEN_FREE('d', { evidenceModel: ev({ ran: 9, owned: 9, merged: 9, rounds: null, mergeRate: 1 }) }),
+      OPEN_FREE('u1', { firstSeen: NOW - DAY }),
+      OPEN_FREE('u2', { firstSeen: NOW - 2 * DAY }),
+      OPEN_FREE('u3'),
+    ]
+    const chain = [slot(MID), ...Array.from({ length: 6 }, () => slot(null))]
+    expect(keysIn(groupOf('only-free', chain, models))).toEqual([
+      'opencode/b-free',
+      'opencode/c-free',
+      'opencode/d-free',
+      'opencode/a-free',
+      'opencode/u1-free',
+      'opencode/u2-free',
+      'opencode/u3-free',
+    ])
+  })
+
+  test('Only frees: its chain is the free models then off, what it brings in and takes out, its caps, and its notes', () => {
+    const chain = [slot(MID), slot(LOCAL), slot(null), slot(null)]
+    const models = [MIDS, model(LOCAL, { tier: 'local' }), OPEN_FREE('f1', { firstSeen: NOW - DAY }), OPEN_FREE('f2', { firstSeen: NOW - 2 * DAY })]
+    expect(groupOf('only-free', chain, models)).toEqual({
+      id: 'group:only-free',
+      group: 'only-free',
+      title: 'Only frees',
+      about: 'Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
+      chain: [entryOf(F1), entryOf(F2), entryOf(null), entryOf(null)],
+      adds: ['f1-free', 'f2-free'],
+      removes: ['deepseek', 'qwen-a'],
+      caps: [
+        { key: F1, cap: 1 },
+        { key: F2, cap: 1 },
+      ],
+      notes: ['When every free model is out of allowance the tasks wait: this chain has no other model.', 'Its first model has not proven itself here yet.'],
+      same: false,
+    })
+  })
+
+  test('Only frees: more free models than positions are left out, named in the singular for one and at most five keys', () => {
+    const frees = (n: number) => Array.from({ length: n }, (_, i) => OPEN_FREE(`f${i + 1}`))
+    const notes = (n: number) => groupOf('only-free', [slot(MID)], [MIDS, ...frees(n)])?.notes.at(-1)
+    expect(notes(2)).toBe('1 more free model did not fit: opencode.opencode/f2-free.')
+    expect(notes(3)).toBe('2 more free models did not fit: opencode.opencode/f2-free, opencode.opencode/f3-free.')
+    expect(notes(7)).toBe('6 more free models did not fit: opencode.opencode/f2-free, opencode.opencode/f3-free, opencode.opencode/f4-free, opencode.opencode/f5-free, opencode.opencode/f6-free.')
+  })
+
+  test('Balanced: each local and mid model keeps its position, the free models fill what is left, and the chain is in the order of the rules', () => {
+    const LOCAL_A = model(LOCAL, { tier: 'local' })
+    const LOCAL_B = model(LOCAL2, { tier: 'local' })
+    const chain = [slot(LOCAL), slot(MID), slot(LOCAL2), slot(null)]
+    const models = [LOCAL_A, MIDS, LOCAL_B, OPEN_FREE('f1'), OPEN_FREE('f2'), OPEN_FREE('f3')]
+    const balanced = groupOf('balanced', chain, models)
+    expect(balanced?.chain).toEqual([entryOf(F1), entryOf(LOCAL), entryOf(LOCAL2), entryOf(MID)])
+    expect(balanced?.notes).toEqual(['2 more free models did not fit: opencode.opencode/f2-free, opencode.opencode/f3-free.'])
+    expect(balanced?.adds).toEqual(['f1-free'])
+    expect(balanced?.removes).toEqual([])
+    expect(balanced?.caps).toEqual([{ key: F1, cap: 1 }])
+    expect(keysIn(groupOf('balanced', chain, models, { ...POLICY_RULES, order: ['mid', 'local'] }))).toEqual(['opencode-go/deepseek', 'spark/qwen-a', 'spark/qwen-b', 'opencode/f1-free'])
+    expect(keysIn(groupOf('balanced', chain, models, { ...POLICY_RULES, order: ['mid'] }))).toEqual(['opencode-go/deepseek', 'opencode/f1-free', 'spark/qwen-a', 'spark/qwen-b'])
+  })
+
+  test('Balanced: a top-tier model and an untiered one are left out and named, and the chain stays in the order of the rules', () => {
+    const chain = [slot(TOP), slot(UNTIERED), slot(MID), slot(null)]
+    const models = [model(TOP, { tier: 'top' }), model(UNTIERED), MIDS, OPEN_FREE('f1')]
+    expect(groupOf('balanced', chain, models)).toEqual({
+      id: 'group:balanced',
+      group: 'balanced',
+      title: 'Balanced',
+      about: 'Free models first, then the local and the mid-tier models you already use.',
+      chain: [entryOf(F1), entryOf(MID), entryOf(null), entryOf(null)],
+      adds: ['f1-free'],
+      removes: ['claude-opus-5-5', 'gpt-6-sol'],
+      caps: [{ key: F1, cap: 1 }],
+      notes: ['Left out, top tier: claude-opus-5-5.', 'Left out, with no tier: gpt-6-sol. Give them a tier in models.tiers to place them.'],
+      same: false,
+    })
+    expect(groupOf('only-free', chain, models)?.notes).toEqual([
+      'When every free model is out of allowance the tasks wait: this chain has no other model.',
+      'Its first model has not proven itself here yet.',
+      'Left out, top tier: claude-opus-5-5.',
+    ])
+  })
+
+  test('a position with no key is named by its words, and a model in two positions is one entry, one cap and one removal', () => {
+    const chain = [bare({ cli: 'codex', model: 'gpt-6-sol', effort: 'default' }), slot(FREE), slot(FREE), slot(MID)]
+    const models = [MIDS, model(FREE, { tier: 'free', free: 'cost' })]
+    expect(groupOf('only-free', chain, models)).toMatchObject({
+      chain: [entryOf(FREE), entryOf(null), entryOf(null), entryOf(null)],
+      removes: ['codex gpt-6-sol', 'deepseek'],
+      caps: [{ key: FREE, cap: 1 }],
+    })
+    expect(groupOf('balanced', chain, models)).toMatchObject({
+      chain: [entryOf(FREE), entryOf(MID), entryOf(null), entryOf(null)],
+      removes: ['codex gpt-6-sol'],
+      notes: ['Left out, with no tier: codex gpt-6-sol. Give them a tier in models.tiers to place them.'],
+    })
+  })
+
+  test('Balanced: a local and mid model beyond the positions is left out, named in the note in the singular and the plural', () => {
+    const LOCAL_C = 'pi.spark/qwen-c'
+    const chain = [slot(LOCAL), slot(LOCAL2)]
+    const local = (key: string) => model(key, { tier: 'local', cap: 1 })
+    expect(groupOf('balanced', chain, [local(LOCAL), local(LOCAL2), local(LOCAL_C)])?.notes).toEqual(['1 more local and mid model did not fit: pi.spark/qwen-c.'])
+    expect(groupOf('balanced', chain, [local(LOCAL), local(LOCAL2), local(LOCAL_C), local('pi.spark/qwen-d')])?.notes).toEqual([
+      '2 more local and mid models did not fit: pi.spark/qwen-c, pi.spark/qwen-d.',
+    ])
+  })
+
+  test('caps: an unproven model with no cap of its own gets the trial cap; a proven one, or one with a cap, gets none', () => {
+    const chain = [slot(MID), slot(null)]
+    expect(groupOf('only-free', chain, [MIDS, OPEN_FREE('f1')], { ...POLICY_RULES, trialCap: 3 })?.caps).toEqual([{ key: F1, cap: 3 }])
+    expect(groupOf('only-free', chain, [MIDS, OPEN_FREE('f1', { evidence: ev({ owned: 5 }) })])?.caps).toBeUndefined()
+    expect(groupOf('only-free', chain, [MIDS, OPEN_FREE('f1', { cap: 2 })])?.caps).toBeUndefined()
+  })
+
+  test('Balanced caps only a free model: an unproven local and an unproven mid model with no cap get none, the unproven free one the trial cap', () => {
+    const chain = [slot(LOCAL), slot(MID), slot(null)]
+    const models = [model(LOCAL, { tier: 'local' }), MIDS, OPEN_FREE('f1')]
+    const balanced = groupOf('balanced', chain, models)
+    expect(keysIn(balanced)).toEqual(['opencode/f1-free', 'spark/qwen-a', 'opencode-go/deepseek'])
+    expect(balanced?.caps).toEqual([{ key: F1, cap: 1 }])
+  })
+
+  test('allow: a model its CLI list leaves out is given an allow entry', () => {
+    const models = [MIDS, model(FLINT, { tier: 'free', free: 'name', allowed: false })]
+    expect(groupOf('only-free', [slot(MID), slot(null)], models)?.allow).toEqual([{ kind: 'pi', model: 'commandcode/flint' }])
+  })
+
+  test('same: a group that is the chain now, with no cap and no allow, is the same; one that writes a cap or a list is not', () => {
+    const proven = model(FREE, { tier: 'free', free: 'cost', evidence: ev({ ran: 6, owned: 6, merged: 6 }) })
+    const chain = [slot(FREE), slot(null)]
+    expect(grouped(chain, [proven]).map((g) => g.same)).toEqual([true, true])
+    expect(grouped(chain, [model(FREE, { tier: 'free', free: 'cost' })]).map((g) => g.same)).toEqual([false, false])
+    // a chain of two free models: the list's allowance decides it, a model its CLI list leaves out makes a list to write
+    const pair = [slot(FREE), slot(FLINT)]
+    expect(grouped(pair, [proven, model(FLINT, { tier: 'free', free: 'name', cap: 2 })]).map((g) => g.same)).toEqual([true, true])
+    expect(grouped(pair, [proven, model(FLINT, { tier: 'free', free: 'name', cap: 2, allowed: false })]).map((g) => g.same)).toEqual([false, false])
+  })
+
+  test('the realistic chain of seven: a free, a free, a local that keeps failing, a free, an untiered, a mid, a local', () => {
+    const chain = [slot(FREE), slot(FREE2), slot(LOCAL), slot(FLINT), slot(UNTIERED), slot(MID), slot(LOCAL2)]
+    const models = [
+      model(FREE, { tier: 'free', free: 'cost', evidence: ev({ ran: 6, owned: 6, merged: 5, rounds: 2, mergeRate: 5 / 6 }) }),
+      model(FREE2, { tier: 'free', free: 'cost', firstSeen: NOW - 2 * DAY }),
+      model(LOCAL, { tier: 'local', evidence: ev({ ran: 10, left: 4 }) }),
+      model(FLINT, { tier: 'free', free: 'name', allowed: false }),
+      model(UNTIERED),
+      model(MID, { tier: 'mid' }),
+      model(LOCAL2, { tier: 'local' }),
+      model(GEM, { tier: 'free', free: 'name', firstSeen: NOW - DAY }),
+    ]
+    const [only, balanced] = grouped(chain, models)
+    expect(only).toEqual({
+      id: 'group:only-free',
+      group: 'only-free',
+      title: 'Only frees',
+      about: 'Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
+      chain: [entryOf(FREE), entryOf(GEM), entryOf(FREE2), entryOf(FLINT), entryOf(null), entryOf(null), entryOf(null)],
+      adds: ['gem-free'],
+      removes: ['qwen-a', 'gpt-6-sol', 'deepseek', 'qwen-b'],
+      caps: [
+        { key: GEM, cap: 1 },
+        { key: FREE2, cap: 1 },
+        { key: FLINT, cap: 1 },
+      ],
+      allow: [{ kind: 'pi', model: 'commandcode/flint' }],
+      notes: ['When every free model is out of allowance the tasks wait: this chain has no other model.'],
+      same: false,
+    })
+    expect(balanced).toEqual({
+      id: 'group:balanced',
+      group: 'balanced',
+      title: 'Balanced',
+      about: 'Free models first, then the local and the mid-tier models you already use.',
+      chain: [entryOf(FREE), entryOf(GEM), entryOf(FREE2), entryOf(FLINT), entryOf(LOCAL2), entryOf(MID), entryOf(null)],
+      adds: ['gem-free'],
+      removes: ['qwen-a', 'gpt-6-sol'],
+      caps: [
+        { key: GEM, cap: 1 },
+        { key: FREE2, cap: 1 },
+        { key: FLINT, cap: 1 },
+      ],
+      allow: [{ kind: 'pi', model: 'commandcode/flint' }],
+      notes: ['Left out, with no tier: gpt-6-sol. Give them a tier in models.tiers to place them.'],
+      same: false,
+    })
   })
 })

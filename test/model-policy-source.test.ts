@@ -28,6 +28,7 @@ afterAll(() => src.stop())
 const DAY = 86_400_000
 const NOW = Date.now()
 const FREE = { cost: { input: 0, output: 0 } }
+const GROUP_ONLY = 'group:only-free'
 
 const m = (id: string, meta?: Model['meta']): Model => ({ id, label: id, efforts: [], ...(meta ? { meta } : {}) })
 /** a fake read: the list each CLI is given, and nothing (a failed read) for a CLI that is not */
@@ -46,7 +47,7 @@ const chainKeys = (s: { chainAt(role: 'task', l: 'machine'): { cli: string; mode
 describe('the model policy on the live source', () => {
   test('off until suggest: the view proposes nothing, and a write is answered with the view it leaves', async () => {
     const v = (await src.act({ type: 'model-policy' })) as ModelPolicyView
-    expect(v).toMatchObject({ mode: 'off', proposals: [], notes: [], dismissed: 0, applied: [] })
+    expect(v).toMatchObject({ mode: 'off', proposals: [], notes: [], dismissed: 0, groups: [], applied: [] })
     const answer = (await src.act({ type: 'model-policy-apply', id: 'admit:opencode.opencode/x' })) as { ok: boolean; error?: string; policy: ModelPolicyView }
     expect(answer).toMatchObject({ ok: false, error: 'The model policy is off.', policy: { mode: 'off' } })
   })
@@ -81,6 +82,18 @@ describe('the model policy on the live source', () => {
       ok: false,
       error: 'There is no such proposal now: look at the plan again.',
     })
+  })
+
+  test('a chain group is on the view, and the same action applies it in one write; undo puts the chain back', async () => {
+    const before = chainKeys(src.settings)
+    const v = (await src.act({ type: 'model-policy' })) as ModelPolicyView
+    expect(v.groups.map((g) => g.id)).toContain(GROUP_ONLY)
+    const applied = (await src.act({ type: 'model-policy-apply', id: GROUP_ONLY })) as { ok: boolean; policy: ModelPolicyView }
+    expect(applied.ok).toBe(true)
+    expect(applied.policy.applied.at(-1)).toMatchObject({ id: GROUP_ONLY, title: "Tasks' chain: Only frees" })
+    expect(chainKeys(src.settings)).toContain('opencode/minimax-free')
+    expect(await src.act({ type: 'model-policy-undo', id: GROUP_ONLY })).toMatchObject({ ok: true })
+    expect(chainKeys(src.settings)).toEqual(before)
   })
 })
 
@@ -171,6 +184,18 @@ describe('the policy in the home chat and on `shepherdr models plan`', () => {
     expect(out.split('\n')).not.toContain(MINIMAX_ID)
   })
 
+  test('a chain group on the command line: applied and undone in words, and a dismiss is refused', async () => {
+    const before = chainKeys(src.settings)
+    expect(await cli(['apply', GROUP_ONLY])).toEqual({ out: "Applied: Tasks' chain: Only frees.\n", code: 0 })
+    expect(chainKeys(src.settings)).toContain(LUMEN_MODEL)
+    expect(await cli(['undo', GROUP_ONLY])).toEqual({ out: "Undone: Tasks' chain: Only frees.\n", code: 0 })
+    expect(chainKeys(src.settings)).toEqual(before)
+    expect(await cli(['dismiss', GROUP_ONLY])).toEqual({
+      out: 'A group is not dismissed: it is one of the chains on offer, and applying nothing leaves the chain as it is.\n',
+      code: 1,
+    })
+  })
+
   test('off: the plan says so, with what was applied, and the chat still reads it', async () => {
     expect(src.settings.set(POLICY_KEY, 'off', 'all').ok).toBe(true)
     expect((await cli([])).out.startsWith('The model policy is off. The human turns it on in Settings → Models → Policy')).toBe(true)
@@ -186,6 +211,7 @@ describe("the demo's model policy", () => {
     const v = (await demo.act({ type: 'model-policy' })) as ModelPolicyView
     expect(v.mode).toBe('suggest')
     expect(v.proposals.map((p) => p.id)).toContain(id)
+    expect(v.groups.map((g) => g.id)).toContain(GROUP_ONLY)
     const before = chainKeys(demo.stores[DEMO_HOST])
 
     expect(await demo.act({ type: 'model-policy-apply', id })).toMatchObject({ ok: true, policy: { applied: [expect.objectContaining({ id })] } })

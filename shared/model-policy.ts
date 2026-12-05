@@ -102,6 +102,36 @@ export interface Proposal {
   allow?: { kind: string; model: string }[]
 }
 
+/** the id prefix of a chain group: `group:only-free` or `group:balanced` is what apply takes */
+export const GROUP_PREFIX = 'group:'
+
+/** the chain groups the planner offers: only free models, or the free models then the local and mid-tier ones */
+export type PolicyGroupId = 'only-free' | 'balanced'
+
+/** one chain group: a whole chain made from the models of one group, shown beside the proposals and applied in one go. Its `same`
+ *  says it is the chain now, so there is nothing to apply */
+export interface PolicyGroup {
+  /** what apply takes: 'group:only-free', 'group:balanced' */
+  id: string
+  group: PolicyGroupId
+  title: string
+  /** one sentence saying what the group holds */
+  about: string
+  /** the whole chain it makes, the same length as the chain now */
+  chain: ChainEntry[]
+  /** the models it brings in and the ones it takes out, in words */
+  adds: string[]
+  removes: string[]
+  caps?: { key: string; cap: number; from?: number }[]
+  allow?: { kind: string; model: string }[]
+  notes: string[]
+  /** the chain it makes is the chain now, and it writes nothing else */
+  same: boolean
+}
+
+/** whether two chains hold the same entries in the same positions: a proposal that changes only a cap leaves the chain as it is */
+export const sameChain = (a: ChainEntry[], b: ChainEntry[]): boolean => a.length === b.length && a.every((e, i) => e.cli === b[i]?.cli && e.model === b[i]?.model && e.effort === b[i]?.effort)
+
 /** one setting a proposal wrote: the value the level held before it (null: the level set none) and the one it holds after */
 export interface PolicyWrite {
   key: string
@@ -132,6 +162,8 @@ export interface ModelPolicyView {
   proposals: Proposal[]
   notes: string[]
   dismissed: number
+  /** the chain groups on offer: none while the policy is off */
+  groups: PolicyGroup[]
   applied: PolicyApplied[]
   at: number
 }

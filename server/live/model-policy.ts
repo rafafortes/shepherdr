@@ -3,7 +3,7 @@
 // own finished tasks. It only proposes. The operator applies a proposal or dismisses it, so a rule that is wrong costs a
 // click and never a task. Pure: it reads no file and changes nothing; the caller gives it the facts, and every proposal is
 // computed against the chain as it was given, so each one can be applied or dismissed on its own.
-import type { ChainEntry, Proposal } from '../../shared/model-policy.ts'
+import { type ChainEntry, GROUP_PREFIX, type PolicyGroup, type PolicyGroupId, type Proposal, sameChain } from '../../shared/model-policy.ts'
 import { matchesKey, type Tier } from '../../shared/model-tiers.ts'
 import { contextWords } from './model-catalog.ts'
 import { type ModelEvidence, wilson } from './model-evidence.ts'
@@ -69,6 +69,9 @@ export interface PolicyRules {
   lowerLeftLow: number
   /** the most a raise takes a model's cap to */
   maxCap: number
+  /** a model is proven here when its own tasks, or the same model's, owned this many: a proven model leads its group's free pool and
+   *  gets no trial cap */
+  provenOwned: number
 }
 
 export const POLICY_RULES: PolicyRules = {
@@ -83,6 +86,7 @@ export const POLICY_RULES: PolicyRules = {
   raiseLeftHigh: 0.2,
   lowerLeftLow: 0.1,
   maxCap: 8,
+  provenOwned: 5,
 }
 
 export interface PolicyPlan {
@@ -100,6 +104,9 @@ function shortHash(text: string): string {
 
 /** the entry an empty position holds: the settings' off */
 const OFF: ChainEntry = { cli: 'off', model: 'default', effort: 'default' }
+
+/** a chain of the given length: its entries, then the off positions that fill it, so the length never changes */
+const padded = (entries: ChainEntry[], length: number): ChainEntry[] => [...entries, ...Array.from({ length: length - entries.length }, () => ({ ...OFF }))]
 
 const DAY = 86_400_000
 /** the most keys a note names, so a long list stays one line */
@@ -121,8 +128,10 @@ const nameOf = (slot: ChainSlot): string => slot.key ?? `${slot.entry.cli}/${slo
 /** the chain without one position: the on entries that stay, in order, then off entries up to the same length, so the
  *  positions after it move up and the length never changes */
 function compacted(chain: ChainSlot[], drop: number): ChainEntry[] {
-  const kept = chain.flatMap((s, i) => (s.on && i !== drop ? [s.entry] : []))
-  return [...kept, ...Array.from({ length: chain.length - kept.length }, () => ({ ...OFF }))]
+  return padded(
+    chain.flatMap((s, i) => (s.on && i !== drop ? [s.entry] : [])),
+    chain.length,
+  )
 }
 
 /** the chain with the entries of some positions put in other positions: values[k] goes to positions[k], and every other
@@ -148,13 +157,16 @@ function admitted(chain: ChainSlot[], m: PolicyModel, tierAt: (i: number) => Tie
   return out
 }
 
+/** the order by key, the last tie-break of every order */
+const keyOrder = (a: PolicyModel, b: PolicyModel): number => Number(a.key > b.key) - Number(a.key < b.key)
+
 /** the order the free models are offered in: the newest first (unknown last), then by key */
 function newestFirst(a: PolicyModel, b: PolicyModel): number {
   const fa = a.firstSeen
   const fb = b.firstSeen
   if (fa !== undefined && fb !== undefined && fa !== fb) return fb - fa
   if (fa !== fb && (fa === undefined || fb === undefined)) return fa === undefined ? 1 : -1
-  return Number(a.key > b.key) - Number(a.key < b.key)
+  return keyOrder(a, b)
 }
 
 /** the keys of the first few models, for a note */
@@ -346,4 +358,131 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
   }
 
   return { proposals, notes }
+}
+
+/** a position's words for its entry: the CLI and the model as the chain names them, for a model the planner does not know */
+const wordsOf = (s: ChainSlot): string => `${s.entry.cli} ${s.entry.model}`
+
+/** the tiers a group sorts its models by when the rules' order leaves some out: they come after the named ones, in this order */
+const FALLBACK_TIERS: Tier[] = ['free', 'local', 'mid']
+
+/** what each group is called and holds, in the words its card and the plan give */
+const GROUP_TITLE: Record<PolicyGroupId, string> = { 'only-free': 'Only frees', balanced: 'Balanced' }
+const GROUP_ABOUT: Record<PolicyGroupId, string> = {
+  'only-free': 'Only free models: the ones their CLIs list now, that are not blocked and do not keep failing.',
+  balanced: 'Free models first, then the local and the mid-tier models you already use.',
+}
+
+/** the note for models that did not fit a group, with the first few keys: the same words for one model and for more */
+const notFit = (out: PolicyModel[], noun: string): string => `${out.length} more ${noun}${out.length === 1 ? '' : 's'} did not fit: ${keysOf(out)}.`
+
+/**
+ * The chain groups for a chain and what is known of its models: whole chains the human applies in one go, shown beside the
+ * proposals. Only frees holds the free models only, in the free pool's order, with no last resort: when every free model is out of
+ * allowance the tasks wait, and the group says so. Balanced reserves a position for each local and mid-tier model the human already
+ * enabled, the free models fill what is left, and the chain is sorted by the rules' order. A top-tier model is in neither. A group
+ * with no model is not returned, and a plan with no model or no on position has none, as it has no proposal.
+ */
+export function planGroups(input: { now: number; chain: ChainSlot[]; models: PolicyModel[]; rules: PolicyRules }): PolicyGroup[] {
+  const { chain, models, rules } = input
+  if (!models.length || !chain.some((s) => s.on)) return []
+  const size = chain.length
+  const byKey = new Map(models.map((m) => [m.key, m]))
+  // a model's first on position and its entry there: a model in two positions is one model, and it keeps the entry of its first
+  const runAt = new Map<string, number>()
+  const entryAt = new Map<string, ChainEntry>()
+  chain.forEach((s, i) => {
+    if (!s.on || s.key === undefined || runAt.has(s.key)) return
+    runAt.set(s.key, i)
+    entryAt.set(s.key, s.entry)
+  })
+  // each on position once, by its model's key (or its words when it has none): the lists name a model once, as the proposals do
+  const onceOn = new Map<string, ChainSlot>()
+  for (const s of chain) if (s.on) onceOn.set(s.key ?? wordsOf(s), s)
+  const positions = [...onceOn.values()]
+  const tierOfSlot = (s: ChainSlot): Tier | undefined => (s.key === undefined ? undefined : byKey.get(s.key)?.tier)
+  const labelOf = (s: ChainSlot): string => (s.key === undefined ? undefined : byKey.get(s.key)?.label) ?? wordsOf(s)
+  const topLabels = positions.filter((s) => tierOfSlot(s) === 'top').map(labelOf)
+  const noTierSlots = positions.filter((s) => tierOfSlot(s) === undefined)
+
+  // a model is enabled when a position runs it, or its own cap is above 0; it is failing when its own tasks were taken off for a fault
+  // of its own often enough (the demote rule's bound); the evidence it is judged on is its own key's, else the same model's
+  const enabled = (m: PolicyModel): boolean => runAt.has(m.key) || (m.cap !== null && m.cap > 0)
+  const failing = (m: PolicyModel): boolean => {
+    const e = m.evidence
+    if (!e || e.ran < rules.minRan) return false
+    const w = wilson(e.left, e.ran)
+    return !!w && w.low >= rules.leftLow
+  }
+  const judged = (m: PolicyModel) => m.evidence ?? m.evidenceModel
+  const proven = (m: PolicyModel): boolean => (judged(m)?.owned ?? 0) >= rules.provenOwned
+  const usable = (m: PolicyModel): boolean => m.listed && !m.blocked && !failing(m)
+  const runRank = (m: PolicyModel): number => runAt.get(m.key) ?? size
+
+  // the free models: the proven first, the fewer review rounds (a null count as 3), then the higher merge rate, the more owned; the
+  // unproven newest first
+  const freeOrder = (a: PolicyModel, b: PolicyModel): number => {
+    const pa = proven(a)
+    const pb = proven(b)
+    if (pa !== pb) return Number(pb) - Number(pa)
+    if (!pa) return newestFirst(a, b)
+    const x = judged(a)
+    const y = judged(b)
+    return (x?.rounds ?? 3) - (y?.rounds ?? 3) || (y?.mergeRate ?? 0) - (x?.mergeRate ?? 0) || (y?.owned ?? 0) - (x?.owned ?? 0) || keyOrder(a, b)
+  }
+  const free = models.filter((m) => m.tier === 'free' && usable(m) && (enabled(m) || rules.admit.some((p) => matchesKey(p, m.key)))).sort(freeOrder)
+  // the local and mid-tier models: the ones the chain runs now first, in the chain's order, then the others by key
+  const midTier = models.filter((m) => (m.tier === 'local' || m.tier === 'mid') && usable(m) && enabled(m)).sort((a, b) => runRank(a) - runRank(b) || keyOrder(a, b))
+
+  // the tiers in the order a group sorts them by: the rules' order, then the tiers it leaves out, in the order free, local, mid
+  const sequence: (Tier | undefined)[] = [...rules.order, ...FALLBACK_TIERS.filter((t) => !rules.order.includes(t))]
+  const bySequence = (a: PolicyModel, b: PolicyModel): number => sequence.indexOf(a.tier) - sequence.indexOf(b.tier)
+
+  // a group: its chain is the picked models in their order and off after them, what it brings in and takes out, the trial cap an
+  // unproven free model without one gets, the lists it adds to, and its notes; the head holds the notes of its own kind. A local or
+  // mid-tier model is never capped by a group: it is in the group because the human already uses it, so its room is the human's to set
+  const build = (group: PolicyGroupId, picked: PolicyModel[], head: string[]): PolicyGroup | undefined => {
+    if (!picked.length) return undefined
+    const chainOut = padded(
+      picked.map((m) => entryAt.get(m.key) ?? { cli: m.cli, model: m.model, effort: 'default' }),
+      size,
+    )
+    const kept = new Set(picked.map((m) => m.key))
+    const caps = picked.filter((m) => m.tier === 'free' && m.cap === null && !proven(m)).map((m) => ({ key: m.key, cap: rules.trialCap }))
+    const allow = picked.filter((m) => !m.allowed).map((m) => ({ kind: m.kind, model: m.model }))
+    const sameNow = sameChain(
+      chainOut,
+      chain.map((s) => s.entry),
+    )
+    const notes = [...head]
+    if (topLabels.length) notes.push(`Left out, top tier: ${topLabels.join(', ')}.`)
+    if (group === 'balanced' && noTierSlots.length) notes.push(`Left out, with no tier: ${noTierSlots.map(labelOf).join(', ')}. Give them a tier in models.tiers to place them.`)
+    return {
+      id: `${GROUP_PREFIX}${group}`,
+      group,
+      title: GROUP_TITLE[group],
+      about: GROUP_ABOUT[group],
+      chain: chainOut,
+      adds: picked.filter((m) => !runAt.has(m.key)).map((m) => m.label),
+      removes: positions.filter((s) => s.key === undefined || !kept.has(s.key)).map(labelOf),
+      ...(caps.length ? { caps } : {}),
+      ...(allow.length ? { allow } : {}),
+      notes,
+      same: sameNow && !caps.length && !allow.length,
+    }
+  }
+
+  const onlyPicked = free.slice(0, size)
+  const onlyHead = ['When every free model is out of allowance the tasks wait: this chain has no other model.']
+  const first = onlyPicked[0]
+  if (first && !proven(first)) onlyHead.push('Its first model has not proven itself here yet.')
+  if (free.length > size) onlyHead.push(notFit(free.slice(size), 'free model'))
+
+  const mids = midTier.slice(0, size)
+  const freeRoom = size - mids.length
+  const balancedHead: string[] = []
+  if (midTier.length > size) balancedHead.push(notFit(midTier.slice(size), 'local and mid model'))
+  if (free.length > freeRoom) balancedHead.push(notFit(free.slice(freeRoom), 'free model'))
+
+  return [build('only-free', onlyPicked, onlyHead), build('balanced', [...mids, ...free.slice(0, freeRoom)].sort(bySequence), balancedHead)].filter((g): g is PolicyGroup => g !== undefined)
 }
