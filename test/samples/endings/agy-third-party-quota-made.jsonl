@@ -1,0 +1,2 @@
+{"idx":3,"at":1700000000000,"kind":"user","text":"Write the summary"}
+{"idx":4,"at":1700000001000,"kind":"error","text":"RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 155h29m14s.","status":429}

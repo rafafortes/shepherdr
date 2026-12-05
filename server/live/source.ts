@@ -135,7 +135,7 @@ import { claudeProjectDirs, piSessionDirs } from './readers/find.ts'
 import { RequestedNewsMailbox } from './requested-news.ts'
 import { agentCounts, FOLDERS, folderSize, orphanChromes, type Resources } from './resources.ts'
 import { chainWords, fitHarness, type Harness, harnessProblem, harnessWords, type RestartAllRow, recentChat, restartAllWords, restartHint, restartInfo, sameHarness } from './restart.ts'
-import { type Cut, carryOn, type LoopState, momentOf, Retries, type Retry, resetOf, runOutOf } from './retry.ts'
+import { type Cut, carryOn, type LoopState, momentOf, providerError, Retries, type Retry, resetOf, runOutOf } from './retry.ts'
 import { opencodeRetry, screenRetry } from './retry-loop.ts'
 import { backCard, canProbe, FIRST_WAIT, FRESH, type Outage, type Probe, QUIET, Returns, returnMode, sameModel } from './return.ts'
 import { Revivals, type Wrong } from './revive.ts'
@@ -462,8 +462,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
       this.engine.agentStatus(key)
       this.fresh(key)
       // its turn ended: maybe its provider cut it off, and its log may say so a moment later (OpenCode's mirror writes
-      // the failure seconds after the turn, WEB-137): looked at again while the window lasts
-      if (st !== 'working' && st !== 'blocked') {
+      // the failure seconds after the turn, WEB-137): looked at again while the window lasts. A blocked agent's turn
+      // has not ended (a menu is up), so its log is only armed, never read for a cut yet (lookForLateCut)
+      if (st === 'blocked') this.watchLateCut(key)
+      else if (st !== 'working') {
         this.watchLateCut(key, this.checkCut(key))
         this.reseat(key)
       }
@@ -3521,10 +3523,27 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
     }
   }
 
+  /** a cut waiting cannot fix, read at once without its CLI's settle: out of allowance or credit, signed out, or one
+   *  response a filter refused (retry.ts loopError's at-once set). Agy gives its failed requests a settle (its reader's
+   *  settleMs) because it often goes on by itself; a quota that resets in days never clears in that half minute, and
+   *  sitting it out left the task looking done-and-waiting on you while a restart in the window lost the cut for good
+   *  (SHE-221: the coordinator's hand restart at +30 s, 148 ms before the settle ran out) */
+  private cutNow(key: string): Cut | undefined {
+    if (!this.agents.record(key) || this.peers?.owner(key)) return undefined
+    const raw = this.chats.cutOff(key, false)
+    if (!raw) return undefined
+    const e = providerError(raw.text, raw.code, raw.status, raw.retryAfterMs ? raw.at + raw.retryAfterMs : undefined)
+    if (!(e.blocked || runOutOf(e.reason) || e.reason === 'Signed out')) return undefined
+    // a reset inside the settle window is the CLI's own retry's to clear: keep the settle then, and let the cut
+    // stand only if the error still stands when it runs out
+    const resetAt = raw.retryAfterMs ? raw.at + raw.retryAfterMs : resetOf(raw.text, raw.at, this.settings.zone())?.at
+    return resetAt !== undefined && resetAt - Date.now() < 60_000 ? undefined : raw
+  }
+
   /** what cut off an agent's last turn, if its log says the provider did */
   private checkCut(key: string): Cut | undefined {
     if (!this.agents.record(key) || this.peers?.owner(key)) return undefined
-    const cut = this.chats.cutOff(key)
+    const cut = this.chats.cutOff(key) ?? this.cutNow(key)
     this.retries.seen(key, cut)
     return cut
   }
@@ -3541,8 +3560,25 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
   private lookForLateCut(now = Date.now()) {
     for (const [key, until] of [...this.lateCuts]) {
       const st = this.agents.status(key)
-      // its window is over, or it went back to work: nothing more to look for
-      if (now > until || st === 'working' || st === 'blocked') {
+      // Back at work (its CLI went on by itself, or a new turn began): it may still end in the cut being waited for
+      // (agy's own retry of the failed request flickers working between its tries), and a working spell the status
+      // events never relayed — told and read apart (agents.ts tell) — must not lose it. Held open while it works;
+      // the status handler arms again at its next turn end in any case
+      if (st === 'working') {
+        this.lateCuts.set(key, now + this.lateCutFor)
+        continue
+      }
+      // Waiting on a menu: only a cut waiting cannot fix leaves now; the rest is looked at when the menu is answered
+      // and the turn ends (the handler arms again then)
+      if (st === 'blocked') {
+        if (this.cutNow(key)) {
+          this.checkCut(key)
+          this.lateCuts.delete(key)
+        } else if (now > until) this.lateCuts.delete(key)
+        continue
+      }
+      // its window is over: nothing more to look for
+      if (now > until) {
         this.lateCuts.delete(key)
         continue
       }

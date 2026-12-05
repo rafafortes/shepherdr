@@ -250,28 +250,81 @@ describe('a turn the provider cut off, end to end', () => {
     }
   })
 
-  test('an agy error that agy may still retry by itself is no cut-off until it has stood its settle time; one its retry went on from never is', async () => {
+  test('an agy quota is a cut-off at once, a passing agy error only once it has stood its settle time; one its retry went on from never is', async () => {
     const dir = join(String(process.env.SHEPHERDR_HOME), 'agy')
     mkdirSync(dir, { recursive: true })
     const late = (src as unknown as { lateCuts: Map<string, number> }).lateCuts
     const look = (src as unknown as { lookForLateCut: () => void }).lookForLateCut.bind(src)
-    /** an agy chat whose mirror holds a user line and a provider quota error that stands `ago` ms old */
-    const chat = (n: string, ago: number) => {
+    const THIRD_PARTY = 'RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 155h29m14s.'
+    const OVERLOADED = '503 UNAVAILABLE: The model is overloaded. Please try again later.'
+    /** an agy chat whose mirror holds a user line and a provider error that stands `ago` ms old */
+    const chat = (n: string, ago: number, text: string, status: number) => {
       const key = `AGY-${n}/Agent`
       const f = join(dir, `conv-settle-${n}.jsonl`)
       const row = (o: object) => appendFileSync(f, `${JSON.stringify(o)}\n`)
       const t0 = Date.now()
+      const at = t0 - ago
       row({ idx: 0, at: t0 - 60_000, kind: 'user', text: 'go on' })
-      row({ idx: 1, at: t0 - ago, kind: 'error', text: 'RESOURCE_EXHAUSTED (code 429): Individual quota reached.', status: 429, settleMs: 30_000 })
+      row({ idx: 1, at, kind: 'error', text, status, settleMs: 30_000 })
       src.agents.records[key] = { key, name: `shep-agy-${n}-test`, kind: 'agy', cwd: `/w/agy-${n}`, workspace: 'web', logs: [f], started: 0 }
-      return { key, row }
+      return { key, row, at }
     }
     Object.assign(src.retries, { waits: [30, 30, 30, 30] })
     const keys: string[] = []
     try {
-      // a status change finds an error 2 s old: agy retries a failed request by itself, so it is not a cut-off yet, and its
-      // log is looked at again each second while its window lasts
-      const young = chat('1', 2_000)
+      // a quota waiting cannot fix (SHE-222, SHE-221's own words): at once, though its settle has 28 s to run — its
+      // backup or the human takes it, and the ledger keeps the run-out with the reset its words name
+      const quota = chat('1', 2_000, THIRD_PARTY, 429)
+      keys.push(quota.key)
+      src.agents.emit('status', quota.key, 'idle')
+      expect(src.retries.get(quota.key)).toMatchObject({ over: true, lasting: true, reason: 'Out of allowance until in 155h29m14s' })
+      const runOut = src.usage.runOuts((k) => k.includes('agy')).at(-1)
+      expect(runOut?.chat).toBe(quota.key)
+      expect(runOut?.resetAt).toBe(quota.at + (155 * 3_600 + 29 * 60 + 14) * 1_000)
+      // the same words while its agent is blocked (a menu up, or herdr reading the quota screen as one): armed on the
+      // blocked change, and the late watch takes it at once too
+      const blocked = chat('2', 2_000, THIRD_PARTY, 429)
+      keys.push(blocked.key)
+      const blockedYoung = chat('5', 2_000, OVERLOADED, 503)
+      keys.push(blockedYoung.key)
+      src.agents.emit('status', blocked.key, 'blocked')
+      expect(src.retries.get(blocked.key)).toBeUndefined()
+      expect(late.has(blocked.key)).toBe(true)
+      src.agents.emit('status', blockedYoung.key, 'blocked')
+      const status = src.agents.status
+      const blockedStatus = (k: string) => (k === blocked.key || k === blockedYoung.key ? 'blocked' : status.call(src.agents, k))
+      src.agents.status = blockedStatus as never
+      try {
+        look()
+        expect(src.retries.get(blocked.key)).toMatchObject({ over: true, lasting: true })
+        expect(late.has(blocked.key)).toBe(false)
+        // a passing error while blocked is not taken yet — agy may still go on from it once the menu is answered —
+        // and its watch lets go when its window ends
+        expect(src.retries.get(blockedYoung.key)).toBeUndefined()
+        expect(late.has(blockedYoung.key)).toBe(true)
+        setSystemTime(new Date(Date.now() + 61_000))
+        look()
+        expect(late.has(blockedYoung.key)).toBe(false)
+        expect(src.retries.get(blockedYoung.key)).toBeUndefined()
+      } finally {
+        src.agents.status = status
+        setSystemTime()
+      }
+      // a quota resetting inside the settle window keeps the settle: agy's own retry may clear it, so it is no
+      // cut-off yet at the turn's end
+      const shortReset = chat('6', 2_000, 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 20s.', 429)
+      keys.push(shortReset.key)
+      src.agents.emit('status', shortReset.key, 'idle')
+      expect(src.retries.get(shortReset.key)).toBeUndefined()
+      expect(late.has(shortReset.key)).toBe(true)
+      // the settle runs out with the error still standing (no retry landed): the late watch takes it then
+      setSystemTime(new Date(Date.now() + 31_000))
+      look()
+      expect(src.retries.get(shortReset.key)).toMatchObject({ over: true, lasting: true })
+      setSystemTime()
+      // an error that passes by itself waits out its settle: agy retries a failed request by itself, so a young one is
+      // no cut-off yet, and its log is looked at again each second while its window lasts
+      const young = chat('3', 2_000, OVERLOADED, 503)
       keys.push(young.key)
       src.agents.emit('status', young.key, 'idle')
       expect(src.retries.get(young.key)).toBeUndefined()
@@ -280,17 +333,17 @@ describe('a turn the provider cut off, end to end', () => {
       young.row({ idx: 2, at: Date.now(), kind: 'agent', text: 'carrying on' })
       look()
       expect(src.retries.get(young.key)).toBeUndefined()
-      // an error that has stood its settle time with nothing after it is a cut-off, taken by the late watch: a quota goes to
-      // its backup or the human at once
-      const old = chat('2', 25_000)
+      // a passing error that has stood its settle time with nothing after it is a cut-off, taken by the late watch, and
+      // waited out as any passing cut is
+      const old = chat('4', 25_000, OVERLOADED, 503)
       keys.push(old.key)
       src.agents.emit('status', old.key, 'idle')
       expect(src.retries.get(old.key)).toBeUndefined()
       // the clock moves past its settle time without a real wait: a loaded machine must not decide this test
       setSystemTime(new Date(Date.now() + 10_000))
       look()
-      expect(src.retries.get(old.key)).toMatchObject({ over: true, lasting: true })
-      expect(late.has(old.key)).toBe(false)
+      expect(src.retries.get(old.key)).toMatchObject({ tries: 1, reason: 'Provider overloaded' })
+      expect(src.retries.get(old.key)?.over).toBeUndefined()
     } finally {
       setSystemTime()
       for (const k of keys) {
@@ -300,7 +353,7 @@ describe('a turn the provider cut off, end to end', () => {
     }
   })
 
-  test('a turn that ends with no cut in its log is watched a while, and let go when it goes back to work or its window ends', async () => {
+  test('a turn that ends with no cut in its log is watched a while, held open while it goes back to work, and let go when its window ends', async () => {
     const key = 'OC-138/Agent'
     const dir = join(process.env.SHEPHERDR_HOME!, 'opencode')
     mkdirSync(dir, { recursive: true })
@@ -315,16 +368,21 @@ describe('a turn the provider cut off, end to end', () => {
       src.lateCutFor = 5000
       src.agents.emit('status', key, 'idle')
       expect(late.has(key)).toBe(true)
-      // it went back to work (herdr says working again): its log is no longer watched for a cut that ended the turn
+      // it went back to work (herdr says working again): the watch is held open while it works, not dropped — a
+      // working spell between two idle ones (its CLI retrying the failed request) must not lose the cut it waits for
       const status = src.agents.status
       const working = (k: string) => (k === key ? 'working' : status.call(src.agents, k))
       src.agents.status = working as never
       try {
         look()
-        expect(late.has(key)).toBe(false)
+        expect(late.has(key)).toBe(true)
       } finally {
         src.agents.status = status
       }
+      // idle again inside the window: still watched, and still no cut in its log
+      look()
+      expect(late.has(key)).toBe(true)
+      expect(src.retries.get(key)).toBeUndefined()
       // a window that runs out lets go by itself, so an agent left quiet is not read for ever
       src.lateCutFor = 100
       src.agents.emit('status', key, 'idle')
