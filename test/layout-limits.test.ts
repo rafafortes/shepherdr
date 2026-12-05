@@ -2,6 +2,7 @@
 // three choices, a column's sub-limit, Running now and Other providers, in a real browser (layout.ts).
 import { afterAll, describe, expect, test } from 'bun:test'
 import type { Locator, Page } from 'playwright-core'
+import { setScope } from '../server/live/models.ts'
 import { at, layout, pickLimit, rowLabels, settled, until } from './layout.ts'
 import { piOffers } from './pi-offers.ts'
 
@@ -380,6 +381,42 @@ describe.skipIf(!browser)('Settings → Models → Limits & usage on a desktop',
       const blocked = page.getByRole('table', { name: 'Blocked · 0 allowed' })
       expect(await rowLabels(blocked)).toContain('pi · Madeup Alpha')
     } finally {
+      await set(null)
+      await page.close()
+    }
+  })
+  test('a CLI whose providers are all blocked, with models behind its line, draws its line under the CLI’s heading, not in the blocked part', async () => {
+    // Claude Code's list keeps Sonnet only: Opus and Haiku are left out of it (behind its line)
+    setScope('claude', ['claude-sonnet-*'])
+    const task = world.tasks.find((t) => t.id === 'HP-202')
+    if (task?.agent) task.agent.cli = 'Codex'
+    const set = (value: string | null) => world.act({ type: 'setting', key: 'models.maxAtOnce', value, place: 'm:vm-str' } as never)
+    const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      // the CLI's provider is blocked: it shows only in the blocked part
+      await openLimits(page)
+      await set('claude=0')
+      const blocked = page.getByRole('table', { name: 'Blocked · 0 allowed' })
+      await until(
+        async () => await blocked.count(),
+        (n) => n === 1,
+      )
+      expect(await rowLabels(blocked)).toContain('Claude Code')
+      // the CLI's line for what its list leaves out stays with its CLI’s part above, drawn under the CLI’s heading
+      const main = page.getByRole('table', { name: 'Providers and models' })
+      const line = main.getByRole('button', { name: /not on the available list/ })
+      await until(
+        async () => await line.count(),
+        (n) => n === 1,
+      )
+      const heading = main.getByRole('rowheader', { name: 'Claude Code' })
+      expect(await heading.count()).toBe(1)
+      expect(await follows(heading, line)).toBe(true)
+      // and not inside the blocked part
+      expect(await blocked.getByRole('button', { name: /not on the available list/ }).count()).toBe(0)
+    } finally {
+      setScope('claude', undefined)
+      if (task?.agent) task.agent.cli = 'Claude Code'
       await set(null)
       await page.close()
     }

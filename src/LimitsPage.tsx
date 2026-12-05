@@ -159,8 +159,14 @@ const isQuiet = (m: LimitProvider['models'][number]) => !m.atOnce.own && !m.atOn
 /** a model is blocked when its own cap is 0, or its provider's is (the reading the caps and the Unblock mark take) */
 const modelBlocked = (m: LimitProvider['models'][number]) => atOnceWords(m.atOnce).blocked
 /** a provider is blocked when its own cap is 0, or every model under it is blocked (a model blocked by its provider's 0
- *  counts). A provider with no model is not: nothing is under it to block */
-const providerBlocked = (p: LimitProvider) => p.atOnce.own?.max === 0 || (p.models.length > 0 && p.models.every(modelBlocked))
+ *  counts). A provider with no model is not: nothing is under it to block. The models judged are the ones the table draws
+ *  (the ones the lists keep); a provider of which every model is left out falls back to the models it names */
+const providerBlocked = (p: LimitProvider) => {
+  if (p.atOnce.own?.max === 0) return true
+  const drawn = shownModels(p.models)
+  const here = drawn.length ? drawn : p.models
+  return here.length > 0 && here.every(modelBlocked)
+}
 /** a provider's models, the ones that can run first and the blocked ones after them, the rest in their order */
 const sortModels = (models: LimitProvider['models']) => [...models.filter((m) => !modelBlocked(m)), ...models.filter((m) => modelBlocked(m))]
 
@@ -814,7 +820,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
   const providerCards = (groups: MainGroup[], idleGrid = false) =>
     groups.map((g) => (
       <Fragment key={g.harness}>
-        {g.single || g.usedVisible.length === 0 ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
+        {g.single && g.usedVisible.length > 0 ? null : <h3 className="px-1 font-medium text-fg2">{g.name}</h3>}
         {g.usedVisible.map((p) => providerCard(p))}
         {quietLine(g.harness, g.usedVisible, 'px-4!')}
         {leftLine(g, idleGrid, 'px-4!')}
@@ -849,7 +855,7 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
           const left = leftLine(g, idleGrid)
           return (
             <Fragment key={g.harness}>
-              {g.single || g.usedVisible.length === 0 ? null : <HarnessRow name={g.name} cols={6} />}
+              {g.single && g.usedVisible.length > 0 ? null : <HarnessRow name={g.name} cols={6} />}
               {g.usedVisible.map((p) => {
                 const sh = shape(p, listed.includes(g.harness))
                 return sh.hit ? (
@@ -1168,8 +1174,10 @@ export default function LimitsPage({ phone }: { phone: boolean }) {
             ) : null}
             {blockedVisible.length ? (
               <div className="flex flex-col gap-2">
-                <h3 className="px-1 text-[0.8125rem] font-medium text-fg2">Blocked · 0 allowed</h3>
-                <table aria-label="Blocked · 0 allowed" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
+                <h3 id="blocked-part" className="px-1 text-[0.8125rem] font-medium text-fg2">
+                  Blocked · 0 allowed
+                </h3>
+                <table aria-labelledby="blocked-part" className="w-full table-fixed border-separate border-spacing-0 text-[0.8125rem]">
                   <colgroup>
                     <col className="w-[22%]" />
                     <col className="w-[18%]" />

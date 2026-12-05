@@ -954,7 +954,8 @@ when it is shown again.
   beyond that, the order is the same as for every other row (in use, then idle; the usual CLI order). A cap change moves a
   row to its part as soon as the page reads it, but never while an editor, a menu or a bulk dialog is open: the order is
   held while you work, and moves when the last one closes. A CLI whose every provider is blocked shows only in that part;
-  its line of models the lists leave out stays with its CLI's part above, not inside the blocked part.
+  its line of models the lists leave out stays with its CLI's part above, not inside the blocked part, drawn under the
+  CLI's heading.
 - **Bulk.** A column's ⋯ → **Set for every space…**: for Max tasks and Merge train, each space's own value, or **Everywhere,
   and reset the spaces** (each space and this machine lose their own, so every space reads Everywhere's); for a provider's or
   model's column, the same number as each space's sub-limit, the other entries kept. A provider's ⋯ → **Clear every space's
