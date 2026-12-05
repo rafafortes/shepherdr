@@ -82,8 +82,9 @@ export interface ChainEntry {
   effort: string
 }
 
-/** the kinds of proposal: a model leaves the chain, is kept for review, moves to the end, is admitted, or the chain is reordered */
-export type ProposalKind = 'retire' | 'reserve' | 'demote' | 'admit' | 'reorder'
+/** the kinds of proposal: a model leaves the chain, is kept for review, moves to the end, its cap is lowered or raised, is admitted,
+ *  or the chain is reordered */
+export type ProposalKind = 'retire' | 'reserve' | 'demote' | 'lower' | 'raise' | 'admit' | 'reorder'
 
 /** one proposal: the whole chain after it, and the caps and lists it writes with it */
 export interface Proposal {
@@ -95,8 +96,8 @@ export interface Proposal {
   why: string[]
   /** the whole chain after it, same length as the one planned */
   chain: ChainEntry[]
-  /** cap entries to write with it */
-  caps?: { key: string; cap: number }[]
+  /** cap entries to write with it; `from` is the cap it replaces, so the words can say so (none for an admit's new cap) */
+  caps?: { key: string; cap: number; from?: number }[]
   /** models to add to their CLI's available list with it */
   allow?: { kind: string; model: string }[]
 }

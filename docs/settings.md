@@ -775,13 +775,22 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
   counts against the model it was taken off for a fault of its own; a sign-out counts against no model. Every rate
   comes with its 95 % interval, so a rate on a few tasks says how little it knows.
 
-**The proposals.** There are five kinds, with the thresholds the planner has (`POLICY_RULES` in `server/live/model-policy.ts`):
+**The proposals.** There are seven kinds, with the thresholds the planner has (`POLICY_RULES` in `server/live/model-policy.ts`):
 
 - **Retire**: a model its CLI no longer lists is taken out of the chain, unless it is the only model the chain runs.
 - **Reserve**: a top-tier model is taken out of the chain and kept for review and coordination, so the tasks do not spend it on
   work a cheaper model does. Not when it is the only model the chain runs.
 - **Demote**: a model taken off for a fault of its own in at least 15 % of its tasks, at 95 % confidence (the lower end of the
   interval is 15 % or more), over 8 tasks or more, moves to the end of the chain, where a task reaches it last.
+- **Lower**: a model with a cap of its own of 2 or more, taken off for a fault of its own in at least 10 % of its tasks, at 95 %
+  confidence (the lower end of the interval is 10 % or more), over 8 tasks or more, has its cap halved, down to 1 and never below.
+  Fewer run at once, so fewer tasks are cut off while it fails. Not for a model that is retired or reserved.
+- **Raise**: a model with a cap of its own of 1 or more, not blocked and not a local one, at its cap in at least 30 % of its looks
+  of the last 7 days (see below) over 30 looks, and taken off for a fault of its own in at most 20 % of its tasks, at 95 %
+  confidence (the upper end of the interval is 20 % or less), over 8 tasks or more, has its cap doubled. The cap stops at 8 (the
+  most a raise takes it to) and at its provider's total in `models.maxAtOnce` (`provider=N`), which a model's own number may never
+  pass; no proposal when that is not above its cap. A local model's cap is its machine's limit, so it is never raised. Not for a
+  model that is retired, reserved, demoted or lowered.
 - **Admit**: a free model the CLI lists and the chain does not run yet is tried after the last free position of the chain, or
   after the first position when no free one is on, so an untried model is never the primary. It gets a cap of 1 when it has none.
   Only the free models `models.policy.admit` names are offered, at most ten at once, and only where the chain has an off position
@@ -790,11 +799,16 @@ the human: a coordinator's chat and a task's agent cannot set the three keys.
 - **Reorder**: the positions of the tiers in `models.policy.order` (`free, local, mid` by default) are filled in that order; a
   position of a tier the order leaves out keeps its place.
 
+**How often a model is at its cap.** Each catalog read (every ten minutes on the main machine) looks once at every model with a cap
+of its own above 0 in `models.maxAtOnce`, in suggest mode only. A look is counted, and counted as at the cap when the runs of that
+model (the ones the caps count) reach its cap. The looks are kept by day in `model-policy.json` for 14 days, and the planner reads
+the last 7 days of them: a raise needs a model at its cap often enough, not once.
+
 **What applying writes.** A proposal is one write of the settings, all of it or none: the chain, at this machine when this machine
 sets any key of the tasks' chain and Everywhere otherwise; the cap an admit gives its model; and the model added to its CLI's list
 when the list leaves it out (a list that says `none` is replaced by the model, any other list gets it appended, and an empty or
-`all` list is left alone). Applying keeps the values it replaced, so **Undo** puts each one back where it still reads as the apply
-left it. An undo is refused, and says so, once a value it wrote has changed by hand: that change is then made by hand. The last 50
+`all` list is left alone). A raise or a lower writes only its model's cap, and the chain stays as it is. Applying keeps the values
+it replaced, so **Undo** puts each one back where it still reads as the apply left it. An undo is refused, and says so, once a value it wrote has changed by hand: that change is then made by hand. The last 50
 applied proposals are kept. **Dismiss** hides a proposal for 30 days.
 
 **What it does not reach.** The reviewer's, coordinator's and advisor's chains, and the chains of a priority ([Models by
@@ -812,7 +826,7 @@ what it writes, the notes, how many are dismissed, and the last five applied one
 agent's or a coordinator's, can read the plan, but its writes are refused: the human applies, dismisses and undoes.
 
 **Where it is kept.** `model-policy.json` in Shepherdr's home: the dismissed proposals, the applied ones with the values each write
-replaced, and the proposals the chat was told of. The screen and the command use four actions: `model-policy` answers the view;
+replaced, the proposals the chat was told of, and the looks at the caps. The screen and the command use four actions: `model-policy` answers the view;
 `model-policy-apply`, `model-policy-dismiss` and `model-policy-undo` take a proposal's `id`, and each answers whether it held, why
 not, and the view after it.
 

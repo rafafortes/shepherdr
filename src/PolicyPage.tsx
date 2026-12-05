@@ -13,7 +13,7 @@ import { Refused } from './settings-parts.tsx'
 import { Empty, Ghost, Primary, Small, Tab, Tabs } from './ui.tsx'
 
 /** the words of each kind of proposal, as its chip says them */
-const KINDS: Record<ProposalKind, string> = { retire: 'Retire', reserve: 'Reserve', demote: 'Demote', admit: 'Admit', reorder: 'Reorder' }
+const KINDS: Record<ProposalKind, string> = { retire: 'Retire', reserve: 'Reserve', demote: 'Demote', lower: 'Lower', raise: 'Raise', admit: 'Admit', reorder: 'Reorder' }
 /** the two modes the page offers, and their words */
 const MODES: [PolicyMode, string][] = [
   ['off', 'Off'],
@@ -168,6 +168,9 @@ function ProposalCard({
   // a model the chain runs now and the proposed chain no longer holds is taken out: a retire or a reserve says which, since the
   // chain after lists only the positions that stay
   const out = current.flatMap((e, i) => (e.cli !== 'off' && !p.chain.some((x) => x.cli === e.cli && x.model === e.model) ? [{ e, i }] : []))
+  // a raise or a lower changes a cap, not the chain: when no on position differs and nothing is taken out, the chain after would only
+  // repeat the chain now, so it is not drawn
+  const chainChanges = after.some((x) => x.changed) || out.length > 0
   return (
     <li className={CARD}>
       <span className={CHIP}>{KINDS[p.kind]}</span>
@@ -180,18 +183,22 @@ function ProposalCard({
       {out.map(({ e, i }) => (
         <Small key={`${i}:${e.cli}:${e.model}`}>{`Takes out ${entryWords(e)}`}</Small>
       ))}
-      <Small>Chain after</Small>
-      <ol aria-label="Chain after" className="flex flex-col gap-0.5">
-        {after.map(({ e, i, changed }, n) => (
-          <li key={`${i}:${e.cli}:${e.model}`} className="flex items-center gap-2">
-            <span aria-hidden="true" className="w-6 shrink-0 text-right tabular-nums text-fg3">{`${n + 1}.`}</span>
-            <span>{entryWords(e)}</span>
-            {changed ? <span role="img" aria-label="changed" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
-          </li>
-        ))}
-      </ol>
+      {chainChanges ? (
+        <>
+          <Small>Chain after</Small>
+          <ol aria-label="Chain after" className="flex flex-col gap-0.5">
+            {after.map(({ e, i, changed }, n) => (
+              <li key={`${i}:${e.cli}:${e.model}`} className="flex items-center gap-2">
+                <span aria-hidden="true" className="w-6 shrink-0 text-right tabular-nums text-fg3">{`${n + 1}.`}</span>
+                <span>{entryWords(e)}</span>
+                {changed ? <span role="img" aria-label="changed" className="size-1.5 shrink-0 rounded-full bg-accent" /> : null}
+              </li>
+            ))}
+          </ol>
+        </>
+      ) : null}
       {p.caps?.map((c) => (
-        <Small key={c.key}>{`Cap: ${c.key} = ${c.cap}`}</Small>
+        <Small key={c.key}>{c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`}</Small>
       ))}
       {p.allow?.map((a) => (
         <Small key={`${a.kind}:${a.model}`}>{`Adds ${a.model} to ${a.kind}.models`}</Small>

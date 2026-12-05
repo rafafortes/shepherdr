@@ -36,8 +36,14 @@ export interface PolicyModel {
   allowed: boolean
   /** its own cap entry; null: none */
   cap: number | null
+  /** the provider-level cap entry of its provider (every model of it); null: none */
+  providerCap: number | null
   /** a cap of 0 the operator wrote keeps it out */
   blocked: boolean
+  /** the looks at it over the last seven days (how many times it was checked), and the share of them it was at its cap; null
+   *  with no look. A raise needs the model at its cap often enough, not once */
+  samples: number
+  fullShare: number | null
   evidence?: ModelEvidence
   /** the same model under every key (canonical) */
   evidenceModel?: ModelEvidence
@@ -45,7 +51,8 @@ export interface PolicyModel {
 
 /** the rules the planner reads: the tiers in the order a chain should have them, the patterns of the free models it may offer,
  *  the cap a model never run here starts with, the fewest tasks a rate needs, the lowest share it must be taken off at to be
- *  demoted, and the most offers in one plan */
+ *  demoted, the most offers in one plan, and the caps: how often a model must sit at its cap to be raised, how little it may
+ *  fail to be raised, how much it may fail to be lowered, and the most a raise reaches */
 export interface PolicyRules {
   order: Tier[]
   admit: string[]
@@ -53,6 +60,15 @@ export interface PolicyRules {
   minRan: number
   leftLow: number
   maxAdmit: number
+  /** a raise: the share of the looks at the model that found it at its cap, the fewest looks, and the most its tasks may be taken
+   *  off at (at 95 % confidence) */
+  raiseFull: number
+  raiseSamples: number
+  raiseLeftHigh: number
+  /** a lower: the least its tasks may be taken off at (at 95 % confidence) */
+  lowerLeftLow: number
+  /** the most a raise takes a model's cap to */
+  maxCap: number
 }
 
 export const POLICY_RULES: PolicyRules = {
@@ -62,6 +78,11 @@ export const POLICY_RULES: PolicyRules = {
   minRan: 8,
   leftLow: 0.15,
   maxAdmit: 10,
+  raiseFull: 0.3,
+  raiseSamples: 30,
+  raiseLeftHigh: 0.2,
+  lowerLeftLow: 0.1,
+  maxCap: 8,
 }
 
 export interface PolicyPlan {
@@ -144,8 +165,8 @@ const keysOf = (models: PolicyModel[]): string =>
     .join(', ')
 
 /**
- * The proposals for a chain and what is known of its models, in the order of their kinds: retire, reserve, demote, admit,
- * reorder. The chain's length never changes: a removed position is refilled by the entries after it, and an empty one ends
+ * The proposals for a chain and what is known of its models, in the order of their kinds: retire, reserve, demote, lower, raise,
+ * admit, reorder. The chain's length never changes: a removed position is refilled by the entries after it, and an empty one ends
  * the chain. A plan with no model, no chain or no on position is empty.
  */
 export function planModels(input: { now: number; chain: ChainSlot[]; models: PolicyModel[]; rules: PolicyRules }): PolicyPlan {
@@ -165,11 +186,13 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
   const notes: string[] = []
   const retired = new Set<string>()
   const reserved = new Set<string>()
+  const demoted = new Set<string>()
 
-  // a model that left its CLI's list is taken out, unless it is the only one the chain runs
+  // a model that left its CLI's list is taken out, unless it is the only one the chain runs. A model in two slots is proposed once,
+  // for its first slot: each kind below skips a model an earlier slot already gave it
   for (const i of onSlots) {
     const m = modelAt(i)
-    if (!m || m.listed || single) continue
+    if (!m || m.listed || single || retired.has(m.key)) continue
     retired.add(m.key)
     const why = m.gone === undefined ? "It is not in its CLI's list." : `It left its CLI's list ${agoWords(now, m.gone)}.`
     proposals.push({ id: `retire:${m.key}`, kind: 'retire', key: m.key, title: `Take ${m.label} out of the tasks' chain`, why: [why], chain: compacted(chain, i) })
@@ -178,7 +201,7 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
   // a top-tier model is kept for review and coordination, not spent on work a cheaper model does
   for (const i of onSlots) {
     const m = modelAt(i)
-    if (m?.tier !== 'top' || single || retired.has(m.key)) continue
+    if (m?.tier !== 'top' || single || retired.has(m.key) || reserved.has(m.key)) continue
     reserved.add(m.key)
     proposals.push({
       id: `reserve:${m.key}`,
@@ -194,10 +217,11 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
   for (const i of onSlots) {
     const m = modelAt(i)
     const e = m?.evidence
-    if (!m || !e || i === lastOn || retired.has(m.key) || reserved.has(m.key) || e.ran < rules.minRan) continue
+    if (!m || !e || i === lastOn || retired.has(m.key) || reserved.has(m.key) || demoted.has(m.key) || e.ran < rules.minRan) continue
     const w = wilson(e.left, e.ran)
     if (!w || w.low < rules.leftLow) continue
     const others = onSlots.filter((j) => j !== i)
+    demoted.add(m.key)
     proposals.push({
       id: `demote:${m.key}`,
       kind: 'demote',
@@ -205,6 +229,61 @@ export function planModels(input: { now: number; chain: ChainSlot[]; models: Pol
       title: `Move ${m.label} to the end of the tasks' chain`,
       why: [`It was taken off ${e.left} of ${e.ran} tasks for a fault of its own (${pct(e.left / e.ran)} %; at least ${pct(w.low)} % at 95 % confidence).`],
       chain: placed(chain, onSlots, [...others, i]),
+    })
+  }
+
+  // a model taken off for a fault of its own often enough runs fewer at once, so fewer tasks are cut off while it fails. A model in
+  // two slots is one model: its cap is proposed once, and every rule about a model reads the model, not the slot
+  const lowered = new Set<string>()
+  const raised = new Set<string>()
+  for (const i of onSlots) {
+    const m = modelAt(i)
+    const e = m?.evidence
+    if (!m || !e || m.cap === null || m.cap < 2 || lowered.has(m.key) || retired.has(m.key) || reserved.has(m.key) || e.ran < rules.minRan) continue
+    const w = wilson(e.left, e.ran)
+    if (!w || w.low < rules.lowerLeftLow) continue
+    lowered.add(m.key)
+    const to = Math.max(1, Math.floor(m.cap / 2))
+    proposals.push({
+      id: `lower:${m.key}`,
+      kind: 'lower',
+      key: m.key,
+      title: `Lower ${m.label}'s cap from ${m.cap} to ${to}`,
+      why: [
+        `It was taken off ${e.left} of ${e.ran} tasks for a fault of its own (${pct(e.left / e.ran)} %; at least ${pct(w.low)} % at 95 % confidence).`,
+        'Fewer at once means fewer tasks cut off while it fails.',
+      ],
+      chain: chain.map((s) => s.entry),
+      caps: [{ key: m.key, cap: to, from: m.cap }],
+    })
+  }
+
+  // a model that sits at its cap often and fails for its own fault rarely gets room: its cap doubles, up to the rules' most and its
+  // provider's total, which a model's own cap may never pass. A local model's cap is its machine's limit, so it is never raised
+  for (const i of onSlots) {
+    const m = modelAt(i)
+    const e = m?.evidence
+    if (!m || !e || m.cap === null || m.cap < 1 || m.blocked || m.tier === 'local' || raised.has(m.key) || lowered.has(m.key) || demoted.has(m.key)) continue
+    if (retired.has(m.key) || reserved.has(m.key) || m.samples < rules.raiseSamples || m.fullShare === null || m.fullShare < rules.raiseFull || e.ran < rules.minRan) continue
+    const w = wilson(e.left, e.ran)
+    if (!w || w.high > rules.raiseLeftHigh) continue
+    const to = Math.min(m.cap * 2, rules.maxCap, m.providerCap ?? Infinity)
+    if (to <= m.cap) continue
+    raised.add(m.key)
+    const why = [
+      `It was at its cap in ${pct(m.fullShare)} % of the last 7 days' checks.`,
+      `It ran ${e.ran} tasks and was taken off ${e.left} for a fault of its own (at most ${pct(w.high)} % at 95 % confidence).`,
+    ]
+    // the provider's total is the reason only when it is below both the doubling and the rules' most
+    if (m.providerCap !== null && m.providerCap < Math.min(m.cap * 2, rules.maxCap)) why.push(`Its provider allows ${m.providerCap} at once.`)
+    proposals.push({
+      id: `raise:${m.key}`,
+      kind: 'raise',
+      key: m.key,
+      title: `Raise ${m.label}'s cap from ${m.cap} to ${to}`,
+      why,
+      chain: chain.map((s) => s.entry),
+      caps: [{ key: m.key, cap: to, from: m.cap }],
     })
   }
 

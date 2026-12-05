@@ -22,12 +22,27 @@ const FREE2 = 'opencode.opencode/two-free'
 const GEM = 'opencode.opencode/gem-free'
 const FLINT = 'pi.commandcode/flint'
 
-/** a model as the planner reads it: listed, allowed, with no cap, not blocked, unless over says otherwise */
+/** a model as the planner reads it: listed, allowed, with no cap of its own, no provider cap, no looks, not blocked, unless over says
+ *  otherwise */
 function model(key: string, over: Partial<PolicyModel> = {}): PolicyModel {
   const cut = key.search(/[./]/)
   const kind = key.slice(0, cut)
   const name = key.slice(cut + 1)
-  return { key, cli: kind, model: name, kind, label: name.split('/').pop() ?? name, listed: true, allowed: true, cap: null, blocked: false, ...over }
+  return {
+    key,
+    cli: kind,
+    model: name,
+    kind,
+    label: name.split('/').pop() ?? name,
+    listed: true,
+    allowed: true,
+    cap: null,
+    providerCap: null,
+    blocked: false,
+    samples: 0,
+    fullShare: null,
+    ...over,
+  }
 }
 
 /** a model's evidence: nothing run, unless over says otherwise */
@@ -341,6 +356,186 @@ describe('reorder: the tiers in the order of the rules', () => {
     expect(reorder?.why).toHaveLength(6)
     expect(reorder?.why[1]).toBe('f1-free (free) moves ahead of m6 (mid).')
     expect(reorder?.chain).toEqual([...frees, ...mids].map((k) => entryOf(k)))
+  })
+})
+
+describe('lower: a model taken off for a fault of its own often runs fewer at once', () => {
+  // taken off 5 of 20 tasks: at least 11 % at 95 % confidence, so the cap is lowered when it was 2 or more
+  const FAILING = { cap: 4, evidence: ev({ ran: 20, left: 5 }) }
+  const lowerOf = (over: Partial<PolicyModel> = {}, rules?: PolicyRules) =>
+    plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', ...FAILING, ...over }), model(MID2, { tier: 'mid' })], rules).proposals
+
+  test('its cap is halved, the why says how often it failed, and the cap it replaces is named', () => {
+    expect(lowerOf()).toEqual([
+      {
+        id: `lower:${MID}`,
+        kind: 'lower',
+        key: MID,
+        title: "Lower deepseek's cap from 4 to 2",
+        why: ['It was taken off 5 of 20 tasks for a fault of its own (25 %; at least 11 % at 95 % confidence).', 'Fewer at once means fewer tasks cut off while it fails.'],
+        chain: [entryOf(MID), entryOf(MID2)],
+        caps: [{ key: MID, cap: 2, from: 4 }],
+      },
+    ])
+  })
+
+  test('the cap halves down, 2 and 3 go to 1, 5 to 2 and 8 to 4, never below one, and a cap of 1 is not lowered', () => {
+    const to = (cap: number) => lowerOf({ cap }).find((p) => p.kind === 'lower')?.caps?.[0]?.cap
+    expect([2, 3, 5, 8].map(to)).toEqual([1, 1, 2, 4])
+    expect(to(1)).toBeUndefined()
+  })
+
+  test('not on too few tasks, nor when the lower bound of its share is under the rule', () => {
+    expect(lowerOf({ evidence: ev({ ran: 7, left: 5 }) })).toEqual([])
+    expect(lowerOf({ evidence: ev({ ran: 20, left: 2 }) })).toEqual([])
+    expect(lowerOf({}, { ...POLICY_RULES, minRan: 25 })).toEqual([])
+  })
+
+  test('a model that is retired or reserved is not lowered, it is only that proposal', () => {
+    const retired = plan([slot(LOCAL), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW, ...FAILING }), model(MID, { tier: 'mid' })])
+    expect(retired.proposals.map((x) => x.kind)).toEqual(['retire'])
+    const reserved = plan([slot(TOP), slot(MID)], [model(TOP, { tier: 'top', ...FAILING }), model(MID, { tier: 'mid' })])
+    expect(reserved.proposals.map((x) => x.kind)).toEqual(['reserve'])
+  })
+})
+
+describe('raise: a model at its cap often, and taken off rarely, gets room', () => {
+  // at its cap in half of its 40 looks, and taken off once in 30 tasks (at most 17 % at 95 % confidence), with a cap of 2
+  const AT_CAP = { cap: 2, samples: 40, fullShare: 0.5, evidence: ev({ ran: 30, left: 1 }) }
+  const raiseOf = (over: Partial<PolicyModel> = {}, rules?: PolicyRules) =>
+    plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', ...AT_CAP, ...over }), model(MID2, { tier: 'mid' })], rules).proposals
+
+  test('its cap doubles, the why gives the looks and the failures in that order, and the chain stays as it is', () => {
+    expect(raiseOf()).toEqual([
+      {
+        id: `raise:${MID}`,
+        kind: 'raise',
+        key: MID,
+        title: "Raise deepseek's cap from 2 to 4",
+        why: ["It was at its cap in 50 % of the last 7 days' checks.", 'It ran 30 tasks and was taken off 1 for a fault of its own (at most 17 % at 95 % confidence).'],
+        chain: [entryOf(MID), entryOf(MID2)],
+        caps: [{ key: MID, cap: 4, from: 2 }],
+      },
+    ])
+  })
+
+  test("the provider's cap is the ceiling, and then its sentence is the last of the why", () => {
+    const p = raiseOf({ providerCap: 3 })[0]
+    expect(p?.title).toBe("Raise deepseek's cap from 2 to 3")
+    expect(p?.caps).toEqual([{ key: MID, cap: 3, from: 2 }])
+    expect(p?.why.at(-1)).toBe('Its provider allows 3 at once.')
+    expect(p?.why).toHaveLength(3)
+  })
+
+  test("a provider's cap above the doubling does not decide the number, so its sentence is not written", () => {
+    const p = raiseOf({ providerCap: 8 })[0]
+    expect(p?.caps).toEqual([{ key: MID, cap: 4, from: 2 }])
+    expect(p?.why).toHaveLength(2)
+  })
+
+  test("a provider's cap at or under the model's own is no room at all", () => {
+    expect(raiseOf({ providerCap: 2 })).toEqual([])
+    expect(raiseOf({ providerCap: 1 })).toEqual([])
+  })
+
+  test('the most a raise reaches is the rules maxCap, and a model at that most gets no proposal', () => {
+    expect(raiseOf({ cap: 6 })[0]?.caps).toEqual([{ key: MID, cap: 8, from: 6 }])
+    expect(raiseOf({ cap: 3 }, { ...POLICY_RULES, maxCap: 4 })[0]?.caps).toEqual([{ key: MID, cap: 4, from: 3 }])
+    expect(raiseOf({ cap: 8 })).toEqual([])
+    expect(raiseOf({}, { ...POLICY_RULES, maxCap: 2 })).toEqual([])
+  })
+
+  test('a local model is never raised: its cap is its machine limit', () => {
+    expect(raiseOf({ tier: 'local' })).toEqual([])
+  })
+
+  test('not on too few looks, nor at a share of the looks the rule does not reach', () => {
+    expect(raiseOf({ samples: 29 })).toEqual([])
+    expect(raiseOf({ samples: 29 }, { ...POLICY_RULES, raiseSamples: 20 })).toHaveLength(1)
+    expect(raiseOf({ fullShare: 0.29 })).toEqual([])
+    expect(raiseOf({ fullShare: null, samples: 0 })).toEqual([])
+  })
+
+  test('not when the upper bound of its failures is over the rule, nor on too few tasks', () => {
+    expect(raiseOf({ evidence: ev({ ran: 20, left: 1 }) })).toEqual([])
+    expect(raiseOf({ evidence: ev({ ran: 7, left: 0 }) })).toEqual([])
+  })
+
+  test('not when it is blocked, nor when it is retired or reserved', () => {
+    expect(raiseOf({ blocked: true })).toEqual([])
+    const retired = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', listed: false, gone: NOW, ...AT_CAP }), model(MID2, { tier: 'mid' })])
+    expect(retired.proposals.map((x) => x.kind)).toEqual(['retire'])
+    const reserved = plan([slot(TOP), slot(MID)], [model(TOP, { tier: 'top', ...AT_CAP }), model(MID, { tier: 'mid' })])
+    expect(reserved.proposals.map((x) => x.kind)).toEqual(['reserve'])
+  })
+
+  test('not when a lower or a demote of the same model exists: a share that is both is demoted and lowered, and not raised', () => {
+    // 175 of 1000 tasks: at least 15 % (the demote bound) and at most 20 % (the raise bound) at 95 % confidence
+    const both = plan([slot(MID), slot(MID2)], [model(MID, { tier: 'mid', ...AT_CAP, evidence: ev({ ran: 1000, left: 175 }) }), model(MID2, { tier: 'mid' })])
+    expect(both.proposals.map((x) => x.id)).toEqual([`demote:${MID}`, `lower:${MID}`])
+  })
+
+  test('a model in two slots is proposed once', () => {
+    const twice = plan([slot(MID), slot(MID2), slot(MID)], [model(MID, { tier: 'mid', ...AT_CAP }), model(MID2, { tier: 'mid' })])
+    expect(twice.proposals.map((x) => x.id)).toEqual([`raise:${MID}`])
+    const lowerTwice = plan([slot(MID), slot(MID2), slot(MID)], [model(MID, { tier: 'mid', cap: 4, evidence: ev({ ran: 20, left: 5 }) }), model(MID2, { tier: 'mid' })])
+    expect(lowerTwice.proposals.map((x) => x.id)).toEqual([`lower:${MID}`])
+  })
+
+  // each CLI kind's key shape is raised under its own key, the cap written at that key
+  const shapes = ['claude-ceo/claude-haiku-5-5', 'codex/gpt-6-sol', 'pi.commandcode/deepseek/deepseek-v4.1-flash', 'opencode.opencode-go/iceman-contributor-free', 'agy/gemini-4-neon']
+  for (const key of shapes)
+    test(`${key}: its cap is raised under that key`, () => {
+      const p = plan([slot(key), slot(MID)], [model(key, { tier: 'mid', ...AT_CAP }), model(MID, { tier: 'mid' })]).proposals
+      expect(p.map((x) => x.id)).toEqual([`raise:${key}`])
+      expect(p[0]?.caps).toEqual([{ key, cap: 4, from: 2 }])
+    })
+})
+
+describe('a model in two slots is proposed once by each kind, and the first slot is the one it changes', () => {
+  test('retire: one proposal, and its chain takes the first slot out only', () => {
+    const p = plan([slot(LOCAL), slot(LOCAL), slot(MID)], [model(LOCAL, { tier: 'local', listed: false, gone: NOW - DAY }), model(MID, { tier: 'mid' })])
+    expect(p.proposals.map((x) => x.id)).toEqual([`retire:${LOCAL}`])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(LOCAL), entryOf(MID), entryOf(null)])
+  })
+
+  test('reserve: one proposal, and its chain takes the first slot out only', () => {
+    const p = plan([slot(TOP), slot(TOP), slot(MID)], [model(TOP, { tier: 'top' }), model(MID, { tier: 'mid' })])
+    expect(p.proposals.map((x) => x.id)).toEqual([`reserve:${TOP}`])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(TOP), entryOf(MID), entryOf(null)])
+  })
+
+  test('demote: one proposal, and its chain moves the first slot to the end only', () => {
+    const p = plan([slot(MID), slot(MID), slot(MID2)], [model(MID, { tier: 'mid', evidence: ev({ ran: 10, left: 4 }) }), model(MID2, { tier: 'mid' })])
+    expect(p.proposals.map((x) => x.id)).toEqual([`demote:${MID}`])
+    expect(p.proposals[0]?.chain).toEqual([entryOf(MID), entryOf(MID2), entryOf(MID)])
+  })
+})
+
+describe('every kind in one plan, in the order of the kinds', () => {
+  // a local model that left its list (retire), a top one (reserve), a mid one taken off often and at its cap (demote, lower), another
+  // mid one at its cap and rarely taken off (raise), a free model after them (reorder), and a free model the chain does not run (admit)
+  const BIG = 'opencode.opencode-go/big'
+  const chain = [slot(LOCAL), slot(TOP), slot(BIG), slot(MID), slot(FREE), slot(null)]
+  const models = [
+    model(LOCAL, { tier: 'local', listed: false, gone: NOW - DAY }),
+    model(TOP, { tier: 'top' }),
+    model(BIG, { tier: 'mid', cap: 2, evidence: ev({ ran: 1000, left: 175 }) }),
+    model(MID, { tier: 'mid', cap: 2, samples: 40, fullShare: 0.5, evidence: ev({ ran: 30, left: 1 }) }),
+    model(FREE, { tier: 'free', free: 'cost' }),
+    model(GEM, { tier: 'free', free: 'name' }),
+  ]
+
+  test('retire, reserve, demote, lower, raise, admit and reorder, each once', () => {
+    expect(plan(chain, models).proposals.map((x) => x.kind)).toEqual(['retire', 'reserve', 'demote', 'lower', 'raise', 'admit', 'reorder'])
+  })
+
+  test('a raise or a lower leaves the chain as given, and writes one cap', () => {
+    const given = chain.map((s) => s.entry)
+    const p = plan(chain, models).proposals
+    expect(p.find((x) => x.kind === 'raise')?.chain).toEqual(given)
+    expect(p.find((x) => x.kind === 'lower')?.chain).toEqual(given)
+    expect(p.find((x) => x.kind === 'raise')?.caps).toEqual([{ key: MID, cap: 4, from: 2 }])
   })
 })
 

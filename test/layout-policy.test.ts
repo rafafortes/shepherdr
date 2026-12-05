@@ -1,11 +1,12 @@
 // Settings → Models → Policy on a desktop and on a phone, on the screen: the mode, the demo's proposal of a free model with its why
 // and the chain it leaves (the changed position marked), Apply and Undo, Off and Suggest, and on a phone the same card with its
 // buttons at least 44 px tall. A dismissal is kept for 30 days and the demo has no way to take it back, so the Dismiss test comes
-// after every test that needs the proposal to be there. The last test puts a top-tier model in the demo's chain, to see a Reserve
+// after every test that needs the proposal to be there. A raise and a lower card (the view patched with one of each) show their cap
+// from its number and no chain after. The last test puts a top-tier model in the demo's chain, to see a Reserve
 // card name the model it takes out; it runs after the others and puts the chain back.
 import { describe, expect, test } from 'bun:test'
 import type { Browser, Locator, Page, Route } from 'playwright-core'
-import type { ModelPolicyView } from '../shared/model-policy.ts'
+import type { ModelPolicyView, Proposal } from '../shared/model-policy.ts'
 import { layout, settled, until } from './layout.ts'
 
 const { browser, world, url } = await layout()
@@ -243,6 +244,60 @@ describe.skipIf(!browser)('Settings → Models → Policy: what the server refus
       const card = admitCard(policy)
       await card.waitFor()
       expect(await card.getByText('Adds opencode/demo-nova-free to opencode.models', { exact: true }).count()).toBe(1)
+    } finally {
+      await page.close()
+    }
+  })
+
+  test('a raise and a lower say the cap they write from its number, and draw no chain after when the chain holds still', async () => {
+    const page = await newPage({ viewport: { width: 1440, height: 900 } })
+    try {
+      // the real view, with one raise and one lower added to its proposals: each keeps the chain now and writes one cap
+      await answerWhen(
+        page,
+        (a) => a.type === 'model-policy',
+        async (route) => {
+          const real = await route.fetch()
+          const view = (await real.json()) as ModelPolicyView
+          const raise: Proposal = {
+            id: 'raise:opencode.opencode/demo-nova-free',
+            kind: 'raise',
+            key: 'opencode.opencode/demo-nova-free',
+            title: "Raise Nova Free's cap from 2 to 4",
+            why: ["It was at its cap in 50 % of the last 7 days' checks.", 'It ran 30 tasks and was taken off 1 for a fault of its own (at most 17 % at 95 % confidence).'],
+            chain: view.chain,
+            caps: [{ key: 'opencode.opencode/demo-nova-free', cap: 4, from: 2 }],
+          }
+          const lower: Proposal = {
+            id: 'lower:claude/claude-opus-5-5',
+            kind: 'lower',
+            key: 'claude/claude-opus-5-5',
+            title: "Lower Opus 5.5's cap from 2 to 1",
+            why: ['It was taken off 5 of 20 tasks for a fault of its own (25 %; at least 11 % at 95 % confidence).', 'Fewer at once means fewer tasks cut off while it fails.'],
+            chain: view.chain,
+            caps: [{ key: 'claude/claude-opus-5-5', cap: 1, from: 2 }],
+          }
+          await route.fulfill({ status: real.status(), json: { ...view, proposals: [...view.proposals, raise, lower] } })
+        },
+      )
+      const policy = await openPolicy(page)
+      const raised = proposals(policy).locator('li').filter({ hasText: "Raise Nova Free's cap from 2 to 4" })
+      const lowered = proposals(policy).locator('li').filter({ hasText: "Lower Opus 5.5's cap from 2 to 1" })
+      await raised.waitFor()
+      await lowered.waitFor()
+      for (const [card, chip, cap] of [
+        [raised, 'Raise', 'Cap: opencode.opencode/demo-nova-free from 2 to 4'],
+        [lowered, 'Lower', 'Cap: claude/claude-opus-5-5 from 2 to 1'],
+      ] as const) {
+        expect(await card.getByText(chip, { exact: true }).count()).toBe(1)
+        expect(await card.getByText(cap, { exact: true }).count()).toBe(1)
+        expect(await card.getByText('Chain after', { exact: true }).count()).toBe(0)
+        expect(await card.getByRole('list', { name: 'Chain after', exact: true }).count()).toBe(0)
+        expect(await card.getByRole('button', { name: 'Apply', exact: true }).count()).toBe(1)
+        expect(await card.getByRole('button', { name: 'Dismiss', exact: true }).count()).toBe(1)
+      }
+      // the demo's own admit card is as it was: its chain after is drawn
+      expect(await admitCard(policy).getByRole('list', { name: 'Chain after', exact: true }).count()).toBe(1)
     } finally {
       await page.close()
     }

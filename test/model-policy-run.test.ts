@@ -613,4 +613,164 @@ describe('planWords: shepherdr models plan in words', () => {
     expect(words).toContain(`${ADMIT}\nTry opencode/minimax-free, a free model`)
     expect(words).toContain(TO_APPLY)
   })
+
+  test('a raise or a lower changes a cap only: no chain line, and its cap says the number it had', () => {
+    const raise: Proposal = { id: 'raise:x', kind: 'raise', key: 'x', title: "Raise x's cap from 2 to 4", why: ['A reason.'], chain: [CLAUDE, OFF_POS], caps: [{ key: 'x', cap: 4, from: 2 }] }
+    const lower: Proposal = { id: 'lower:x', kind: 'lower', key: 'x', title: "Lower x's cap from 4 to 2", why: ['Another.'], chain: [CLAUDE, OFF_POS], caps: [{ key: 'x', cap: 2, from: 4 }] }
+    expect(planWords(view({ proposals: [raise, lower] }), 'UTC')).toBe(
+      [
+        HEAD,
+        ['raise:x', "Raise x's cap from 2 to 4", 'A reason.', 'Cap: x from 2 to 4'].join('\n'),
+        ['lower:x', "Lower x's cap from 4 to 2", 'Another.', 'Cap: x from 4 to 2'].join('\n'),
+        TO_APPLY,
+      ].join('\n\n'),
+    )
+  })
+})
+
+/** the day number of the test's clock: the key its looks are kept under */
+const TODAY = String(Math.floor(NOW / DAY))
+/** the cap of the minimax model, its provider's total left out: a model with a cap of its own is looked at */
+const OWN = `${MINIMAX}=2, pi.spark=3, pi.spark/qwen-a=0`
+
+/** finished tasks of one model: `ran` of them, the first `left` of which it was taken off for a fault of its own (a takeover blames the
+ *  model it was taken off, which ran in the task) */
+function tasksOf(key: string, ran: number, left: number): EvalTaskRecord[] {
+  return Array.from({ length: ran }, (_, i) =>
+    task({ id: `${key}-${i}`, primaryKey: key, ...(i < left ? { switched: true, tookOverFrom: key, tookOverWhy: 'the model failed on the second turn' } : {}) }),
+  )
+}
+
+describe('sample: how often a model with a cap of its own sits at it', () => {
+  test('off, or no model with a cap of its own of more than 0, looks at nothing and writes nothing', () => {
+    const off = new PolicyStore(true)
+    policyOf(suggesting({ 'models.policy': 'off', 'models.maxAtOnce': OWN }), withFree(), [], () => undefined, off).sample(NOW, [MINIMAX])
+    expect(off.f.load).toEqual({})
+    const providers = new PolicyStore(true)
+    policyOf(suggesting({ 'models.maxAtOnce': 'pi.spark=3, pi.spark/qwen-a=0' }), withFree(), [], () => undefined, providers).sample(NOW, [])
+    expect(providers.f.load).toEqual({})
+  })
+
+  test('a look is counted per model and per day: seen each time, and at the cap when its runs reach the cap, whatever the case of the key', () => {
+    const store = new PolicyStore(true)
+    const policy = policyOf(suggesting({ 'models.maxAtOnce': OWN }), withFree(), [], () => undefined, store)
+    policy.sample(NOW, [MINIMAX])
+    policy.sample(NOW + 1000, [MINIMAX.toUpperCase(), MINIMAX, 'pi.spark/qwen-a'])
+    expect(store.f.load).toEqual({ [MINIMAX]: { [TODAY]: { seen: 2, full: 1 } } })
+  })
+
+  test('a day older than 14 is dropped when the file is written, and a model with no day left goes with it', () => {
+    const day = Math.floor(NOW / DAY)
+    const store = new PolicyStore(true)
+    store.f.load = {
+      [MINIMAX]: { [String(day - 15)]: { seen: 9, full: 9 }, [String(day - 14)]: { seen: 3, full: 0 } },
+      'pi.spark/gone': { [String(day - 20)]: { seen: 1, full: 0 } },
+    }
+    policyOf(suggesting({ 'models.maxAtOnce': OWN }), withFree(), [], () => undefined, store).sample(NOW, [])
+    expect(store.f.load).toEqual({ [MINIMAX]: { [String(day - 14)]: { seen: 3, full: 0 }, [TODAY]: { seen: 1, full: 0 } } })
+  })
+
+  test('the looks are kept in model-policy.json, and a folder of its own reads them back', () => {
+    const dir = tmp('model-policy-looks')
+    const prev = process.env.SHEPHERDR_HOME
+    process.env.SHEPHERDR_HOME = dir
+    try {
+      policyOf(suggesting({ 'models.maxAtOnce': OWN }), withFree(), [], () => undefined, new PolicyStore()).sample(NOW, [MINIMAX, MINIMAX])
+      expect(new PolicyStore().f.load).toEqual({ [MINIMAX]: { [TODAY]: { seen: 1, full: 1 } } })
+    } finally {
+      if (prev === undefined) delete process.env.SHEPHERDR_HOME
+      else process.env.SHEPHERDR_HOME = prev
+    }
+  })
+})
+
+describe('a raise and a lower through the view: the looks and the evidence the planner reads', () => {
+  // the chain runs the free OpenCode model, whose cap of its own is `caps`
+  const running = (caps: string, store: PolicyStore, tasks: EvalTaskRecord[], written: (keys: string[]) => void = () => undefined) =>
+    policyOf(suggesting({ 'task.agent': 'OpenCode', 'task.model': 'opencode/minimax-free', 'models.maxAtOnce': caps }), withFree(), tasks, written, store)
+  /** the looks of the minimax model: 40 looks, at its cap in 20 of them */
+  const looked = (): PolicyStore => {
+    const store = new PolicyStore(true)
+    store.f.load = { [MINIMAX]: { [TODAY]: { seen: 40, full: 20 } } }
+    return store
+  }
+  const RAISE = `raise:${MINIMAX}`
+  const LOWER = `lower:${MINIMAX}`
+
+  test('a raise appears once the looks and the evidence are both there, and not without either', () => {
+    const tasks = tasksOf(MINIMAX, 31, 1)
+    expect(
+      running(`${MINIMAX}=1`, looked(), tasks)
+        .view(NOW)
+        .proposals.map((p) => p.id),
+    ).toEqual([RAISE])
+    expect(running(`${MINIMAX}=1`, new PolicyStore(true), tasks).view(NOW).proposals).toEqual([])
+    expect(running(`${MINIMAX}=1`, looked(), []).view(NOW).proposals).toEqual([])
+  })
+
+  test("the provider's total reaches the planner: a raise under it is capped by it, and says so", () => {
+    const p = running(`${MINIMAX}=2, opencode.opencode=3`, looked(), tasksOf(MINIMAX, 31, 1)).view(NOW).proposals[0]
+    expect(p).toMatchObject({ id: RAISE, title: "Raise opencode/minimax-free's cap from 2 to 3", caps: [{ key: MINIMAX, cap: 3, from: 2 }] })
+    expect(p?.why.at(-1)).toBe('Its provider allows 3 at once.')
+  })
+
+  test('the looks of the last seven days only are read: an older look does not count toward a raise', () => {
+    const tasks = tasksOf(MINIMAX, 31, 1)
+    const old = new PolicyStore(true)
+    old.f.load = { [MINIMAX]: { [String(Math.floor(NOW / DAY) - 8)]: { seen: 40, full: 20 } } }
+    expect(running(`${MINIMAX}=1`, old, tasks).view(NOW).proposals).toEqual([])
+    const mixed = new PolicyStore(true)
+    mixed.f.load = { [MINIMAX]: { [TODAY]: { seen: 40, full: 20 }, [String(Math.floor(NOW / DAY) - 8)]: { seen: 400, full: 0 } } }
+    expect(running(`${MINIMAX}=1`, mixed, tasks).view(NOW).proposals[0]).toMatchObject({ id: RAISE, why: expect.arrayContaining(["It was at its cap in 50 % of the last 7 days' checks."]) })
+  })
+
+  test("a raise under its provider's total writes a number no higher than it, so the settings lower nothing", () => {
+    const { live } = admitting()
+    expect(live.set('task.agent', 'OpenCode', 'all').ok).toBe(true)
+    expect(live.set('task.model', 'opencode/minimax-free', 'all').ok).toBe(true)
+    expect(live.set('models.maxAtOnce', `${MINIMAX}=2, opencode.opencode=3`, 'all').ok).toBe(true)
+    const policy = policyOf(live, withFree(), tasksOf(MINIMAX, 31, 1), () => undefined, looked())
+    expect(policy.apply(RAISE, NOW)).toMatchObject({ ok: true, applied: { writes: [{ key: 'models.maxAtOnce', to: `opencode.opencode=3, ${MINIMAX}=3` }] } })
+    expect(live.maxAtOnce()).toEqual([
+      { pattern: 'opencode.opencode', max: 3 },
+      { pattern: MINIMAX, max: 3 },
+    ])
+  })
+
+  test('a lower appears from the evidence alone, and the view names the cap it lowers', () => {
+    const p = running(`${MINIMAX}=4`, new PolicyStore(true), tasksOf(MINIMAX, 20, 5)).view(NOW).proposals
+    expect(p.map((x) => x.id)).toEqual([LOWER])
+    expect(p[0]?.caps).toEqual([{ key: MINIMAX, cap: 2, from: 4 }])
+  })
+
+  test('apply of a raise writes only models.maxAtOnce, with the new number, and undo puts the text back exactly', () => {
+    const { live } = admitting()
+    expect(live.set('task.agent', 'OpenCode', 'all').ok).toBe(true)
+    expect(live.set('task.model', 'opencode/minimax-free', 'all').ok).toBe(true)
+    expect(live.set('models.maxAtOnce', `${MINIMAX}=1`, 'all').ok).toBe(true)
+    const written: string[][] = []
+    const policy = policyOf(live, withFree(), tasksOf(MINIMAX, 31, 1), (k) => written.push(k), looked())
+    const before = live.get('models.maxAtOnce')
+    expect(policy.apply(RAISE, NOW)).toMatchObject({ ok: true, applied: { writes: [{ key: 'models.maxAtOnce', from: before, to: `${MINIMAX}=2` }] } })
+    expect(live.maxAtOnce()).toEqual([{ pattern: MINIMAX, max: 2 }])
+    expect(written).toEqual([['models.maxAtOnce']])
+    expect(policy.undo(RAISE, NOW + 1000)).toEqual({ ok: true })
+    expect(live.get('models.maxAtOnce')).toBe(before)
+  })
+
+  test('apply of a lower writes only models.maxAtOnce, and undo puts the text back exactly', () => {
+    const { live } = admitting()
+    expect(live.set('task.agent', 'OpenCode', 'all').ok).toBe(true)
+    expect(live.set('task.model', 'opencode/minimax-free', 'all').ok).toBe(true)
+    expect(live.set('models.maxAtOnce', `${MINIMAX}=4`, 'all').ok).toBe(true)
+    const written: string[][] = []
+    const policy = policyOf(live, withFree(), tasksOf(MINIMAX, 20, 5), (k) => written.push(k))
+    const before = live.get('models.maxAtOnce')
+    expect(policy.apply(LOWER, NOW).ok).toBe(true)
+    expect(policy.view(NOW).applied[0]?.writes.map((w) => w.key)).toEqual(['models.maxAtOnce'])
+    expect(live.maxAtOnce()).toEqual([{ pattern: MINIMAX, max: 2 }])
+    expect(written).toEqual([['models.maxAtOnce']])
+    expect(policy.undo(LOWER, NOW + 1000)).toEqual({ ok: true })
+    expect(live.get('models.maxAtOnce')).toBe(before)
+  })
 })

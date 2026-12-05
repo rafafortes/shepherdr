@@ -913,6 +913,10 @@ export class LiveSource extends Emitter<SourceEvents> implements Source {
         if (c) events.push(...this.catalog.observe(kind, [...c.models, ...(c.others ?? [])], now))
       }
       this.catalogReport(newsOf(events, (key) => this.catalogUse(key)))
+      this.policy.sample(
+        now,
+        this.engine.runs().map((r) => r.key),
+      )
       this.policyTell(now)
       return events
     } finally {

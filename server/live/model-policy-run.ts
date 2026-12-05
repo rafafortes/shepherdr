@@ -42,6 +42,42 @@ const TOLD_DAYS = 30
 const APPLIED_SHOWN = 5
 /** how many titles the card for new proposals names before it says how many more there are */
 const NEWS_TITLES = 3
+/** how many days of looks at a model's cap the file keeps: a day older than this is dropped when the file is written */
+const LOOK_KEEP_DAYS = 14
+/** how many days of looks the planner reads for a raise: the last seven, today included */
+const LOOK_READ_DAYS = 7
+
+/** the looks at the models with a cap of their own, by model key and by day number (a UTC day, as `Math.floor(now / DAY)`): how
+ *  many times each was looked at, and how many of those it was at its cap */
+type Looks = Record<string, Record<string, { seen: number; full: number }>>
+
+/** the day number a moment falls in: the key its looks are kept under */
+const dayNumber = (t: number): number => Math.floor(t / DAY)
+
+/** a model's looks over the last LOOK_READ_DAYS days: how many there were, and the share of them it was at its cap (null with none).
+ *  The looks are kept under the lower-case key a cap pattern has, as a model's key may hold capitals */
+function demandOf(looks: Looks, key: string, now: number): { samples: number; fullShare: number | null } {
+  const today = dayNumber(now)
+  let seen = 0
+  let full = 0
+  for (const [day, look] of Object.entries(looks[key.toLowerCase()] ?? {})) {
+    const age = today - Number(day)
+    if (age < 0 || age >= LOOK_READ_DAYS) continue
+    seen += look.seen
+    full += look.full
+  }
+  return { samples: seen, fullShare: seen ? full / seen : null }
+}
+
+/** the looks without the days older than LOOK_KEEP_DAYS, and without a model none of whose days is left */
+function pruned(looks: Looks, today: number): Looks {
+  return Object.fromEntries(
+    Object.entries(looks).flatMap(([key, days]) => {
+      const kept = Object.entries(days).filter(([day]) => today - Number(day) <= LOOK_KEEP_DAYS)
+      return kept.length ? [[key, Object.fromEntries(kept)]] : []
+    }),
+  )
+}
 
 /** what a worker answers: the policy is kept and run on the main machine only */
 export const POLICY_ON_MAIN = 'The model policy runs on the main machine.'
@@ -60,9 +96,11 @@ interface PolicyFile {
   applied: PolicyApplied[]
   /** when the chat was told of each proposal, by its id: a proposal is said once while it stays in the plan */
   told: Record<string, number>
+  /** how often each model with a cap of its own was at it, by day (sample) */
+  load: Looks
 }
 
-/** model-policy.json: the dismissed proposals, the applied ones and the proposals the chat was told of */
+/** model-policy.json: the dismissed proposals, the applied ones, the proposals the chat was told of and the looks at the caps */
 export class PolicyStore {
   f: PolicyFile
   private dir: string | null
@@ -70,7 +108,7 @@ export class PolicyStore {
   constructor(memory = false) {
     this.dir = memory ? null : home()
     const raw = this.dir ? readJson<Partial<PolicyFile>>('model-policy.json', {}, this.dir) : {}
-    this.f = { dismissed: raw.dismissed ?? {}, applied: Array.isArray(raw.applied) ? raw.applied : [], told: raw.told ?? {} }
+    this.f = { dismissed: raw.dismissed ?? {}, applied: Array.isArray(raw.applied) ? raw.applied : [], told: raw.told ?? {}, load: raw.load ?? {} }
   }
 
   save() {
@@ -127,11 +165,13 @@ const evidenceOf = (key: string, ev: Evidence) => ({ evidence: ev.byKey.get(key)
 /** what is known of each model the planner may touch: every model the catalog keeps, then each model a position runs that the
  *  catalog does not hold (an extra account, a model named by hand). Those are listed, since what the catalog does not know is
  *  never retired, and they have no cap of their own */
-function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence): PolicyModel[] {
+function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence, looks: Looks, now: number): PolicyModel[] {
   const s = site.settings
   const caps = s.maxAtOnce()
   const tiers = s.tiers()
   const capOf = (key: string) => caps.find((e) => e.pattern === key.toLowerCase())?.max ?? null
+  // a provider's entry holds every model of it: only a pattern with no "/" is one
+  const providerCapOf = (key: string) => caps.find((e) => !e.pattern.includes('/') && e.pattern === providerOfKey(key.toLowerCase()))?.max ?? null
   const known = site.catalog.entries.map(
     (row): PolicyModel => ({
       key: row.key,
@@ -147,7 +187,9 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence): PolicyMod
       context: row.meta?.context,
       allowed: !excludedKey(row.key),
       cap: capOf(row.key),
+      providerCap: providerCapOf(row.key),
       blocked: blockInLevel(caps, row.key) !== undefined,
+      ...demandOf(looks, row.key, now),
       ...evidenceOf(row.key, ev),
     }),
   )
@@ -167,7 +209,9 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence): PolicyMod
       listed: true,
       allowed: true,
       cap: null,
+      providerCap: providerCapOf(key),
       blocked: false,
+      ...demandOf(looks, key, now),
       ...evidenceOf(key, ev),
     })
   }
@@ -175,10 +219,10 @@ function modelsOf(site: PolicySite, slots: ChainSlot[], ev: Evidence): PolicyMod
 }
 
 /** the plan of this machine's tasks' chain now: the proposals and the notes the planner makes (none while the policy is off) */
-function planOf(site: PolicySite, now: number): PolicyPlan {
+function planOf(site: PolicySite, now: number, looks: Looks): PolicyPlan {
   const s = site.settings
   const slots = slotsOf(chainOf(s).chain)
-  return planModels({ now, chain: slots, models: modelsOf(site, slots, modelEvidence(site.tasks, { now })), rules: rulesOf(s) })
+  return planModels({ now, chain: slots, models: modelsOf(site, slots, modelEvidence(site.tasks, { now }), looks, now), rules: rulesOf(s) })
 }
 
 /** one value a proposal writes: the key, the value and the level it is written at */
@@ -242,10 +286,34 @@ export class ModelPolicy {
     const modeLevel = levelOf(s, POLICY_KEY)
     const applied = this.store.f.applied.map((a) => ({ ...a }))
     if (modeOf(s) === 'off') return { mode: 'off', modeLevel, level, chain, proposals: [], notes: [], dismissed: 0, applied, at: now }
-    const plan = planOf(site, now)
+    const plan = planOf(site, now, this.store.f.load)
     const hidden = this.hidden(now)
     const proposals = plan.proposals.filter((p) => !hidden.has(p.id))
     return { mode: 'suggest', modeLevel, level, chain, proposals, notes: [...plan.notes, ...spacesNote(site)], dismissed: plan.proposals.length - proposals.length, applied, at: now }
+  }
+
+  /** looks at each model with a cap of its own above 0 (models.maxAtOnce): once per call, and a look is counted at the cap when the
+   *  runs of that model reach it. The planner raises a cap only for a model that sits at it often, so this is the demand it reads.
+   *  Suggest mode only, and the file is written once, when there was a model to look at. A look is a count, never a run's text */
+  sample(now: number, running: string[]): void {
+    const s = this.site(now).settings
+    if (modeOf(s) !== 'suggest') return
+    const own = s.maxAtOnce().filter((e) => e.pattern.includes('/') && e.max > 0)
+    if (!own.length) return
+    const runs = new Map<string, number>()
+    for (const key of running) runs.set(key.toLowerCase(), (runs.get(key.toLowerCase()) ?? 0) + 1)
+    const today = dayNumber(now)
+    const looks = this.store.f.load
+    for (const { pattern, max } of own) {
+      const days = looks[pattern] ?? {}
+      const day = days[String(today)] ?? { seen: 0, full: 0 }
+      day.seen++
+      if ((runs.get(pattern) ?? 0) >= max) day.full++
+      days[String(today)] = day
+      looks[pattern] = days
+    }
+    this.store.f.load = pruned(looks, today)
+    this.store.save()
   }
 
   /** the proposals the chat was not told of yet, not dismissed, marked as told now: the policy's news, said once. A proposal that
@@ -253,7 +321,7 @@ export class ModelPolicy {
   fresh(now: number): Proposal[] {
     const site = this.site(now)
     if (modeOf(site.settings) === 'off') return []
-    const planned = planOf(site, now).proposals
+    const planned = planOf(site, now, this.store.f.load).proposals
     const hidden = this.hidden(now)
     const f = this.store.f
     const news = planned.filter((p) => !hidden.has(p.id) && !Object.hasOwn(f.told, p.id))
@@ -273,7 +341,7 @@ export class ModelPolicy {
     const s = site.settings
     if (modeOf(s) === 'off') return { ok: false, error: OFF }
     const hidden = this.hidden(now)
-    const p = planOf(site, now).proposals.find((x) => x.id === id && !hidden.has(x.id))
+    const p = planOf(site, now, this.store.f.load).proposals.find((x) => x.id === id && !hidden.has(x.id))
     if (!p) return { ok: false, error: STALE }
     const before = writesOf(s, p).map((w) => ({ ...w, from: ownAt(s, w.key, w.level) }))
     const r = s.setMany(before.map(({ key, value, level }) => ({ key, value, level })))
@@ -289,7 +357,7 @@ export class ModelPolicy {
   /** keeps a proposal of the plan out of the plan for DISMISS_DAYS */
   dismiss(id: string, now: number): { ok: boolean; error?: string } {
     const site = this.site(now)
-    const planned = modeOf(site.settings) === 'suggest' && planOf(site, now).proposals.some((p) => p.id === id)
+    const planned = modeOf(site.settings) === 'suggest' && planOf(site, now, this.store.f.load).proposals.some((p) => p.id === id)
     if (!planned) return { ok: false, error: NOT_PLANNED }
     const f = this.store.f
     f.dismissed = { ...Object.fromEntries(Object.entries(f.dismissed).filter(([, at]) => now - at < DISMISS_DAYS * DAY)), [id]: now }
@@ -352,10 +420,15 @@ function chainWords(chain: ChainEntry[]): string {
   return on.map((e, i) => `${i + 1}. ${e.cli} ${e.model === 'default' ? 'its default model' : e.model}`).join(', ')
 }
 
-/** one proposal as `shepherdr models plan` lists it: its id, its title, its reasons, the chain after it and what it writes */
-function proposalWords(p: Proposal): string {
-  const lines = [p.id, p.title, ...p.why, `The chain after: ${chainWords(p.chain)}`]
-  for (const c of p.caps ?? []) lines.push(`Cap: ${c.key} = ${c.cap}`)
+/** whether two chains hold the same entries in the same positions: a proposal that changes only a cap leaves the chain as it is */
+const sameChain = (a: ChainEntry[], b: ChainEntry[]): boolean => a.length === b.length && a.every((e, i) => e.cli === b[i]?.cli && e.model === b[i]?.model && e.effort === b[i]?.effort)
+
+/** one proposal as `shepherdr models plan` lists it: its id, its title, its reasons, the chain after it when that changes, and what it
+ *  writes; a cap that replaces one says from what */
+function proposalWords(p: Proposal, chain: ChainEntry[]): string {
+  const lines = [p.id, p.title, ...p.why]
+  if (!sameChain(p.chain, chain)) lines.push(`The chain after: ${chainWords(p.chain)}`)
+  for (const c of p.caps ?? []) lines.push(c.from === undefined ? `Cap: ${c.key} = ${c.cap}` : `Cap: ${c.key} from ${c.from} to ${c.cap}`)
   for (const a of p.allow ?? []) lines.push(`Adds ${a.model} to ${scopeKeyOf(a.kind)}.`)
   return lines.join('\n')
 }
@@ -381,7 +454,7 @@ export function planWords(view: ModelPolicyView, zone: string): string {
   if (view.mode === 'off') return [OFF_WORDS, applied].filter(Boolean).join('\n\n')
   const parts = [`Model policy: suggest, on the tasks' chain set ${view.level === 'all' ? 'Everywhere' : 'at this machine'}.\nThe chain now: ${chainWords(view.chain)}`]
   if (!view.proposals.length) parts.push('Nothing to propose now.')
-  for (const p of view.proposals) parts.push(proposalWords(p))
+  for (const p of view.proposals) parts.push(proposalWords(p, view.chain))
   if (view.proposals.length) parts.push(`To apply one: shepherdr models plan apply <id> (dismiss <id> hides it for ${DISMISS_DAYS} days).`)
   if (view.notes.length) parts.push(view.notes.join('\n'))
   if (view.dismissed) parts.push(`${view.dismissed} dismissed.`)

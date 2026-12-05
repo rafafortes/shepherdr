@@ -4,6 +4,7 @@
 // demo's own policy lists its free model and round-trips an apply and an undo. Every CLI is read through a fake read, never a
 // real CLI.
 import { afterAll, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Model } from '../server/live/models.ts'
 import type { ModelPolicyView } from '../shared/model-policy.ts'
@@ -191,5 +192,29 @@ describe("the demo's model policy", () => {
     expect(chainKeys(demo.stores[DEMO_HOST])).toContain('opencode/demo-nova-free')
     expect(await demo.act({ type: 'model-policy-undo', id })).toMatchObject({ ok: true })
     expect(chainKeys(demo.stores[DEMO_HOST])).toEqual(before)
+  })
+})
+
+describe('the looks at the caps, taken by each catalog read in suggest mode', () => {
+  const KEY = 'opencode.opencode/minimax-free'
+
+  test('a catalog read looks at a model with a cap of its own, and counts it at the cap when a run of it holds the cap', async () => {
+    expect(src.settings.set(POLICY_KEY, 'suggest', 'all').ok).toBe(true)
+    expect(src.settings.set('models.maxAtOnce', `${KEY}=1`, 'all').ok).toBe(true)
+    const real = src.engine.runs
+    const day = String(Math.floor(NOW / DAY))
+    const looks = () => (JSON.parse(readFileSync(join(home, 'model-policy.json'), 'utf8')) as { load: Record<string, Record<string, unknown>> }).load[KEY]
+    try {
+      // a run of the model, as the engine lists the runs the caps count: it holds the cap of 1
+      src.engine.runs = () => [{ key: KEY, space: '~', role: 'task' as const }]
+      await src.refreshCatalog(NOW, reading({ opencode: [m('opencode/minimax-free', FREE)] }))
+      expect(looks()).toEqual({ [day]: { seen: 1, full: 1 } })
+      // no run: a look, not at the cap
+      src.engine.runs = () => []
+      await src.refreshCatalog(NOW + 1000, reading({ opencode: [m('opencode/minimax-free', FREE)] }))
+      expect(looks()).toEqual({ [day]: { seen: 2, full: 1 } })
+    } finally {
+      src.engine.runs = real
+    }
   })
 })
