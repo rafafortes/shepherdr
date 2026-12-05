@@ -59,6 +59,13 @@ export function demoUsage(now = Date.now()): UsageLedger {
   }
   // OpenCode Go's calls under pi before its run-outs, whatever the hour the demo is looked at: the learned limit reads from them
   for (const h of [2.5, 4, 6]) l.count('LV-3/Agent', OUT_NOW_KEY, { id: `demo-opencode-before-${h}`, at: now - h * HOUR, tokens: 15_000, cost: 0.0009 }, now)
+  // one of OpenCode Go's calls from ten days back, so the 35 days hold a call the 7 days do not. The Requests column's "Last 7 days"
+  // starts at the demo zone's midnight six days back, between six and seven days before now, and the week's hourly calls reach
+  // no further back than seven days: at some hours the week's oldest calls all fall after that midnight (on a UTC clock, from
+  // 18:00 to 23:00, with no working hour among them), so the 35-day and the 7-day totals held the same calls (SHE-220's family).
+  // Ten days back is outside the 7-day window at every hour, and before the week the first run-out's learned limit reads (nine
+  // days and two hours back), so the OpenCode estimate does not move.
+  l.count('LV-3/Agent', OUT_NOW_KEY, { id: 'demo-opencode-older', at: now - 10 * 24 * HOUR, tokens: 15_000, cost: 0.0009 }, now)
   // OpenCode Go ran out twice this week under pi: the second time, now, until a reset three hours on (out now)
   l.runOut(
     {
