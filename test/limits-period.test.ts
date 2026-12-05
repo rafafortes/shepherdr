@@ -1,3 +1,4 @@
+// biome-ignore-all lint/style/noNonNullAssertion: the ledger's own keys and the rows the view builds were read just above
 // The Requests column of Settings → Models → Limits & usage: the period it sums over (a local day's midnight to the next
 // one's, a preset, a range), the whole hours its buckets hold, the days a picker may offer, and what each provider and model
 // made in it — the provider being its models added up, and a cost only where a log gave one (never a $0 for a figure nobody

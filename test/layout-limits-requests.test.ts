@@ -37,7 +37,7 @@ const row = (page: Page, name: string | RegExp, nth = 0) =>
     .filter({ has: page.getByRole('rowheader', { name, exact: typeof name === 'string' }) })
     .nth(nth)
 /** the Requests cell of a row: the one under the column whose header says the period ("Requests · Today") */
-const requests = (page: Page, r: Locator) => r.getByRole('cell').nth(4)
+const requests = (r: Locator) => r.getByRole('cell').nth(4)
 /** the header of the Requests column */
 const head = (page: Page) => table(page).getByRole('columnheader', { name: /^Requests · / })
 
@@ -48,15 +48,15 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
       await openLimits(page)
       expect(await head(page).textContent()).toBe('Requests · Last 35 days')
       // Claude Code's own row: tokens, then the requests and pi's cost estimate where its log gave one
-      const claude = requests(page, row(page, 'Claude Code'))
+      const claude = requests(row(page, 'Claude Code'))
       expect(await claude.textContent()).toMatch(/^[\d.]+[kM]\d+ requests/m)
       // a model's own figures, under its provider's row (OpenCode Go under pi, which the demo's week used)
-      const model = requests(page, row(page, 'deepseek-v4.1-flash', 0))
+      const model = requests(row(page, 'deepseek-v4.1-flash', 0))
       expect(await model.textContent()).toMatch(/[\d.]+[kM]\d+ requests/)
       // a row with no call in the period is a dash alone: no cost of its own, never a $0
-      expect(await requests(page, row(page, 'Codex default')).textContent()).toBe('—')
+      expect(await requests(row(page, 'Codex default')).textContent()).toBe('—')
       // pi's own cost estimate under the requests, on the provider whose log gave one (OpenCode Go under pi)
-      expect(await requests(page, row(page, /^OpenCode Go/, 0)).textContent()).toMatch(/requests · ≈ \$\d+\.\d\d$/)
+      expect(await requests(row(page, /^OpenCode Go/, 0)).textContent()).toMatch(/requests · ≈ \$\d+\.\d\d$/)
     } finally {
       await page.close()
     }
@@ -66,22 +66,31 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
     const page = await chrome().newPage({ viewport: { width: 1440, height: 900 } })
     try {
       await openLimits(page)
-      const opencode = () => requests(page, row(page, /^OpenCode Go/, 0))
+      const opencode = () => requests(row(page, /^OpenCode Go/, 0))
       const all = await opencode().textContent()
       expect(await head(page).textContent()).toBe('Requests · Last 35 days')
       // the last 7 days are fewer requests than all 35 of them
       await page.getByRole('button', { name: 'Last 7 days', exact: true }).click()
-      await until(() => head(page).textContent(), (t) => t === 'Requests · Last 7 days')
+      await until(
+        () => head(page).textContent(),
+        (t) => t === 'Requests · Last 7 days',
+      )
       const week = await opencode().textContent()
       expect(week).not.toBe(all)
       // today: its own calls alone
       await page.getByRole('button', { name: 'Today', exact: true }).click()
-      await until(() => head(page).textContent(), (t) => t === 'Requests · Today')
+      await until(
+        () => head(page).textContent(),
+        (t) => t === 'Requests · Today',
+      )
       const today = await opencode().textContent()
       expect(today).not.toBe(all)
       // yesterday's own
       await page.getByRole('button', { name: 'Yesterday', exact: true }).click()
-      await until(() => head(page).textContent(), (t) => t === 'Requests · Yesterday')
+      await until(
+        () => head(page).textContent(),
+        (t) => t === 'Requests · Yesterday',
+      )
       expect(await opencode().textContent()).not.toBe(today)
       // a single day from the date input, which A day… opens (and only it): the demo's ledger has calls in the last week
       await page.getByRole('button', { name: 'A day…', exact: true }).click()
@@ -91,7 +100,10 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
       expect(await page.getByLabel('From', { exact: true }).count()).toBe(0)
       const week1 = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10)
       await dayInput.fill(week1)
-      await until(() => head(page).textContent(), (t) => /^Requests · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ \w+$/.test(t ?? ''))
+      await until(
+        () => head(page).textContent(),
+        (t) => /^Requests · (Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d+ \w+$/.test(t ?? ''),
+      )
       const day = await opencode().textContent()
       expect(day).not.toBe('')
       // the range of two days: at least as many as one of them
@@ -100,7 +112,10 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
       await page.getByRole('button', { name: 'A range…', exact: true }).click()
       await page.getByLabel('From', { exact: true }).fill(from)
       await page.getByLabel('To', { exact: true }).fill(to)
-      await until(() => head(page).textContent(), (t) => (t ?? '').includes('–'))
+      await until(
+        () => head(page).textContent(),
+        (t) => (t ?? '').includes('–'),
+      )
       expect(await opencode().textContent()).not.toBe('—')
     } finally {
       await page.close()
@@ -130,7 +145,12 @@ describe.skipIf(!browser)('the Requests column: each row’s requests, tokens an
       await page.getByRole('region', { name: 'Settings' }).getByRole('button', { name: 'Models', exact: true }).click()
       await page.getByRole('tab', { name: /^Limits & usage/ }).click()
       await settled(page)
-      expect(await until(() => head(page).textContent(), (t) => t === words)).toBe(words)
+      expect(
+        await until(
+          () => head(page).textContent(),
+          (t) => t === words,
+        ),
+      ).toBe(words)
     } finally {
       await page.close()
     }

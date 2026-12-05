@@ -44,7 +44,7 @@ import { capsOf, clock, keyOf, keyWords, providerWords, type RunOn } from './mod
 import { placeId } from './places.ts'
 import { holdOf, switchShare, usableFigure } from './quota-switch.ts'
 import { CATALOG, kindOf, type Level, type Settings } from './settings.ts'
-import { modelKey, providerOf, type UsageLedger } from './usage-ledger.ts'
+import { providerOf, type UsageLedger } from './usage-ledger.ts'
 
 /** the machine's keys that start tasks, in the order the page shows them */
 export const MACHINE_KEYS = [
